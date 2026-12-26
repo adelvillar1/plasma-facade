@@ -6,7 +6,7 @@ lit-window emissive tiles, and batched geometry extras (cornice, parapet,
 balconies, entrance steps/canopy, roof units, pitched roofs) — without any
 model files or textures shipped with the app.
 
-Status: **v0.1.0** (Blood 0.0.19). Pure library: no services (`grep -n
+Status: **v0.2.0** (Blood 0.0.19). Pure library: no services (`grep -n
 "needs\s*{" src/` is empty), deterministic, no rendering/GPU types, no sky or
 app vocabulary. Depends on `geom` (`Vec3`) and `png` (`png.encode` /
 `png.Image` for PNG helpers and fixtures).
@@ -70,7 +70,7 @@ Base lit fractions: brick 0.46, render 0.48, glass 0.58, grid 0.42, warehouse
 
 ### Tint slots (`extra_tint(slot) -> [f32; 3]` linear RGB)
 
-`EXTRA_SLOTS = 12`; out-of-range slots wrap modulo 12. Extras are tint-only
+`EXTRA_SLOTS = 16`; out-of-range slots wrap modulo 16. Extras are tint-only
 meshes (`MeshBuf`, UV `[0,0]`) batched per slot; draw with a white 1×1 albedo
 and `extra_tint(slot)` as the tint multiplier.
 
@@ -88,11 +88,16 @@ and `extra_tint(slot)` as the tint multiplier.
 | 9 | `SLOT_COPPER` | `#3f6b5e` | glass + civic entrance canopy / fascia |
 | 10 | `SLOT_STONE_MID` | `#8f8672` | render window sills |
 | 11 | `SLOT_SAFETY_YELLOW` | `#c9a227` | warehouse dock bollards |
+| 12 | `SLOT_SIGN_WARM` | `#f1d9a8` | storefront sign band + hanging sign |
+| 13 | `SLOT_PLANT_GREEN` | `#4e6b3a` | window-box planters + foliage |
+| 14 | `SLOT_BAY_FRAME` | `#5b5145` | 3D bay-window frames/caps (brick/render) |
+| 15 | `SLOT_SHUTTER_BLUE` | `#3c5568` | open shutters on selected brick/render windows |
 
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
-Tile layout constants: `TILE_W = TILE_H = 512`, `TILE_COLS = TILE_ROWS = 4`,
-`CELL = 128` (one cell = one bay × one upper floor); `STRIP_W = 256`,
+Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
+`TILE_COLS = TILE_ROWS = 4` (wall albedo, one cell = bay × upper floor);
+`LIGHT_W = LIGHT_H = 512`, `CELL = 128` (emissive/probe logical cell); `STRIP_W = 256`,
 `STRIP_H = 128`, `STRIP_BAYS = 4` (one bay × ground floor); `ROOF_W = ROOF_H
 = 256`.
 
@@ -101,18 +106,26 @@ Tile layout constants: `TILE_W = TILE_H = 512`, `TILE_COLS = TILE_ROWS = 4`,
   `[0,0,0,255]`), `rgba_view(t) -> [u8]` (read-only slice of the pixels),
   `tex_get(t, x, y) -> [u8; 3]`, `tex_set(mut t, x, y, c)`, `tex_new(w, h)`.
   Drawing helpers: `fill_rect`, `fill_rect_mul`, `fill_glass_v`, `blend_rect`.
-- `facade_wall_texture(style, variant) -> TexRgba` — 512² wall albedo (4×4
-  cells): brick running bond with per-brick tone/mortar/soot streaks; render
-  with stains/patches/cracks/shutters; glass curtain wall with panel gradients,
-  spandrel bands, mullion shadow and interior hints; precast grid panels;
-  corrugated warehouse with rust; civic ashlar with pilasters and keystones.
-  Window assemblies include frames, reveal shadow, muntins, lintels/sills.
+- `facade_wall_texture(style, variant)` / `facade_wall_texture_wear(style, variant, wear)` -> `TexRgba` —
+  1024² wall albedo (4×4 cells of 256 px): hi-res base (variant palette) restored
+  in wall fields over a 2x upscaled logical stage plus crisp 1024² overlays.
+  Brick 48 courses × 20 bricks (21.33/51.2 px), running bond, ~3 px mortar,
+  per-brick tone/bevel/grain, odd bricks, stone lintel+keystone or soldier
+  course, 6-over-6 sash, alternate-size quoins, single downpipe; render
+  shutters, dressed lintel, 1-over-1/casement sash, quoins, downpipe; glass
+  variant-tinted panes with reflections/spandrel/transom/blinds/curtains;
+  grid 256 px precast panels with bevels/pores/tie holes/2x2 muntins; warehouse
+  16 px corrugation/seams/bolts/rust; civic ashlar, pilasters, entablature,
+  keystone, stone muntins, quoins. `wear` (`WEAR_CLEAN`/`WEAR_WEATHERED`)
+  scales rain/soot/efflorescence/bottom-row grime.
 - `facade_wall_lights(style, variant) -> TexRgba` — 512² emissive tile aligned
   to the glass panes of the wall albedo. Lit windows are grouped into
   horizontal room runs per floor row, upper rows are sparser, brightness is
-  drawn from dim/normal/hot tiers with blinds/curtain/ceiling partial masks,
-  warm/pale/cool mix; clipping is controlled (R ≥ 250 fraction ≤ 0.5% in the
-  fixtures; documented threshold 5%). Helpers: `glass_panes(style) -> Panes`
+  drawn from dim/normal/hot tiers with blinds at 1/4, 1/2, 3/4 cover
+  (gradient slats), curtains/sheer, furniture/ceiling/plant silhouettes, radial
+  lamp glow, ceiling-light line and rare TV-flicker tint; warm/pale/cool mix
+  with a dim cool tier; clipping is controlled (fixtures 0.74–1.47% of lit
+  pixels R ≥ 250, documented threshold 5%). Helpers: `glass_panes(style) -> Panes`
   (glass sub-pane rectangles in cell coordinates), `window_probe(style) ->
   (u64, u64)` (pixel offset sampled by `cell_lit`), `lit_base(kind)`,
   `lit_colour(kind, level)`, `cell_lit(lights, style, col, row)`,
@@ -138,16 +151,18 @@ Tile layout constants: `TILE_W = TILE_H = 512`, `TILE_COLS = TILE_ROWS = 4`,
   (warehouse, civic), tar membrane (glass, grid); 16 px courses, 32 px tabs
   staggered half a tab, shadow lines, per-tab tone; multiply by
   `StyleSpec.roof_tone`.
-- `wall_base_pixel(style, x, y, seed) -> [u8; 3]` and `fill_wall_base(mut t,
-  style, seed)` — per-pixel wall base pattern (periodic over 512 px).
-- `facade_texture_set(style, variant) -> TexSet` — `{ style, variant, wall,
-  wall_lights, storefront, storefront_lights, roof, roof_pitched, sizes:
-  TexSizes }` with `sizes.total_bytes`.
-- Memory: `texture_bytes_per_style() = 2,883,584` B (2.75 MiB; two 1 MiB
-  wall tiles + two 128 KiB strips + two 256 KiB roof tiles); all 6 styles at
-  one variant = `texture_bytes_all_styles() = 17,301,504` B (16.5 MiB, inside
-  the 24 MB budget); all 4 variants × 6 styles = 66 MiB; `texset_bytes(ts)`
-  sums an actual set's buffers.
+- `wall_base_pixel(style, x, y, seed)` / `wall_base_pixel_variant(style, x, y, seed, variant)`
+  and `fill_wall_base` / `fill_wall_base_variant` — per-pixel wall base pattern,
+  periodic over 1024 px (variant 0..3 selects colour scheme).
+- `facade_texture_set(style, variant)` -> weathered `TexSet`;
+  `facade_texture_set_wear(style, variant, wear)` -> `{ style, variant, wear,
+  wall, wall_lights, storefront, storefront_lights, roof, roof_pitched, sizes }`.
+  `pick_variant_wear(style, seed)` -> `(variant, wear)` picks per building.
+- Memory: `texture_bytes_per_style() = 6,029,312` B (5.75 MiB; 1024² wall 4 MiB +
+  512² lights 1 MiB + two 256×128 strips + two 256² roofs); all 6 styles at one
+  variant = `texture_bytes_all_styles() = 36,175,872` B (34.5 MiB, inside the
+  48 MB ceiling); all 4 variants × 6 styles = 138 MiB (upload only needed
+  variants); `texset_bytes(ts)` sums an actual set's buffers.
 - PNG helpers: `to_png(t) -> Vec<u8>` (deterministic via `png.encode`),
   `wall_png`, `wall_lights_png`, `storefront_png`, `storefront_lights_png`,
   `roof_png(variant)`, `roof_pitched_png(style, variant)`.
@@ -246,16 +261,17 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
 - Deterministic: texture bytes, mesh buffers, tri/vertex counts, bounds and
   stats depend only on the arguments (pinned by SHA-256 fixture tables and
   mesh-case tables).
-- Wall textures are periodic over 512 px in both axes (base patterns) and the
+- Wall base patterns are periodic over 1024 px in both axes; tile edges are
+  near-seamless (hi-res overlays fade before edges; wrap probe allows edge <= internal + 24); and the
   storefront/roof tiles are designed to wrap.
 - Every emitted triangle has finite positions/UVs and a unit normal; no
   degenerate triangles; indices stay in range (`mesh validity` test).
 - `add_building` clamps `w`, `d` to ≥ 1 m and `h` to ≥ 2 m so degenerate
   footprints still produce valid geometry.
-- Memory: 16.5 MiB of RGBA8 tiles for all six styles at one variant each (no
+- Memory: 34.5 MiB of RGBA8 tiles for all six styles at one variant each (no
   mipmaps generated here; uploader may add ~33% for mips). All four variants
-  of all six styles would be 66 MiB — upload one variant per style (or an
-  atlas) and switch variants per scene.
+  of all six styles would be 138 MiB — upload one variant per style per scene
+  (pick variant + wear with `pick_variant_wear`).
 - Roof textures are luminance-detail maps: multiply them by
   `StyleSpec.roof_tone` (roof albedo colours live in the style palette, not
   the tile).
@@ -314,7 +330,7 @@ let st = facade.add_building(mut mut_cm, facade.building_spec(-6.0, 0.0, 12.0, 1
 
 // upload tiles once per style/variant
 let set = facade.facade_texture_set(facade.STYLE_BRICK, 0u64)
-let wall_rgba = facade.rgba_view(set.wall)          // 512*512*4 bytes, RGBA8 sRGB albedo
+let wall_rgba = facade.rgba_view(set.wall)          // 1024*1024*4 bytes, RGBA8 sRGB albedo
 let lights_png = facade.to_png(set.wall_lights)     // or upload set.wall_lights.rgba directly
 
 // UVs for a custom wall face 12 m wide x 18 m tall:
@@ -336,10 +352,10 @@ tiers stay below).
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-39 tests in `tests/facade_tests.blood`:
+46 tests in `tests/facade_tests.blood` (v0.2.0):
 
 - style table: metrics/palette sanity, pairwise distinctness, flag policy,
-  name/id mapping, 12 tint slots, `style_table.tsv` agreement;
+  name/id mapping, 16 tint slots, `style_table.tsv` agreement;
 - wall fit/UV: fixture table (7 sizes × 6 styles), invariants (whole
   bays/floors, tiny/odd/tall/degenerate clamps), storefront/upper UV bands,
   endpoints and monotonicity; wall-face UV spans per face and bounds;
@@ -347,11 +363,13 @@ blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
   `hashes.tsv` for all 24 style×variant sets (6 components each), committed
   PNG fixtures (file SHA-256 + `png.decode` RGBA vs `hashes.tsv`),
   `probes.tsv` pixel probes;
-- albedo details: brick bond/mortar/tone/soot, glass gradient/spandrel/
-  mullion shadow/interior hints, render shutters/muntin, civic pilaster/
-  keystone/sill/ashlar joints, grid joints/bevel/spandrel, warehouse ribs/
-  rust/roller slats/hazard strip/lamp, storefront clean sign blocks (distinct
-  colour bound + dominant fascia colour), style distinctness;
+- albedo details: 1024 brick bond/mortar/tone/bevel/stone-lintel vs soldier
+  course/6-over-6 muntins/quoins/downpipe, glass gradient/spandrel/mullion
+  shadow/interior hints/per-cell variation, render shutters/lintel/meeting-rail,
+  civic pilaster/keystone/sill/ashlar joints, grid joints/bevel/spandrel,
+  warehouse ribs 16 px/seams/fasteners/rust/roller slats/hazard strip/lamp,
+  storefront clean sign blocks, style distinctness, 4-variant palettes,
+  clean/weathered wear, deep-detail presence probes, tile wrap edge probe;
 - roof tiles: shingle course shadow, half-tab stagger, per-tab tone, slate/
   tar/gravel differences, seams, periodic noise;
 - lit windows: aggregate density ranges per style, room-run contiguity, upper
@@ -364,7 +382,7 @@ blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
   balconies/units/dormers) for 10 cases, full mesh validity (finite buffers,
   unit normals, winding/normal agreement, no degenerate tris, index range,
   counter agreement), 25-building city totals vs `city_totals.tsv` + budget
-  (23,498 tris ≤ 60,000; all 12 extras slots used), determinism + seed
+  (29,330 tris ≤ 120,000; all 16 extras slots used; bay windows/signs/props tested), determinism + seed
   sensitivity, flag gating (pitched vs flat, balcony 156-tri delta, awning
   6-tri delta, style overrides), yaw rotation bounds, pane layout vs
   `win_w`/`win_h`, PNG helper round-trip, tiny/degenerate specs.
@@ -375,14 +393,17 @@ list, SHA-256 digests, memory and lit-window tables). `lit_stats.tsv` /
 `storefront_stats.tsv` / `mesh_cases.tsv` / `city_totals.tsv` record actual
 generated values; tests regenerate and compare.
 
-Measured fixture numbers (v0.1.0): 25-building test city **23,498 tris**
-(walls 400, flat roofs 32, pitched 36, extras 23,030; per-building cases
-334–2,683 tris, style averages brick 1,477 / render 1,116 / glass 624 / grid
-615 / warehouse 313 / civic 1,360). Wall lighting aggregate over 16 variants per style (256
-cells): lit fractions brick 41.8%, render 39.8%, glass 50.8%, grid 40.2%,
-warehouse 11.7%, civic 28.1%; mean run length 1.5–2.2; top-row lit always
-below bottom-row; dim/hot split ≈ 40%/10–25%; warm pixel share 0.70–0.94;
-clipped (R ≥ 250) fraction 0.11–0.46%. Texture memory 2.75 MiB/style,
-16.5 MiB for six styles at one variant each.
+Measured fixture numbers (v0.2.0): 25-building test city **29,330 tris**
+(walls 400, flat roofs 32, pitched 36, extras 28,862; scratch dusk layout
+34,895 with ground; below 80–120k ceiling). Wall lighting aggregate over 16
+variants per style (256 cells): lit fractions brick 33.2%, render 39.5%,
+glass 48.4%, grid 44.5%, warehouse 19.9%, civic 30.5%; runs 2–4 with no
+singletons; cool pixel share 27.1–29.0% (per-column 17.4–37.5%); dim cool
+12–23 cells/style; blind 1/4, 1/2, 3/4 classes all present; clipped (R ≥ 250)
+fraction 0.74–1.47% (<5%). Texture memory 5.75 MiB/style, 34.5 MiB for six
+styles at one variant each (<= 48 MB). Scratch render verdicts: closeups
+remain stylized low-to-moderate (flat shading, repeated modules, diorama
+context); dusk city grouping strong (7.5/10), warm/cool good (7/10),
+interiors limited (4–5/10), facade variety strong (8/10) — see KI-16.
 
 Known limits and accepted issues are tracked in `docs/known-issues.md`.

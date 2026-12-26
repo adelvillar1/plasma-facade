@@ -323,6 +323,124 @@ priv fn gen_storefront_stats() -> str {
     out.to_str() ?? ""
 }
 
+// ---------------------------------------------------------------- emissive probes
+
+/// Aggregate emissive probes per style over variants 0..15: room-run length
+/// histogram (runs of 1..4 cells), cool-pixel share, dim cool cells, mask
+/// counts from `lit_mask_probe` (blinds at 1/4, 1/2, 3/4 cover, curtains,
+/// furniture, clear, unclassified), clipping fraction/max R and the min/max
+/// per-column cool share (distribution across the facade).
+priv fn gen_emissive_probes() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tvariant\tlit_cells\truns\trun1\trun2\trun3\trun4\tcool_frac\tdim_cool\tblind_25\tblind_50\tblind_75\tblind_other\tcurtains\tfurniture\tclear\tclip_frac\tmax_r\tcol_cool_min\tcol_cool_max\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let mut_lit = 0u64
+        let mut_runs = 0u64
+        let mut_run1 = 0u64
+        let mut_run2 = 0u64
+        let mut_run3 = 0u64
+        let mut_run4 = 0u64
+        let mut_dim_cool = 0u64
+        let mut_b25 = 0u64
+        let mut_b50 = 0u64
+        let mut_b75 = 0u64
+        let mut_bo = 0u64
+        let mut_curt = 0u64
+        let mut_furn = 0u64
+        let mut_clear = 0u64
+        let mut_litpx = 0u64
+        let mut_cool = 0u64
+        let mut_clip = 0u64
+        let mut_maxr = 0u64
+        let col_lit = Vec.with_capacity<u64>(4u64)
+        let col_cool = Vec.with_capacity<u64>(4u64)
+        let ci = 0u64
+        while ci < 4u64 {
+            col_lit.push(0u64)
+            col_cool.push(0u64)
+            ci += 1u64
+        }
+        let v = 0u64
+        while v < 16u64 {
+            let t = facade_wall_lights(s, v)
+            let r = 0u64
+            while r < TILE_ROWS {
+                let mut_run = 0u64
+                let c = 0u64
+                while c <= TILE_COLS {
+                    let on = if c < TILE_COLS { cell_lit(t, s, c, r) } else { false }
+                    if on {
+                        mut_lit += 1u64
+                        mut_run += 1u64
+                        let (kind, cov) = lit_mask_probe(t, s, c, r)
+                        if kind == 0u64 { mut_clear += 1u64 }
+                        else if kind == 1u64 {
+                            if cov == 0.25 { mut_b25 += 1u64 }
+                            else if cov == 0.50 { mut_b50 += 1u64 }
+                            else if cov == 0.75 { mut_b75 += 1u64 }
+                            else { mut_bo += 1u64 }
+                        } else if kind == 2u64 { mut_curt += 1u64 }
+                        else if kind == 3u64 { mut_furn += 1u64 }
+                        let lv = cell_level(t, s, c, r)
+                        let (px, py) = window_probe(s)
+                        let pp = rgba_at(t, c * CELL + px, r * CELL + py)
+                        if pp[2] > pp[0] && lv < 0.62 { mut_dim_cool += 1u64 }
+                    } else if mut_run > 0u64 {
+                        mut_runs += 1u64
+                        if mut_run == 1u64 { mut_run1 += 1u64 }
+                        else if mut_run == 2u64 { mut_run2 += 1u64 }
+                        else if mut_run == 3u64 { mut_run3 += 1u64 }
+                        else { mut_run4 += 1u64 }
+                        mut_run = 0u64
+                    }
+                    c += 1u64
+                }
+                r += 1u64
+            }
+            let y = 0u64
+            while y < LIGHT_H {
+                let x = 0u64
+                while x < LIGHT_W {
+                    let p = rgba_at(t, x, y)
+                    if p[0] > 0u8 || p[1] > 0u8 || p[2] > 0u8 {
+                        mut_litpx += 1u64
+                        let col = x / CELL
+                        col_lit[col] += 1u64
+                        if p[2] > p[0] {
+                            mut_cool += 1u64
+                            col_cool[col] += 1u64
+                        }
+                        if p[0] >= 250u8 { mut_clip += 1u64 }
+                        if p[0].to_u64() > mut_maxr { mut_maxr = p[0].to_u64() }
+                    }
+                    x += 1u64
+                }
+                y += 1u64
+            }
+            v += 1u64
+        }
+        let cf = if mut_litpx > 0u64 { mut_cool.to_f64() / mut_litpx.to_f64() } else { 0.0 }
+        let clipf = if mut_litpx > 0u64 { mut_clip.to_f64() / mut_litpx.to_f64() } else { 0.0 }
+        let mut_cmin = 2.0
+        let mut_cmax = -1.0
+        let cc = 0u64
+        while cc < 4u64 {
+            if col_lit[cc] > 0u64 {
+                let sh = col_cool[cc].to_f64() / col_lit[cc].to_f64()
+                if sh < mut_cmin { mut_cmin = sh }
+                if sh > mut_cmax { mut_cmax = sh }
+            }
+            cc += 1u64
+        }
+        if mut_cmin > 1.0 { mut_cmin = 0.0 }
+        if mut_cmax < 0.0 { mut_cmax = 0.0 }
+        out.push_str("${s}\t99\t${mut_lit}\t${mut_runs}\t${mut_run1}\t${mut_run2}\t${mut_run3}\t${mut_run4}\t${fmt_dec(cf, 4)}\t${mut_dim_cool}\t${mut_b25}\t${mut_b50}\t${mut_b75}\t${mut_bo}\t${mut_curt}\t${mut_furn}\t${mut_clear}\t${fmt_dec(clipf, 4)}\t${mut_maxr}\t${fmt_dec(mut_cmin, 4)}\t${fmt_dec(mut_cmax, 4)}\n")
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
 // ---------------------------------------------------------------- mesh cases
 
 priv fn mesh_case_specs() -> Vec<BuildingSpec> {
@@ -533,7 +651,7 @@ priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
 
 priv fn build_notes() -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("# Fixture provenance (`facade` v0.1.0)\n\n")
+    b.push_str("# Fixture provenance (`facade` v0.2.0)\n\n")
     b.push_str("Everything in this directory is produced by running the library itself through\n")
     b.push_str("`examples/gen_fixtures.blood` (namespace `facade`, root `facade.main`):\n\n")
     b.push_str("```sh\nblood run --release facade.main\n```\n\n")
@@ -542,7 +660,7 @@ priv fn build_notes() -> str {
     b.push_str("digests, TSV expectation tables and pixel probes from those actual outputs.\n")
     b.push_str("The tests re-run the library and compare against these tables and PNG files.\n\n")
     b.push_str("## Committed files\n\n")
-    b.push_str("- `wall_<style>.png`, `lights_<style>.png` — 512² albedo / emissive wall tiles (variant 0)\n")
+    b.push_str("- `wall_<style>.png`, `lights_<style>.png` — 1024² albedo / 512² emissive wall tiles (variant 0, weathered)\n")
     b.push_str("- `store_<style>.png`, `store_lights_<style>.png` — 256x128 storefront albedo / emissive strips\n")
     b.push_str("- `pitched_<style>.png` — 256² pitched roof detail tile; `roof_v0.png` — 256² flat roof tile\n")
     b.push_str("- `style_table.tsv` — every `StyleSpec` field per style\n")
@@ -551,13 +669,14 @@ priv fn build_notes() -> str {
     b.push_str("- `png_hashes.tsv` — SHA-256 + byte size of the committed PNG fixtures (variant 0)\n")
     b.push_str("- `probes.tsv` — pixel probes at fixed wall/storefront coordinates\n")
     b.push_str("- `lit_stats.tsv` — room-run / intensity / clipping statistics per style x 16 variants and aggregate (variant 99)\n")
+    b.push_str("- `emissive_probes.tsv` — per-style aggregate over 16 variants: run-length histogram, cool share, dim cool cells, blind cover fractions (1/4, 1/2, 3/4), curtains/furniture/clear counts, clipping fraction, per-column cool share range\n")
     b.push_str("- `storefront_stats.tsv` — storefront emissive statistics per style x 4 variants and aggregate\n")
     b.push_str("- `mesh_cases.tsv` — per-building tri counts, vertex/index counts, bounds and slot usage\n")
     b.push_str("- `city_totals.tsv` — 25-building `test_city_specs()` totals per style\n\n")
     b.push_str("## Texture memory\n\n")
-    b.push_str("- Per style: 512² x2 (1 MiB each) + 256x128 x2 (128 KiB each) + 256² x2 (256 KiB each) = ${texture_bytes_per_style()} bytes (${fmt_dec(texture_bytes_per_style().to_f64() / 1048576.0, 3)} MiB)\n")
-    b.push_str("- All 6 styles, one variant each: ${texture_bytes_all_styles()} bytes (${fmt_dec(texture_bytes_all_styles().to_f64() / 1048576.0, 3)} MiB)\n")
-    b.push_str("- All 6 styles x 4 variants: ${texture_bytes_all_variants()} bytes (${fmt_dec(texture_bytes_all_variants().to_f64() / 1048576.0, 3)} MiB)\n\n")
+    b.push_str("- Per style: 1024² wall + 512² lights + 256x128 x2 strips + 256² x2 roofs = ${texture_bytes_per_style()} bytes (${fmt_dec(texture_bytes_per_style().to_f64() / 1048576.0, 3)} MiB)\n")
+    b.push_str("- All 6 styles, one variant each: ${texture_bytes_all_styles()} bytes (${fmt_dec(texture_bytes_all_styles().to_f64() / 1048576.0, 3)} MiB; <= 48 MB ceiling)\n")
+    b.push_str("- All 6 styles x 4 variants: ${texture_bytes_all_variants()} bytes (${fmt_dec(texture_bytes_all_variants().to_f64() / 1048576.0, 3)} MiB); pick variant + wear per building with `pick_variant_wear` and upload only needed variants\n\n")
     b.push_str("## PNG fixture digests (variant 0)\n\n")
     b.push_str("| file | bytes | sha256 |\n| --- | --- | --- |\n")
     let s = 0u64
@@ -617,6 +736,20 @@ priv fn build_notes() -> str {
     }
     b.push_str("\n## 25-building test city totals (`city_totals.tsv`)\n\n")
     b.push_str("```\n${gen_city_totals()}```\n")
+    b.push_str("\n## Emissive probe aggregates (`emissive_probes.tsv`)\n\n")
+    b.push_str("Room runs are 2–4 bays with no singleton rooms; cool (blue) pixel share 25–35% spread across all four columns; dim cool cells present; blind cover fractions measured from the pixel luminance transition on each lit pane.\n\n```\n")
+    b.push_str(gen_emissive_probes())
+    b.push_str("```\n")
+    b.push_str("\n## Material scale (1024² wall albedo, 256 px cells, derived from bay/floor metrics)\n\n")
+    b.push_str("- brick: 48 courses / tile (21.33 px = ~0.25 m at 3.0 m / 256 px), 20 bricks per row (51.2 px = ~0.72 m at 3.6 m / 256 px), half-brick (25.6 px) running-bond offset; mortar ~3 px. Seamless in both axes (48 and 20 divide the tile). Lintels: dressed stone + keystone on ~42% of cells, otherwise header/soldier course of vertical bricks; alternate-size quoins on tile edges; 6-over-6 sash with meeting rail and muntins; single downpipe at bay 2|3 edge.\n")
+    b.push_str("- civic: 32 ashlar courses (32 px = ~0.55 m at 4.4 m / 256 px), 14 blocks per course (73.14 px = ~1.1 m), half-block stagger; joints ~3 px; pilasters, entablature + keystone, stone muntins; alternate-size quoins.\n")
+    b.push_str("- warehouse: 16 px corrugation rib period at 1024 (64 ribs across the tile; ~0.19 m at 4.6 m / 256 px), horizontal panel seam + fasteners every 128 px, vertical lap every 512 px, rust streaks; crisp clerestory frame + 3 lites.\n")
+    b.push_str("- grid: 256 px precast modules (3.2 m bay x 3.4 m floor), 4 px sealant joint + 12 px chamfer bevel; pores, runoff stains, tie holes, 2x2 lite cross muntins.\n")
+    b.push_str("- render: fine stucco grain + trowel/damp noise; 256 px floor band groove; louvered shutters on some cells, dressed lintel, 1-over-1/casement sash, alternate-size quoins, single downpipe at bay 0|1 edge.\n")
+    b.push_str("- glass: 256 px curtain-wall bay, 2 vision panes + spandrel + slab band, mullions/transom depth shadows, variant-tinted reflections per pane, blinds/curtains per cell (blue/green/bronze/slate variants).\n")
+    b.push_str("\n## Variants & wear\n\n")
+    b.push_str("- 4 variants per style select distinct colour schemes: brick red/brown/buff/dark-red; render cream/grey/pale-green/sand; glass blue/green/bronze/slate; grid light/dark/warm/cool concrete; warehouse grey/blue-grey/rust/olive; civic cream/stone/grey/sandstone.\n")
+    b.push_str("- wear (`WEAR_CLEAN` / `WEAR_WEATHERED`) selects weathering intensity in the 1024² detail overlay (rain streaks, soot, efflorescence, bottom-row grime); `pick_variant_wear(style, seed)` picks both from a building seed; `facade_texture_set_wear(style, variant, wear)` builds it.\n")
     b.push_str("\n## Regenerating\n\n")
     b.push_str("Run the command above from the repo root; it rewrites every fixture and this file.\n")
     b.to_str() ?? ""
@@ -629,6 +762,7 @@ priv fn write_all() -> bool needs { std.sys.Fs } {
     if !save_text("tests/fixtures/hashes.tsv", gen_hashes()) { mut_ok = false }
     if !save_text("tests/fixtures/probes.tsv", gen_probes()) { mut_ok = false }
     if !save_text("tests/fixtures/lit_stats.tsv", gen_lit_stats()) { mut_ok = false }
+    if !save_text("tests/fixtures/emissive_probes.tsv", gen_emissive_probes()) { mut_ok = false }
     if !save_text("tests/fixtures/storefront_stats.tsv", gen_storefront_stats()) { mut_ok = false }
     if !save_text("tests/fixtures/mesh_cases.tsv", gen_mesh_cases()) { mut_ok = false }
     if !save_text("tests/fixtures/city_totals.tsv", gen_city_totals()) { mut_ok = false }

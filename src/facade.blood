@@ -1,10 +1,11 @@
 /// facade — procedural building facades for 3D city/map views.
 ///
 /// Pure, no services, deterministic: six building styles (brick, render,
-/// glass, grid, warehouse, civic) with 512² wall albedo + matching lit-window
-/// emissive tiles, 256x128 storefront strips (+ emissive), 256² flat and
-/// pitched roof detail tiles, `wall_fit` bay/floor UV mapping, and a batched
-/// geometry builder (`CityMesh`, 12 extras tint slots).
+/// glass, grid, warehouse, civic) with 1024² wall albedo (256 px cells) +
+/// matching 512² lit-window emissive tiles, 256x128 storefront strips
+/// (+ emissive), 256² flat and pitched roof detail tiles, `wall_fit` bay/floor
+/// UV mapping, and a batched geometry builder (`CityMesh`, 16 extras tint
+/// slots, bay windows, balconies, cornices, signage).
 ///
 /// Modules: `util.blood` (math, RNG, noise, RGBA/mesh primitives),
 /// `styles.blood` (style table, tint slots, input records), `textures.blood`
@@ -13,7 +14,7 @@
 namespace facade
 
 /// Library version string.
-pub fn version() -> str { "0.1.0" }
+pub fn version() -> str { "0.2.0" }
 
 // ---------------------------------------------------------------- texture set
 
@@ -31,7 +32,7 @@ pub struct TexSizes {
 }
 
 /// Complete deterministic texture set for one style/variant:
-/// `wall` (512² albedo), `wall_lights` (512² emissive),
+/// `wall` (1024² albedo), `wall_lights` (512² emissive),
 /// `storefront` (256x128 albedo), `storefront_lights` (256x128 emissive),
 /// `roof` (256² flat-roof detail), `roof_pitched` (256² pitched shingle /
 /// slate / tar detail). Roof tiles are luminance maps to multiply by
@@ -39,6 +40,7 @@ pub struct TexSizes {
 pub struct TexSet {
     pub style: u64
     pub variant: u64
+    pub wear: u64
     pub wall: TexRgba
     pub wall_lights: TexRgba
     pub storefront: TexRgba
@@ -48,9 +50,11 @@ pub struct TexSet {
     pub sizes: TexSizes
 }
 
-/// Bytes of RGBA8 texture memory one style's `TexSet` occupies (no mipmaps).
+/// Bytes of RGBA8 texture memory one style's `TexSet` occupies (no mipmaps):
+/// 1024² wall + 512² lights + 2× 256x128 strips + 2× 256² roofs.
 pub fn texture_bytes_per_style() -> u64 {
-    (TILE_W * TILE_H * 4u64) * 2u64
+    (TILE_W * TILE_H * 4u64)
+        + (LIGHT_W * LIGHT_H * 4u64)
         + (STRIP_W * STRIP_H * 4u64) * 2u64
         + (ROOF_W * ROOF_H * 4u64) * 2u64
 }
@@ -73,9 +77,15 @@ pub fn texset_bytes(ts: TexSet) -> u64 {
 }
 
 /// Builds the complete texture set for `style` (0..STYLE_COUNT) and
-/// `variant` (0..VARIANTS). Deterministic: same inputs -> identical bytes.
+/// `variant` (0..VARIANTS) at full weathering (`WEAR_WEATHERED`).
 pub fn facade_texture_set(style: u64, variant: u64) -> TexSet {
-    let wall = facade_wall_texture(style, variant)
+    facade_texture_set_wear(style, variant, WEAR_WEATHERED)
+}
+
+/// Like `facade_texture_set` with explicit `wear` (`WEAR_CLEAN` or
+/// `WEAR_WEATHERED`) selecting the wall albedo weathering intensity.
+pub fn facade_texture_set_wear(style: u64, variant: u64, wear: u64) -> TexSet {
+    let wall = facade_wall_texture_wear(style, variant, wear)
     let wall_lights = facade_wall_lights(style, variant)
     let storefront = facade_storefront_texture(style, variant)
     let storefront_lights = facade_storefront_lights(style, variant)
@@ -86,6 +96,7 @@ pub fn facade_texture_set(style: u64, variant: u64) -> TexSet {
     TexSet {
         style: style
         variant: variant
+        wear: wear
         wall: wall
         wall_lights: wall_lights
         storefront: storefront
@@ -117,9 +128,14 @@ pub fn to_png(t: TexRgba) -> Vec<u8> {
     png.encode(png.Image { w: t.w, h: t.h, rgba: t.rgba.clone() })
 }
 
-/// 512² wall albedo tile as PNG bytes.
+/// 1024² wall albedo tile as PNG bytes (weathered).
 pub fn wall_png(style: u64, variant: u64) -> Vec<u8> {
-    to_png(facade_wall_texture(style, variant))
+    to_png(facade_wall_texture_wear(style, variant, WEAR_WEATHERED))
+}
+
+/// 1024² wall albedo tile at an explicit wear level as PNG bytes.
+pub fn wall_png_wear(style: u64, variant: u64, wear: u64) -> Vec<u8> {
+    to_png(facade_wall_texture_wear(style, variant, wear))
 }
 
 /// 512² wall emissive tile as PNG bytes.

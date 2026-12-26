@@ -359,6 +359,17 @@ priv fn add_awning(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, gh: f64, slot: u6
     cm.extra_tris += 6u64
 }
 
+/// Projecting 3D bay window on the +Z front (frame box + dark glazing panel +
+/// cap and sill projections), used on brick/render residential facades.
+priv fn add_bay_window(mut cm: CityMesh, xf: Xf, bx: f64, yb: f64, hd: f64, bw: f64, fh: f64) -> () {
+    let depth = 0.52
+    cm.extras[SLOT_BAY_FRAME].box_tint(xf, bx, yb + fh * 0.5, hd + depth * 0.5, bw, fh, depth)
+    cm.extras[SLOT_GLASS_DARK].box_tint(xf, bx, yb + fh * 0.5, hd + depth + 0.015, bw * 0.72, fh * 0.64, 0.05)
+    cm.extras[SLOT_BAY_FRAME].box_tint(xf, bx, yb - 0.10, hd + depth * 0.55, bw + 0.22, 0.16, depth + 0.12)
+    cm.extras[SLOT_BAY_FRAME].box_tint(xf, bx, yb + fh + 0.05, hd + depth * 0.55, bw + 0.22, 0.12, depth + 0.12)
+    cm.extra_tris += 48u64
+}
+
 /// Gabled pitched roof with shingle-textured slopes (`pitched[style]`),
 /// gable ends, ridge cap and chimneys / dormers in the extras meshes.
 priv fn add_pitched_roof(
@@ -821,6 +832,64 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
             k += 1u64
         }
         cm.extra_tris += 12u64 + nb * 12u64
+    }
+
+    // 8b. 3D bay windows on residential brick/render (one bay, first two floors)
+    if style == STYLE_BRICK || style == STYLE_RENDER {
+        let bi = (hash_u(spec.seed, 3u64, 0xBA7u64) % fit.bays)
+        let bx = -hw + (bi.to_f64() + 0.5) * bay_w
+        let bw = fmin(2.2, bay_w * 0.62)
+        let nf = if fit.upper_floors < 2u64 { fit.upper_floors } else { 2u64 }
+        let fbi = 0u64
+        while fbi < nf {
+            let yb = fit.storefront_h + (fbi + 1u64).to_f64() * ufh - 0.95
+            add_bay_window(mut cm, xf, bx, yb, hd, bw, ufh * 0.68)
+            fbi += 1u64
+        }
+    }
+
+    // 8c. window boxes / AC units / shutters on a few windows + storefront sign
+    {
+        let mut_r = rng_new(spec.seed ^ 0x51D3u64)
+        let f = 0u64
+        while f < fit.upper_floors {
+            let cell_base = fit.storefront_h + f.to_f64() * ufh
+            let b = 0u64
+            while b < fit.bays {
+                let bx = -hw + (b.to_f64() + 0.5) * bay_w
+                let hb = rng_unit(mut mut_r)
+                if hb < 0.14 {
+                    // AC unit hung under the sill
+                    cm.extras[SLOT_METAL].box_tint(xf, bx, cell_base + ufh * 0.12, hd + 0.20, 0.82, 0.46, 0.42)
+                    cm.extras[SLOT_METAL].box_tint(xf, bx, cell_base + ufh * 0.12 - 0.20, hd + 0.22, 0.86, 0.06, 0.46)
+                    cm.extra_tris += 24u64
+                } else if hb < 0.26 {
+                    // window box planter
+                    cm.extras[SLOT_PLANT_GREEN].box_tint(xf, bx, cell_base + ufh * 0.10, hd + 0.22, bay_w * 0.44, 0.22, 0.28)
+                    cm.extras[SLOT_PLANT_GREEN].box_tint(xf, bx - 0.25 * bay_w, cell_base + ufh * 0.10 + 0.17, hd + 0.22, bay_w * 0.16, 0.18, 0.20)
+                    cm.extras[SLOT_PLANT_GREEN].box_tint(xf, bx + 0.22 * bay_w, cell_base + ufh * 0.10 + 0.14, hd + 0.22, bay_w * 0.12, 0.16, 0.18)
+                    cm.extra_tris += 36u64
+                } else if hb < 0.38 && (style == STYLE_RENDER || style == STYLE_BRICK) {
+                    // a pair of open shutters on selected windows
+                    let sw = bay_w * 0.14
+                    cm.extras[SLOT_SHUTTER_BLUE].box_tint(xf, bx - bay_w * 0.31, cell_base + ufh * 0.48, hd + 0.08, sw, ufh * 0.42, 0.06)
+                    cm.extras[SLOT_SHUTTER_BLUE].box_tint(xf, bx + bay_w * 0.31, cell_base + ufh * 0.48, hd + 0.08, sw, ufh * 0.42, 0.06)
+                    cm.extra_tris += 24u64
+                }
+                b += 1u64
+            }
+            f += 1u64
+        }
+    }
+    // storefront sign band + hanging sign + door push bars (every style)
+    {
+        let sign_w = fmin(4.2, spec.w * 0.34)
+        cm.extras[SLOT_SIGN_WARM].box_tint(xf, door_x - hw * 0.35, fit.storefront_h - 0.36, hd + 0.26, sign_w, 0.52, 0.22)
+        cm.extras[SLOT_SIGN_WARM].box_tint(xf, door_x + hw * 0.36, fit.storefront_h - 0.30, hd + 0.40, 0.72, 0.72, 0.14)
+        let pb0 = fit.storefront_h * 0.46
+        cm.extras[SLOT_METAL].box_tint(xf, door_x - 0.22, pb0, hd + 0.18, 0.06, 0.86, 0.08)
+        cm.extras[SLOT_METAL].box_tint(xf, door_x + 0.22, pb0, hd + 0.18, 0.06, 0.86, 0.08)
+        cm.extra_tris += 12u64 + 12u64 + 24u64
     }
 
     // 9. balconies (residential)

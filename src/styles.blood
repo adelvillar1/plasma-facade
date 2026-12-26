@@ -16,12 +16,22 @@ pub const VARIANTS: u64 = 4
 
 // ---------------------------------------------------------------- tile layout
 
-/// Wall albedo / emissive tile edge (4 bays x 4 upper floors, 128 px cells).
-pub const TILE_W: u64 = 512
-pub const TILE_H: u64 = 512
+/// Wall albedo tile (4 bays x 4 upper floors, 256 px cells) / emissive tile
+/// (512 px, 128 px cells) layout. `CELL` is the 128 px logical cell used by
+/// lighting and window probes; `WALL_CELL` is the 256 px wall albedo cell.
+pub const TILE_W: u64 = 1024
+pub const TILE_H: u64 = 1024
 pub const TILE_COLS: u64 = 4
 pub const TILE_ROWS: u64 = 4
 pub const CELL: u64 = 128
+pub const WALL_CELL: u64 = 256
+pub const LIGHT_W: u64 = 512
+pub const LIGHT_H: u64 = 512
+
+/// Wear levels for wall albedo weathering intensity (clean = lighter extra
+/// weathering; weathered = full rain/soot/efflorescence overlay).
+pub const WEAR_CLEAN: u64 = 0
+pub const WEAR_WEATHERED: u64 = 1
 
 /// Storefront strip (4 bays x 1 ground floor, 64 px bays).
 pub const STRIP_W: u64 = 256
@@ -35,7 +45,7 @@ pub const ROOF_H: u64 = 256
 // ---------------------------------------------------------------- tint slots
 
 /// Extras tint-slot count (documented slot table in README).
-pub const EXTRA_SLOTS: u64 = 12
+pub const EXTRA_SLOTS: u64 = 16
 pub const SLOT_TRIM: u64 = 0
 pub const SLOT_METAL: u64 = 1
 pub const SLOT_TERRACOTTA: u64 = 2
@@ -48,6 +58,10 @@ pub const SLOT_GLASS_DARK: u64 = 8
 pub const SLOT_COPPER: u64 = 9
 pub const SLOT_STONE_MID: u64 = 10
 pub const SLOT_SAFETY_YELLOW: u64 = 11
+pub const SLOT_SIGN_WARM: u64 = 12
+pub const SLOT_PLANT_GREEN: u64 = 13
+pub const SLOT_BAY_FRAME: u64 = 14
+pub const SLOT_SHUTTER_BLUE: u64 = 15
 
 /// Maps a style name ("brick", "render", "glass", "grid", "warehouse",
 /// "civic"; case-sensitive) to its style id; unknown names map to `STYLE_BRICK`.
@@ -338,6 +352,24 @@ pub fn style_spec(style: u64) -> StyleSpec {
     }
 }
 
+/// Pixels per metre in the 1024² wall albedo tile: a 256 px cell spans one
+/// bay (`bay_m`) horizontally and one floor (`floor_m`) vertically. Out of
+/// range `style` ids fall back to the civic spec like `style_spec`.
+pub fn wall_px_per_m(style: u64) -> (f64, f64) {
+    let sp = style_spec(style)
+    (WALL_CELL.to_f64() / sp.bay_m, WALL_CELL.to_f64() / sp.floor_m)
+}
+
+/// Deterministic per-building variant + wear pick from a building seed:
+/// `(variant, wear)` with variant in 0..VARIANTS and wear `WEAR_CLEAN` or
+/// `WEAR_WEATHERED`.
+pub fn pick_variant_wear(style: u64, seed: u64) -> (u64, u64) {
+    let v = hash_unit(style + 17u64, seed, 0xA11CEu64) * (VARIANTS.to_f64())
+    let vi = (v.to_u64()) % VARIANTS
+    let w = hash_unit(style + 31u64, seed, 0x5EA50u64) < 0.5
+    (vi, if w { WEAR_CLEAN } else { WEAR_WEATHERED })
+}
+
 /// Linear tint for an extras slot (see the slot table in the README). Out of
 /// range slots wrap modulo `EXTRA_SLOTS`.
 pub fn extra_tint(slot: u64) -> [f32; 3] {
@@ -353,7 +385,11 @@ pub fn extra_tint(slot: u64) -> [f32; 3] {
     else if s == SLOT_GLASS_DARK { hex3_f32("#1a2026") }
     else if s == SLOT_COPPER { hex3_f32("#3f6b5e") }
     else if s == SLOT_STONE_MID { hex3_f32("#8f8672") }
-    else { hex3_f32("#c9a227") }
+    else if s == SLOT_SAFETY_YELLOW { hex3_f32("#c9a227") }
+    else if s == SLOT_SIGN_WARM { hex3_f32("#f1d9a8") }
+    else if s == SLOT_PLANT_GREEN { hex3_f32("#4e6b3a") }
+    else if s == SLOT_BAY_FRAME { hex3_f32("#5b5145") }
+    else { hex3_f32("#3c5568") }
 }
 
 /// Input record for one building placed into a `CityMesh`.

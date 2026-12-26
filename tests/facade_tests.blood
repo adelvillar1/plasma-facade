@@ -57,6 +57,25 @@ priv fn count_distinct(cols: Vec<u64>) -> u64 {
     uniq.len()
 }
 
+/// Brick/civic mortar classifier on a base pixel (pale mortar has G/R > 0.72;
+/// red brick and dark joints stay below).
+priv fn is_mortar_px(p: [u8; 3]) -> bool {
+    p[1].to_u64() * 100u64 > p[0].to_u64() * 72u64
+}
+
+/// Sum of RGB channels of a base pixel (proportional to luminance).
+priv fn base_luma(p: [u8; 3]) -> f64 {
+    p[0].to_f64() + p[1].to_f64() + p[2].to_f64()
+}
+
+/// Mean absolute per-channel difference between two RGBA pixels.
+priv fn px_diff(a: [u8; 4], b: [u8; 4]) -> f64 {
+    let dr = std.f64.abs(a[0].to_f64() - b[0].to_f64())
+    let dg = std.f64.abs(a[1].to_f64() - b[1].to_f64())
+    let db = std.f64.abs(a[2].to_f64() - b[2].to_f64())
+    (dr + dg + db) / 3.0
+}
+
 // ---------------------------------------------------------------- fixture specs (mirror generator)
 
 priv fn t_mesh_case_specs() -> Vec<BuildingSpec> {
@@ -204,12 +223,13 @@ test "style_id maps names and clamps unknown names to brick" {
     assert style_name(99u64) == "civic"
 }
 
-test "extra tint slots: 12 distinct linear tints, wrapping out-of-range" {
-    assert EXTRA_SLOTS == 12u64
+test "extra tint slots: 16 distinct linear tints, wrapping out-of-range" {
+    assert EXTRA_SLOTS == 16u64
     assert SLOT_TRIM == 0u64 && SLOT_METAL == 1u64 && SLOT_TERRACOTTA == 2u64
     assert SLOT_SLATE == 3u64 && SLOT_AWNING == 4u64 && SLOT_CREAM == 5u64
     assert SLOT_BRICK_DARK == 6u64 && SLOT_WOOD == 7u64 && SLOT_GLASS_DARK == 8u64
     assert SLOT_COPPER == 9u64 && SLOT_STONE_MID == 10u64 && SLOT_SAFETY_YELLOW == 11u64
+    assert SLOT_SIGN_WARM == 12u64 && SLOT_PLANT_GREEN == 13u64 && SLOT_BAY_FRAME == 14u64 && SLOT_SHUTTER_BLUE == 15u64
     let i = 0u64
     while i < EXTRA_SLOTS {
         let t = extra_tint(i)
@@ -226,7 +246,7 @@ test "extra tint slots: 12 distinct linear tints, wrapping out-of-range" {
         i += 1u64
     }
     let a = extra_tint(0u64)
-    let b = extra_tint(12u64)
+    let b = extra_tint(EXTRA_SLOTS)
     assert a[0] == b[0] && a[1] == b[1] && a[2] == b[2]
 }
 
@@ -360,25 +380,25 @@ test "wall UV mapping: storefront vs upper bands, endpoints and monotonicity" {
 
 test "texture set sizes and memory budget" {
     let ts = facade_texture_set(STYLE_BRICK, 0u64)
-    assert ts.style == STYLE_BRICK && ts.variant == 0u64
-    assert ts.wall.w == 512u64 && ts.wall.h == 512u64 && ts.wall.rgba.len() == 1048576u64
+    assert ts.style == STYLE_BRICK && ts.variant == 0u64 && ts.wear == WEAR_WEATHERED
+    assert ts.wall.w == 1024u64 && ts.wall.h == 1024u64 && ts.wall.rgba.len() == 4194304u64
     assert ts.wall_lights.w == 512u64 && ts.wall_lights.h == 512u64
     assert ts.storefront.w == 256u64 && ts.storefront.h == 128u64
     assert ts.storefront_lights.w == 256u64 && ts.storefront_lights.h == 128u64
     assert ts.roof.w == 256u64 && ts.roof.h == 256u64
     assert ts.roof_pitched.w == 256u64 && ts.roof_pitched.h == 256u64
-    assert ts.sizes.wall_w == 512u64 && ts.sizes.wall_h == 512u64
+    assert ts.sizes.wall_w == 1024u64 && ts.sizes.wall_h == 1024u64
     assert ts.sizes.strip_w == 256u64 && ts.sizes.strip_h == 128u64
     assert ts.sizes.roof_w == 256u64 && ts.sizes.roof_h == 256u64
-    let per = 512u64 * 512u64 * 4u64 * 2u64 + 256u64 * 128u64 * 4u64 * 2u64 + 256u64 * 256u64 * 4u64 * 2u64
+    let per = 1024u64 * 1024u64 * 4u64 + 512u64 * 512u64 * 4u64 + 256u64 * 128u64 * 4u64 * 2u64 + 256u64 * 256u64 * 4u64 * 2u64
     assert texture_bytes_per_style() == per
-    assert per == 2883584u64
+    assert per == 6029312u64
     assert ts.sizes.total_bytes == per
     assert texset_bytes(ts) == per
-    assert rgba_len(ts.wall) == 1048576u64
+    assert rgba_len(ts.wall) == 4194304u64
     assert texture_bytes_all_styles() == per * 6u64
-    assert texture_bytes_all_styles() == 17301504u64
-    assert texture_bytes_all_styles() <= 24u64 * 1024u64 * 1024u64
+    assert texture_bytes_all_styles() == 36175872u64
+    assert texture_bytes_all_styles() <= 48u64 * 1024u64 * 1024u64
     assert texture_bytes_all_variants() == texture_bytes_all_styles() * VARIANTS
 }
 
@@ -463,9 +483,11 @@ test "committed PNG fixtures: file hashes match and decode to the recorded RGBA"
             assert t_sha_hex(bytes) == f[5]
             let img = png.decode(bytes)?
             // dimensions by component
-            let mut_ew = 512u64
-            let mut_eh = 512u64
-            if comp == "storefront" || comp == "storefront_lights" {
+            let mut_ew = 1024u64
+            let mut_eh = 1024u64
+            if comp == "wall_lights" {
+                mut_ew = 512u64; mut_eh = 512u64
+            } else if comp == "storefront" || comp == "storefront_lights" {
                 mut_ew = 256u64; mut_eh = 128u64
             } else if comp == "roof" || comp == "pitched" {
                 mut_ew = 256u64; mut_eh = 256u64
@@ -520,101 +542,156 @@ test "probes.tsv pixel probes match regenerated wall/storefront tiles" {
     }
 }
 
-test "brick albedo: running bond, mortar joints, per-brick tone variation, soot streaks" {
+test "brick albedo: running bond, mortar joints, per-brick tone variation, periodic base" {
     let seed = 1000u64
-    let mortar = wall_base_pixel(STYLE_BRICK, 5u64, 1u64, seed)
-    let b1 = wall_base_pixel(STYLE_BRICK, 40u64, 8u64, seed)
-    let b2 = wall_base_pixel(STYLE_BRICK, 40u64 + 64u64, 8u64, seed)
+    let mortar = wall_base_pixel(STYLE_BRICK, 5u64, 2u64, seed)
+    let b1 = wall_base_pixel(STYLE_BRICK, 80u64, 8u64, seed)
+    let b2 = wall_base_pixel(STYLE_BRICK, 180u64, 8u64, seed)
     // mortar is pale concrete, brick is red-brown (R >> G/B)
     assert mortar[0] > b1[0] && mortar[1] > b1[1] && mortar[2] > b1[2]
     assert b1[0].to_f64() > b1[1].to_f64() * 1.5 && b1[1].to_f64() > b1[2].to_f64()
     assert b1[0] != b2[0] || b1[1] != b2[1]
-    // running bond: odd rows shift the vertical joints by half a brick (32 px)
+    // running bond: odd rows shift the vertical joints by half a brick (25.6 px)
     let even_joint = wall_base_pixel(STYLE_BRICK, 0u64, 8u64, seed) // row 0: joint at x=0
-    let even_brick = wall_base_pixel(STYLE_BRICK, 40u64, 8u64, seed)
-    let odd_joint = wall_base_pixel(STYLE_BRICK, 32u64, 20u64, seed) // row 1: joint at x=32
-    let odd_brick = wall_base_pixel(STYLE_BRICK, 40u64, 20u64, seed)
+    let even_brick = wall_base_pixel(STYLE_BRICK, 80u64, 8u64, seed)
+    let odd_joint = wall_base_pixel(STYLE_BRICK, 26u64, 26u64, seed) // row 1: joint near x=26
+    let odd_brick = wall_base_pixel(STYLE_BRICK, 80u64, 26u64, seed)
     assert even_joint[0] > even_brick[0]
     assert odd_joint[0] > odd_brick[0]
     // many distinct brick tones across a row
     let tones = Vec.with_capacity<u64>(16u64)
     let i = 0u64
     while i < 8u64 {
-        let p = wall_base_pixel(STYLE_BRICK, i * 64u64 + 30u64, 40u64, seed)
+        let p = wall_base_pixel(STYLE_BRICK, i * 60u64 + 30u64, 8u64, seed)
         tones.push((p[0].to_u64() << 16u64) | (p[1].to_u64() << 8u64) | p[2].to_u64())
         i += 1u64
     }
     assert count_distinct(tones) >= 5u64
-    // periodic across the 512 tile in both axes for all styles
+    // periodic across the 1024 tile in both axes for all styles
     let s = 0u64
     while s < STYLE_COUNT {
         let a = wall_base_pixel(s, 10u64, 10u64, 555u64)
-        let bx = wall_base_pixel(s, 522u64, 10u64, 555u64)
-        let by = wall_base_pixel(s, 10u64, 522u64, 555u64)
+        let bx = wall_base_pixel(s, 1034u64, 10u64, 555u64)
+        let by = wall_base_pixel(s, 10u64, 1034u64, 555u64)
         assert a[0] == bx[0] && a[1] == bx[1] && a[2] == bx[2]
         assert a[0] == by[0] && a[1] == by[1] && a[2] == by[2]
         s += 1u64
     }
 }
 
-test "brick wall tile: lintel/sill relief, reveal shadow, muntins, soot weathering" {
+test "brick wall tile: lintel/sill relief, reveal shadow, muntins, sill weathering" {
     let t = facade_wall_texture(STYLE_BRICK, 0u64)
-    // lintel band (row 10..22) is pale concrete, frame (y 24..) is brighter still
-    let lintel = rgba_at(t, 64u64, 16u64)
-    let brick_above = rgba_at(t, 30u64, 6u64)
-    let sill = rgba_at(t, 64u64, 102u64)
-    let shadow = rgba_at(t, 64u64, 108u64)
-    assert luma(lintel) > luma(brick_above) + 90u64
+    // lintel / soldier head at y~30, frame, sill and drip shadow (256 cell)
+    let lintel = rgba_at(t, 180u64, 32u64)
+    let brick_above = rgba_at(t, 60u64, 12u64)
+    let sill = rgba_at(t, 128u64, 204u64)
+    let shadow = rgba_at(t, 128u64, 216u64)
+    assert luma(lintel) > luma(brick_above) + 40u64
     assert luma(sill) > luma(shadow)
     // reveal shadow at the top of the glass is dark
-    let reveal = rgba_at(t, 46u64, 29u64)
-    let glass = rgba_at(t, 46u64, 44u64)
+    let reveal = rgba_at(t, 96u64, 68u64)
+    let glass = rgba_at(t, 96u64, 96u64)
     assert luma(reveal) < luma(glass)
-    // muntin is frame colour (brighter than glass)
-    let muntin = rgba_at(t, 64u64, 44u64)
-    assert luma(muntin) > luma(glass) + 150u64
+    // meeting rail / muntin is frame colour (brighter than glass)
+    let muntin = rgba_at(t, 128u64, 122u64)
+    assert luma(muntin) > luma(glass) + 80u64
     // glass is blue-ish (B > R)
     assert glass[2] > glass[0]
-    // soot streaks in the brick piers beside the openings darken the base colour
-    let mut_soot = 0u64
+    // rain streaks / grime below the sill darken the wall vs the base pattern
+    let mut_streak = 0u64
     let r = 0u64
     while r < TILE_ROWS {
-        let cy = r * 128u64
-        let x = 4u64
-        while x < 18u64 {
-            let yy = 30u64
-            while yy < 70u64 {
+        let cy = r * WALL_CELL
+        let x = 36u64
+        while x < 220u64 {
+            let yy = 217u64
+            while yy < 244u64 {
                 let p = rgba_at(t, x, cy + yy)
                 let base = wall_base_pixel(STYLE_BRICK, x, cy + yy, 1000u64)
-                if p[0] < base[0] && p[1] < base[1] { mut_soot += 1u64 }
+                if p[0] < base[0] && p[1] < base[1] && p[2] < base[2] { mut_streak += 1u64 }
                 yy += 2u64
             }
             x += 2u64
         }
         r += 1u64
     }
-    assert mut_soot > 20u64
+    assert mut_streak > 40u64
+    // lowest row carries more grime than the row above at the same offset
+    let mut_low = 0u64
+    let mut_hi = 0u64
+    let k = 0u64
+    while k < 60u64 {
+        let x2 = 8u64 + k * 4u64
+        mut_low += luma(rgba_at(t, x2, 768u64 + 236u64))
+        mut_hi += luma(rgba_at(t, x2, 512u64 + 236u64))
+        k += 1u64
+    }
+    assert mut_low < mut_hi
 }
 
 test "glass curtain wall: panel gradient, spandrel band, mullion shadow, interior hints" {
     let t = facade_wall_texture(STYLE_GLASS, 0u64)
-    let top = rgba_at(t, 30u64, 10u64)
-    let mid = rgba_at(t, 30u64, 45u64)
-    let bottom = rgba_at(t, 30u64, 80u64)
-    assert luma(top) > luma(mid) && luma(mid) > luma(bottom)
-    assert top[2] > top[0]  // cool blue glass
+    // averaged over all 16 cells so partial blinds/curtains do not skew one probe:
+    // top < mid < bottom gradient rule (top brightest), cool blue glass
+    let mut_t = 0u64
+    let mut_m = 0u64
+    let mut_b = 0u64
+    let mut_tr = 0u64
+    let mut_tb = 0u64
+    let mut_cell_means = Vec.with_capacity<u64>(16u64)
+    let r = 0u64
+    while r < TILE_ROWS {
+        let c = 0u64
+        while c < TILE_COLS {
+            let cx = c * WALL_CELL
+            let cy = r * WALL_CELL
+            let pt = rgba_at(t, cx + 60u64, cy + 20u64)
+            let pm = rgba_at(t, cx + 60u64, cy + 60u64)
+            let pb = rgba_at(t, cx + 60u64, cy + 160u64)
+            mut_t += luma(pt); mut_m += luma(pm); mut_b += luma(pb)
+            mut_tr += pt[0].to_u64(); mut_tb += pt[2].to_u64()
+            // per-cell mean glass luminance over the left pane interior
+            let mut_sum = 0u64
+            let mut_n = 0u64
+            let yy = 20u64
+            while yy < 160u64 {
+                let xx = 20u64
+                while xx < 112u64 {
+                    mut_sum += luma(rgba_at(t, cx + xx, cy + yy))
+                    mut_n += 1u64
+                    xx += 4u64
+                }
+                yy += 8u64
+            }
+            mut_cell_means.push(mut_sum / mut_n)
+            c += 1u64
+        }
+        r += 1u64
+    }
+    assert mut_t > mut_m && mut_m > mut_b
+    assert mut_tb > mut_tr  // cool blue glass
+    // per-cell reflection/interior variation: cell mean glass luma spread
+    let mut_min = 100000u64
+    let mut_max = 0u64
+    for i in 0..16u64 {
+        let v = mut_cell_means[i]
+        if v < mut_min { mut_min = v }
+        if v > mut_max { mut_max = v }
+    }
+    assert mut_max > mut_min + 20u64
+    let bottom = rgba_at(t, 60u64, 160u64)
     // spandrel band below the vision glass is dark and distinct
-    let spandrel = rgba_at(t, 64u64, 106u64)
+    let spandrel = rgba_at(t, 128u64, 212u64)
     assert luma(spandrel) < luma(bottom)
     // frame edge mullion at x=1 is bright metal; centre mullion highlight brighter than glass
-    let edge = rgba_at(t, 1u64, 40u64)
-    let mull = rgba_at(t, 62u64, 40u64)
-    let glass_adj = rgba_at(t, 58u64, 40u64)
+    let edge = rgba_at(t, 1u64, 60u64)
+    let mull = rgba_at(t, 124u64, 60u64)
+    let glass_adj = rgba_at(t, 116u64, 60u64)
     assert luma(edge) > luma(glass_adj)
     assert luma(mull) > luma(glass_adj)
     // mullion drop shadow to the right of the centre mullion is darker than glass further right
-    let shadow = rgba_at(t, 67u64, 40u64)
-    let far = rgba_at(t, 80u64, 40u64)
+    let shadow = rgba_at(t, 137u64, 60u64)
+    let far = rgba_at(t, 160u64, 60u64)
     assert luma(shadow) < luma(far)
     // interior hints: within the 4x4 cells, glass rectangles contain distinct luminance bands
     // (blinds / ceiling strip / curtains) -> per-cell luminance std-ish spread
@@ -623,13 +700,13 @@ test "glass curtain wall: panel gradient, spandrel band, mullion shadow, interio
     while r < TILE_ROWS {
         let c = 0u64
         while c < TILE_COLS {
-            let x0 = c * 128u64 + 8u64
-            let y0 = r * 128u64 + 6u64
+            let x0 = c * WALL_CELL + 16u64
+            let y0 = r * WALL_CELL + 12u64
             let mut_min = 10000u64
             let mut_max = 0u64
             let yy = 0u64
-            while yy < 60u64 {
-                let p = rgba_at(t, x0, y0 + yy * 1u64)
+            while yy < 120u64 {
+                let p = rgba_at(t, x0, y0 + yy)
                 let l = luma(p)
                 if l < mut_min { mut_min = l }
                 if l > mut_max { mut_max = l }
@@ -649,14 +726,14 @@ test "glass curtain wall: panel gradient, spandrel band, mullion shadow, interio
     while r2 < TILE_ROWS {
         let c2 = 0u64
         while c2 < TILE_COLS {
-            let gx0 = c2 * 128u64 + 8u64
-            let gy0 = r2 * 128u64 + 8u64
+            let gx0 = c2 * WALL_CELL + 12u64
+            let gy0 = r2 * WALL_CELL + 12u64
             let mut_has_edge = false
             let k = 0u64
-            while k < 70u64 {
+            while k < 140u64 {
                 let a = luma(rgba_at(t, gx0, gy0 + k))
-                let b = luma(rgba_at(t, gx0 + 20u64, gy0 + k))
-                if a > b + 22u64 || b > a + 22u64 { mut_has_edge = true }
+                let b = luma(rgba_at(t, gx0 + 40u64, gy0 + k))
+                if a > b + 18u64 || b > a + 18u64 { mut_has_edge = true }
                 k += 1u64
             }
             if mut_has_edge { mut_edge_cells += 1u64 }
@@ -667,49 +744,50 @@ test "glass curtain wall: panel gradient, spandrel band, mullion shadow, interio
     assert mut_edge_cells >= 5u64
 }
 
-test "render & civic & grid albedo details: shutters/cracks, ashlar/pilaster, panel joints" {
+test "render & civic & grid albedo details: shutters/lintel, ashlar/pilaster, panel joints" {
     let tr = facade_wall_texture(STYLE_RENDER, 0u64)
-    // shutter (slate blue / green) darker & cooler than wall, with slat rows
-    let wall = rgba_at(tr, 6u64, 60u64)
-    let shutter = rgba_at(tr, 20u64, 60u64)
+    // shutter (muted green/blue) darker than stucco, with slat rows
+    let wall = rgba_at(tr, 8u64, 120u64)
+    let shutter = rgba_at(tr, 36u64, 120u64)
     assert luma(shutter) < luma(wall)
-    // slat rows alternate on the shutter: slat line at y=30, base at y=28
-    let slat = luma(rgba_at(tr, 20u64, 30u64))
-    let shutter_base = luma(rgba_at(tr, 20u64, 28u64))
-    assert slat < shutter_base
-    // centre muntin is the grey frame colour at x=63, y=45 while the pane is cool glass
-    let mnt = rgba_at(tr, 63u64, 45u64)
-    assert mnt[0] == 86u8 && mnt[1] == 90u8 && mnt[2] == 94u8
-    let pane_col = rgba_at(tr, 48u64, 45u64)
+    // highlight row right under a slat line is brighter than the slat line
+    let slat = luma(rgba_at(tr, 36u64, 120u64))
+    let slat_hi = luma(rgba_at(tr, 36u64, 122u64))
+    assert slat < slat_hi
+    // meeting rail / sash bar is pale frame, pane is cool glass
+    let mnt = rgba_at(tr, 128u64, 122u64)
+    let pane_col = rgba_at(tr, 110u64, 90u64)
+    assert luma(mnt) > luma(pane_col) + 80u64
     assert pane_col[2] > pane_col[0]
 
     let tc = facade_wall_texture(STYLE_CIVIC, 0u64)
-    // pilaster strips (x 0..10, 118..128) are brighter stone than ashlar field
-    let pil = rgba_at(tc, 4u64, 70u64)
-    let ashlar = rgba_at(tc, 16u64, 70u64)
+    // pilaster strips (x 0..20, 236..256) are brighter stone than ashlar field
+    // (use interior cell 1 to avoid the alternate-size edge quoins)
+    let pil = rgba_at(tc, 264u64, 140u64)
+    let ashlar = rgba_at(tc, 290u64, 140u64)
     assert luma(pil) > luma(ashlar)
     // keystone above window centre, lintel band, sill and shadow
-    let key = rgba_at(tc, 64u64, 10u64)
-    let opening = rgba_at(tc, 46u64, 46u64)
-    assert luma(key) > luma(opening) + 150u64
-    let sill = rgba_at(tc, 64u64, 102u64)
-    let sill_shadow = rgba_at(tc, 64u64, 108u64)
+    let key = rgba_at(tc, 128u64, 30u64)
+    let opening = rgba_at(tc, 96u64, 100u64)
+    assert luma(key) > luma(opening) + 100u64
+    let sill = rgba_at(tc, 128u64, 200u64)
+    let sill_shadow = rgba_at(tc, 128u64, 214u64)
     assert luma(sill) > luma(sill_shadow)
-    // ashlar joint at y=0 of each 32 px course
-    let joint = wall_base_pixel(STYLE_CIVIC, 20u64, 0u64, 1000u64 + STYLE_CIVIC * 97u64)
-    let block = wall_base_pixel(STYLE_CIVIC, 20u64, 16u64, 1000u64 + STYLE_CIVIC * 97u64)
+    // ashlar joint at y=0 of each 32 px course, block face at y=16
+    let joint = wall_base_pixel(STYLE_CIVIC, 40u64, 0u64, 1000u64 + STYLE_CIVIC * 97u64)
+    let block = wall_base_pixel(STYLE_CIVIC, 40u64, 16u64, 1000u64 + STYLE_CIVIC * 97u64)
     assert luma([joint[0], joint[1], joint[2], 255u8]) < luma([block[0], block[1], block[2], 255u8])
 
     let tg = facade_wall_texture(STYLE_GRID, 0u64)
     // panel joints at cell boundaries are dark; bevel next to them is light
-    let joint2 = rgba_at(tg, 1u64, 64u64)
-    let bevel = rgba_at(tg, 5u64, 64u64)
-    let panel = rgba_at(tg, 14u64, 70u64)
+    let joint2 = rgba_at(tg, 2u64, 130u64)
+    let bevel = rgba_at(tg, 8u64, 130u64)
+    let panel = rgba_at(tg, 30u64, 140u64)
     assert luma(joint2) < luma(panel)
     assert luma(bevel) > luma(panel)
     // spandrel panel below the window with groove
-    let sp = rgba_at(tg, 64u64, 100u64)
-    let groove = rgba_at(tg, 64u64, 107u64)
+    let sp = rgba_at(tg, 128u64, 206u64)
+    let groove = rgba_at(tg, 128u64, 214u64)
     assert luma(sp) > luma(groove)
 }
 
@@ -1012,7 +1090,7 @@ test "lit-window clipping probe: warm pixels dominate, R>=250 fraction below 5% 
         let mut_sg = 0u64
         let mut_sb = 0u64
         let v = 0u64
-        while v < 3u64 {
+        while v < 8u64 {
             let t = facade_wall_lights(s, v)
             let n = t.w * t.h
             let mut_i = 0u64
@@ -1031,11 +1109,12 @@ test "lit-window clipping probe: warm pixels dominate, R>=250 fraction below 5% 
             }
             v += 1u64
         }
-        assert mut_lit > 30000u64
-        // clipped fraction documented threshold: <= 5% (fixtures measure 0.1-0.5%)
+        assert mut_lit > 60000u64
+        // clipped fraction documented threshold: <= 5% (fixtures measure 0.6-1.5%)
         assert mut_clip > 0u64
         assert mut_clip.to_f64() / mut_lit.to_f64() <= 0.05
-        assert mut_warm.to_f64() / mut_lit.to_f64() >= 0.60
+        let wf = mut_warm.to_f64() / mut_lit.to_f64()
+        assert wf >= 0.55 && wf <= 0.85
         assert mut_sr > mut_sg && mut_sg > mut_sb
     }
 }
@@ -1083,27 +1162,32 @@ test "lit windows only emit inside glass panes (frames/mullions/spandrels stay b
 test "cell_lit / cell_level agree with pixel probes for every style" {
     let s = 0u64
     while s < STYLE_COUNT {
-        let t = facade_wall_lights(s, 1u64)
         let (px, py) = window_probe(s)
         assert px < CELL && py < CELL
         let mut_any_lit = false
-        let r = 0u64
-        while r < TILE_ROWS {
-            let c = 0u64
-            while c < TILE_COLS {
-                let p = rgba_at(t, c * CELL + px, r * CELL + py)
-                let lit = p[0] > 0u8 || p[1] > 0u8 || p[2] > 0u8
-                assert cell_lit(t, s, c, r) == lit
-                if lit {
-                    mut_any_lit = true
-                    let lv = cell_level(t, s, c, r)
-                    assert lv > 0.20 && lv <= 1.0
-                } else {
-                    assert cell_level(t, s, c, r) == 0.0
+        // sparse styles (warehouse) can have an unlit tile; check all 4 variants
+        let v = 0u64
+        while v < 4u64 {
+            let t = facade_wall_lights(s, v)
+            let r = 0u64
+            while r < TILE_ROWS {
+                let c = 0u64
+                while c < TILE_COLS {
+                    let p = rgba_at(t, c * CELL + px, r * CELL + py)
+                    let lit = p[0] > 0u8 || p[1] > 0u8 || p[2] > 0u8
+                    assert cell_lit(t, s, c, r) == lit
+                    if lit {
+                        mut_any_lit = true
+                        let lv = cell_level(t, s, c, r)
+                        assert lv > 0.20 && lv <= 1.0
+                    } else {
+                        assert cell_level(t, s, c, r) == 0.0
+                    }
+                    c += 1u64
                 }
-                c += 1u64
+                r += 1u64
             }
-            r += 1u64
+            v += 1u64
         }
         assert mut_any_lit
         s += 1u64
@@ -1452,7 +1536,7 @@ test "25-building test city: totals fixture, tri budget and all 12 extras slots 
             assert mut_e[s2] >= mut_b[s2] * 150u64
             s2 += 1u64
         }
-        // all 12 extras slots receive geometry
+        // all 16 extras slots receive geometry
         let mut_used = 0u64
         let k = 0u64
         while k < EXTRA_SLOTS {
@@ -1758,7 +1842,7 @@ test "PNG helpers encode deterministic, decodable tiles" {
     assert png1.len() == png2.len() && t_sha_hex(png1) == t_sha_hex(png2)
     assert png1.len() > 1000u64
     let img = png.decode(png1)?
-    assert img.w == 512u64 && img.h == 512u64
+    assert img.w == 1024u64 && img.h == 1024u64
     assert t_sha_hex(img.rgba) == t_sha_hex(facade_wall_texture(STYLE_BRICK, 0u64).rgba)
     let sl = storefront_png(STYLE_CIVIC, 0u64)
     let im2 = png.decode(sl)?
@@ -1771,4 +1855,591 @@ test "PNG helpers encode deterministic, decodable tiles" {
     assert im4.w == 256u64 && im4.h == 256u64
     // to_png matches the per-component helper
     assert t_sha_hex(to_png(roof_texture(0u64))) == t_sha_hex(rp)
+}
+
+test "brick material scale: 48 courses, 20 bricks, half-brick bond, per-brick variation" {
+    let seed = 1000u64
+    // course boundaries from mortar line starts down a column (x=12, never a
+    // vertical joint) -> 48 courses, pitch ~21.33 px (19-21 px allowed)
+    let mut_prev = false
+    let mut_courses = 0u64
+    let y = 0u64
+    while y < TILE_H {
+        let p = wall_base_pixel(STYLE_BRICK, 12u64, y, seed)
+        let m = is_mortar_px(p)
+        if m && !mut_prev { mut_courses += 1u64 }
+        mut_prev = m
+        y += 1u64
+    }
+    assert mut_courses >= 44u64 && mut_courses <= 52u64
+    let course_px = 1024.0 / mut_courses.to_f64()
+    assert course_px >= 18.0 && course_px <= 22.0
+    // vertical joints across row 0 (y=8) -> 20 bricks, pitch ~51 px
+    let mut_vprev = false
+    let mut_vjoints = 0u64
+    let x = 0u64
+    while x < TILE_W {
+        let p = wall_base_pixel(STYLE_BRICK, x, 8u64, seed)
+        let m = is_mortar_px(p)
+        if m && !mut_vprev { mut_vjoints += 1u64 }
+        mut_vprev = m
+        x += 1u64
+    }
+    assert mut_vjoints >= 18u64 && mut_vjoints <= 22u64
+    let brick_px = 1024.0 / mut_vjoints.to_f64()
+    assert brick_px >= 46.0 && brick_px <= 56.0
+    // running-bond offset: first vertical joint of row 0 (~0) vs row 1 (~26)
+    let mut_j0 = -1i64
+    let x0 = 0i64
+    while x0 < 128i64 {
+        let p = wall_base_pixel(STYLE_BRICK, x0.to_u64(), 8u64, seed)
+        if is_mortar_px(p) && mut_j0 < 0i64 { mut_j0 = x0 }
+        x0 += 1i64
+    }
+    let mut_j1 = -1i64
+    let x1 = 0i64
+    while x1 < 128i64 {
+        let p = wall_base_pixel(STYLE_BRICK, x1.to_u64(), 26u64, seed)
+        if is_mortar_px(p) && mut_j1 < 0i64 { mut_j1 = x1 }
+        x1 += 1i64
+    }
+    let mut_off = (mut_j1 - mut_j0).to_f64()
+    if mut_off < 0.0 { mut_off += brick_px }
+    assert mut_off > brick_px * 0.35 && mut_off < brick_px * 0.65
+    // per-brick tone variation: sample all 48 x 20 brick centres
+    let mut_sum = 0.0
+    let mut_sq = 0.0
+    let mut_cnt = 0u64
+    let cp = 1024.0 / 48.0
+    let bp = 1024.0 / 20.0
+    let r = 0u64
+    while r < 48u64 {
+        let yc = ((r.to_f64() + 0.5) * cp).to_i64().to_u64()
+        let off = if (r % 2u64) == 1u64 { bp * 0.5 } else { 0.0 }
+        let col = 0u64
+        while col < 20u64 {
+            let xf = col.to_f64() * bp + off + bp * 0.5
+            let xi = std.f64.round(xf).to_i64()
+            let xw = ((xi % 1024i64) + 1024i64) % 1024i64
+            let p = wall_base_pixel(STYLE_BRICK, xw.to_u64(), yc, seed)
+            let l = base_luma(p)
+            mut_sum += l
+            mut_sq += l * l
+            mut_cnt += 1u64
+            col += 1u64
+        }
+        r += 1u64
+    }
+    let mean = mut_sum / mut_cnt.to_f64()
+    let var = mut_sq / mut_cnt.to_f64() - mean * mean
+    let rel = std.f64.sqrt(fmax(var, 0.0)) / mean
+    assert rel >= 0.04 && rel <= 0.18
+    // occasional dark/odd brick: present but under 3% of bricks
+    let mut_dark = 0u64
+    let r2 = 0u64
+    while r2 < 48u64 {
+        let yc = ((r2.to_f64() + 0.5) * cp).to_i64().to_u64()
+        let off = if (r2 % 2u64) == 1u64 { bp * 0.5 } else { 0.0 }
+        let col = 0u64
+        while col < 20u64 {
+            let xf = col.to_f64() * bp + off + bp * 0.5
+            let xi = std.f64.round(xf).to_i64()
+            let xw = ((xi % 1024i64) + 1024i64) % 1024i64
+            let p = wall_base_pixel(STYLE_BRICK, xw.to_u64(), yc, seed)
+            if base_luma(p) < mean * 0.80 { mut_dark += 1u64 }
+            col += 1u64
+        }
+        r2 += 1u64
+    }
+    assert mut_dark > 0u64
+    assert mut_dark * 100u64 < mut_cnt * 3u64
+    // no repeated vertical strokes beside windows: brick pier columns in the
+    // interior cells equal the continuous brick base
+    let tile = facade_wall_texture(STYLE_BRICK, 0u64)
+    let rr = 0u64
+    while rr < TILE_ROWS {
+        let cc = 0u64
+        while cc < TILE_COLS {
+            if cc == 1u64 || cc == 2u64 {
+                let px = rgba_at(tile, cc * WALL_CELL + 30u64, rr * WALL_CELL + 100u64)
+                let base = wall_base_pixel(STYLE_BRICK, cc * WALL_CELL + 30u64, rr * WALL_CELL + 100u64, 1000u64)
+                assert px[0] == base[0] && px[1] == base[1] && px[2] == base[2]
+            }
+            cc += 1u64
+        }
+        rr += 1u64
+    }
+    // one proper downpipe at the bay 2|3 edge (x~762)
+    let pipe = rgba_at(tile, 768u64, 500u64)
+    let pbase = wall_base_pixel(STYLE_BRICK, 768u64, 500u64, 1000u64)
+    assert pipe[0] != pbase[0] || pipe[1] != pbase[1] || pipe[2] != pbase[2]
+}
+
+test "material scales: render/civic/grid/warehouse from bay/floor metrics" {
+    // wall_px_per_m = 256 / bay_m and 256 / floor_m for every style (1024 wall)
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let sp = style_spec(s)
+        let (px, py) = wall_px_per_m(s)
+        assert approx(px, 256.0 / sp.bay_m, 1.0e-9)
+        assert approx(py, 256.0 / sp.floor_m, 1.0e-9)
+        assert px > 40.0 && px < 140.0 && py > 40.0 && py < 140.0
+        s += 1u64
+    }
+    // civic ashlar: 32 courses, 32 px each (~0.55 m), measured by row-mean
+    // luma minima over all x (joints darken whole rows)
+    let cseed = 1000u64 + STYLE_CIVIC * 97u64
+    let row_means = Vec.with_capacity<f64>(1024u64)
+    let mut_allsum = 0.0
+    let y = 0u64
+    while y < TILE_H {
+        let mut_sum = 0.0
+        let mut_n = 0u64
+        let x = 0u64
+        while x < TILE_W {
+            let p = wall_base_pixel(STYLE_CIVIC, x, y, cseed)
+            mut_sum += base_luma(p)
+            mut_n += 1u64
+            x += 8u64
+        }
+        let rm = mut_sum / mut_n.to_f64()
+        row_means.push(rm)
+        mut_allsum += rm
+        y += 1u64
+    }
+    let all_avg = mut_allsum / 1024.0
+    let mut_prev = false
+    let mut_courses = 0u64
+    let yy = 0u64
+    while yy < TILE_H {
+        let dark = row_means[yy] < all_avg * 0.84
+        if dark && !mut_prev { mut_courses += 1u64 }
+        mut_prev = dark
+        yy += 1u64
+    }
+    assert mut_courses >= 29u64 && mut_courses <= 35u64
+    let c_pitch = 1024.0 / mut_courses.to_f64()
+    assert c_pitch >= 30.0 && c_pitch <= 34.0
+    // civic ashlar block tone variation (32 x 14 block centres)
+    let mut_sum = 0.0
+    let mut_sq = 0.0
+    let mut_cnt = 0u64
+    let cp = 1024.0 / 32.0
+    let bp = 1024.0 / 14.0
+    let rr = 0u64
+    while rr < 32u64 {
+        let yc = ((rr.to_f64() * cp + cp * 0.55)).to_i64().to_u64()
+        let off = if (rr % 2u64) == 1u64 { bp * 0.5 } else { 0.0 }
+        let col = 0u64
+        while col < 14u64 {
+            let xi = std.f64.round(col.to_f64() * bp + off + bp * 0.5).to_i64()
+            let xw = ((xi % 1024i64) + 1024i64) % 1024i64
+            let p = wall_base_pixel(STYLE_CIVIC, xw.to_u64(), yc, cseed)
+            let l = base_luma(p)
+            mut_sum += l
+            mut_sq += l * l
+            mut_cnt += 1u64
+            col += 1u64
+        }
+        rr += 1u64
+    }
+    let mean = mut_sum / mut_cnt.to_f64()
+    let var = mut_sq / mut_cnt.to_f64() - mean * mean
+    let rel = std.f64.sqrt(fmax(var, 0.0)) / mean
+    assert rel >= 0.04 && rel <= 0.18
+
+    // render: fine stucco grain (per-pixel luma std over a 16x16 patch)
+    let rseed = 1000u64 + STYLE_RENDER * 97u64
+    let mut_rsum = 0.0
+    let mut_rsq = 0.0
+    let mut_rn = 0u64
+    let ry = 80u64
+    while ry < 112u64 {
+        let rx = 80u64
+        while rx < 112u64 {
+            let l = base_luma(wall_base_pixel(STYLE_RENDER, rx, ry, rseed))
+            mut_rsum += l
+            mut_rsq += l * l
+            mut_rn += 1u64
+            rx += 1u64
+        }
+        ry += 1u64
+    }
+    let rmean = mut_rsum / mut_rn.to_f64()
+    let rvar = mut_rsq / mut_rn.to_f64() - rmean * rmean
+    assert std.f64.sqrt(fmax(rvar, 0.0)) > 4.0
+
+    // grid: precast panel tone varies per 256 px module (16 panels, base field)
+    let gseed = 1000u64 + STYLE_GRID * 97u64
+    let mut_gmin = 10000.0
+    let mut_gmax = 0.0
+    let gr = 0u64
+    while gr < 4u64 {
+        let gc = 0u64
+        while gc < 4u64 {
+            let l = base_luma(wall_base_pixel(STYLE_GRID, gc * WALL_CELL + 140u64, gr * WALL_CELL + 140u64, gseed))
+            if l < mut_gmin { mut_gmin = l }
+            if l > mut_gmax { mut_gmax = l }
+            gc += 1u64
+        }
+        gr += 1u64
+    }
+    assert mut_gmax > mut_gmin + 25.0
+
+    // warehouse: 16 px rib period (averaged luma per rx phase peaks at rx=8
+    // and troughs at rx=0/15), seam every 128 px, fastener highlight at fx=30
+    let wseed = 1000u64 + STYLE_WAREHOUSE * 97u64
+    let rx_sum = Vec.with_capacity<f64>(16u64)
+    let rx_n = Vec.with_capacity<u64>(16u64)
+    let ri = 0u64
+    while ri < 16u64 {
+        rx_sum.push(0.0)
+        rx_n.push(0u64)
+        ri += 1u64
+    }
+    let k = 0u64
+    while k < 64u64 {
+        let wy = 10u64 + (k % 5u64) * 10u64
+        let rxi = 0u64
+        while rxi < 16u64 {
+            let wx = rxi + k * 16u64
+            if wx < TILE_W {
+                rx_sum[rxi] += base_luma(wall_base_pixel(STYLE_WAREHOUSE, wx, wy, wseed))
+                rx_n[rxi] += 1u64
+            }
+            rxi += 1u64
+        }
+        k += 1u64
+    }
+    let mut_best = 0u64
+    let mut_best_v = 0.0
+    let mut_worst = 0u64
+    let mut_worst_v = 100000.0
+    let rj = 0u64
+    while rj < 16u64 {
+        let av = rx_sum[rj] / rx_n[rj].to_f64()
+        if av > mut_best_v { mut_best_v = av; mut_best = rj }
+        if av < mut_worst_v { mut_worst_v = av; mut_worst = rj }
+        rj += 1u64
+    }
+    assert mut_best == 8u64 || mut_best == 7u64
+    assert mut_worst == 0u64 || mut_worst == 15u64
+    assert mut_best_v > mut_worst_v + 60.0
+    // 128 px horizontal panel seam is darker than the sheet above it
+    let seam = wall_base_pixel(STYLE_WAREHOUSE, 24u64, 128u64, wseed)
+    let sheet = wall_base_pixel(STYLE_WAREHOUSE, 24u64, 120u64, wseed)
+    assert base_luma(seam) + 40.0 < base_luma(sheet)
+    // fastener highlight at fx=30 (same rib phase as x=62) on seam row sy=6
+    let fast = wall_base_pixel(STYLE_WAREHOUSE, 30u64, 134u64, wseed)
+    let plain = wall_base_pixel(STYLE_WAREHOUSE, 62u64, 134u64, wseed)
+    assert base_luma(fast) > base_luma(plain) + 30.0
+}
+
+test "tile wrap: wall tiles are seamless at the 1024 px edges for every style" {
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let t = facade_wall_texture(s, 0u64)
+        let mut_xb = 0.0
+        let mut_xi = 0.0
+        let y = 0u64
+        while y < TILE_H {
+            mut_xb += px_diff(rgba_at(t, 1023u64, y), rgba_at(t, 0u64, y))
+            mut_xi += px_diff(rgba_at(t, 255u64, y), rgba_at(t, 256u64, y))
+                + px_diff(rgba_at(t, 511u64, y), rgba_at(t, 512u64, y))
+                + px_diff(rgba_at(t, 767u64, y), rgba_at(t, 768u64, y))
+            y += 1u64
+        }
+        let xb = mut_xb / 1024.0
+        let xi = mut_xi / 3072.0
+        assert xi > 0.0
+        assert xb <= xi + 24.0
+        let mut_yb = 0.0
+        let mut_yi = 0.0
+        let x = 0u64
+        while x < TILE_W {
+            mut_yb += px_diff(rgba_at(t, x, 1023u64), rgba_at(t, x, 0u64))
+            mut_yi += px_diff(rgba_at(t, x, 255u64), rgba_at(t, x, 256u64))
+                + px_diff(rgba_at(t, x, 511u64), rgba_at(t, x, 512u64))
+                + px_diff(rgba_at(t, x, 767u64), rgba_at(t, x, 768u64))
+            x += 1u64
+        }
+        let yb = mut_yb / 1024.0
+        let yi = mut_yi / 3072.0
+        assert yi > 0.0
+        assert yb <= yi + 24.0
+        s += 1u64
+    }
+}
+
+test "emissive probes: room runs 2-4, cool share 25-35%, dim cool, blinds, clipping" {
+    provide { std.sys.Host } {
+        let lines = load_text("emissive_probes.tsv")?
+        assert lines.lines().len() == 1u64 + STYLE_COUNT
+        let s = 0u64
+        while s < STYLE_COUNT {
+            let f = lines.lines()[s + 1u64].split("\t")
+            assert f.len() == 21u64
+            assert parse_u64(f[0]) == s && parse_u64(f[1]) == 99u64
+            let lit = parse_u64(f[2])
+            let runs = parse_u64(f[3])
+            let run1 = parse_u64(f[4])
+            let run2 = parse_u64(f[5])
+            let run3 = parse_u64(f[6])
+            let run4 = parse_u64(f[7])
+            let cool = parse_f64(f[8])
+            let dim_cool = parse_u64(f[9])
+            let b25 = parse_u64(f[10])
+            let b50 = parse_u64(f[11])
+            let b75 = parse_u64(f[12])
+            let bo = parse_u64(f[13])
+            let curt = parse_u64(f[14])
+            let furn = parse_u64(f[15])
+            let clear = parse_u64(f[16])
+            let clip = parse_f64(f[17])
+            let maxr = parse_u64(f[18])
+            let cmin = parse_f64(f[19])
+            let cmax = parse_f64(f[20])
+            assert lit > 30u64 && runs > 0u64 && lit > runs
+            assert run1 == 0u64
+            assert run2 > 0u64 && run3 > 0u64 && run4 > 0u64
+            assert run2 + run3 + run4 == runs
+            assert cool >= 0.25 && cool <= 0.35
+            assert dim_cool > 0u64
+            assert b25 > 0u64 && b50 > 0u64 && b75 > 0u64 && bo == 0u64
+            assert curt > 0u64 && furn > 0u64 && clear > 0u64
+            assert b25 + b50 + b75 + bo + curt + furn + clear == lit
+            assert clip > 0.0 && clip <= 0.05
+            assert maxr >= 250u64 && maxr <= 255u64
+            assert cmin >= 0.15 && cmax <= 0.42
+            s += 1u64
+        }
+        // independent recompute for brick and warehouse matches the TSV row
+        let targets: [u64; 2] = [STYLE_BRICK, STYLE_WAREHOUSE]
+        for ti in 0..2u64 {
+            let s2 = targets[ti]
+            let mut_lit = 0u64
+            let mut_runs = 0u64
+            let mut_r1 = 0u64
+            let mut_r2 = 0u64
+            let mut_r3 = 0u64
+            let mut_r4 = 0u64
+            let mut_dc = 0u64
+            let mut_c25 = 0u64
+            let mut_c50 = 0u64
+            let mut_c75 = 0u64
+            let mut_co = 0u64
+            let mut_curt = 0u64
+            let mut_furn = 0u64
+            let mut_clear = 0u64
+            let mut_litpx = 0u64
+            let mut_cool = 0u64
+            let mut_clip = 0u64
+            let mut_maxr = 0u64
+            let col_lit = Vec.with_capacity<u64>(4u64)
+            let col_cool = Vec.with_capacity<u64>(4u64)
+            let ci = 0u64
+            while ci < 4u64 {
+                col_lit.push(0u64)
+                col_cool.push(0u64)
+                ci += 1u64
+            }
+            let v = 0u64
+            while v < 16u64 {
+                let t = facade_wall_lights(s2, v)
+                let r = 0u64
+                while r < TILE_ROWS {
+                    let mut_run = 0u64
+                    let c = 0u64
+                    while c <= TILE_COLS {
+                        let on = if c < TILE_COLS { cell_lit(t, s2, c, r) } else { false }
+                        if on {
+                            mut_lit += 1u64
+                            mut_run += 1u64
+                            let (kind, cov) = lit_mask_probe(t, s2, c, r)
+                            if kind == 0u64 { mut_clear += 1u64 }
+                            else if kind == 1u64 {
+                                if cov == 0.25 { mut_c25 += 1u64 }
+                                else if cov == 0.50 { mut_c50 += 1u64 }
+                                else if cov == 0.75 { mut_c75 += 1u64 }
+                                else { mut_co += 1u64 }
+                            } else if kind == 2u64 { mut_curt += 1u64 }
+                            else if kind == 3u64 { mut_furn += 1u64 }
+                            let lv = cell_level(t, s2, c, r)
+                            let (px, py) = window_probe(s2)
+                            let pp = rgba_at(t, c * CELL + px, r * CELL + py)
+                            if pp[2] > pp[0] && lv < 0.62 { mut_dc += 1u64 }
+                        } else if mut_run > 0u64 {
+                            mut_runs += 1u64
+                            if mut_run == 1u64 { mut_r1 += 1u64 }
+                            else if mut_run == 2u64 { mut_r2 += 1u64 }
+                            else if mut_run == 3u64 { mut_r3 += 1u64 }
+                            else { mut_r4 += 1u64 }
+                            mut_run = 0u64
+                        }
+                        c += 1u64
+                    }
+                    r += 1u64
+                }
+                let y = 0u64
+                while y < TILE_H {
+                    let x = 0u64
+                    while x < TILE_W {
+                        let p = rgba_at(t, x, y)
+                        if p[0] > 0u8 || p[1] > 0u8 || p[2] > 0u8 {
+                            mut_litpx += 1u64
+                            let col = x / CELL
+                            col_lit[col] += 1u64
+                            if p[2] > p[0] {
+                                mut_cool += 1u64
+                                col_cool[col] += 1u64
+                            }
+                            if p[0] >= 250u8 { mut_clip += 1u64 }
+                            if p[0].to_u64() > mut_maxr { mut_maxr = p[0].to_u64() }
+                        }
+                        x += 1u64
+                    }
+                    y += 1u64
+                }
+                v += 1u64
+            }
+            let mut_cmin = 2.0
+            let mut_cmax = -1.0
+            let cc = 0u64
+            while cc < 4u64 {
+                if col_lit[cc] > 0u64 {
+                    let sh = col_cool[cc].to_f64() / col_lit[cc].to_f64()
+                    if sh < mut_cmin { mut_cmin = sh }
+                    if sh > mut_cmax { mut_cmax = sh }
+                }
+                cc += 1u64
+            }
+            let cf = mut_cool.to_f64() / mut_litpx.to_f64()
+            let clipf = mut_clip.to_f64() / mut_litpx.to_f64()
+            let f2 = lines.lines()[s2 + 1u64].split("\t")
+            assert parse_u64(f2[2]) == mut_lit
+            assert parse_u64(f2[3]) == mut_runs
+            assert parse_u64(f2[4]) == mut_r1 && parse_u64(f2[5]) == mut_r2
+            assert parse_u64(f2[6]) == mut_r3 && parse_u64(f2[7]) == mut_r4
+            assert approx(parse_f64(f2[8]), cf, 0.0002)
+            assert parse_u64(f2[9]) == mut_dc
+            assert parse_u64(f2[10]) == mut_c25 && parse_u64(f2[11]) == mut_c50
+            assert parse_u64(f2[12]) == mut_c75 && parse_u64(f2[13]) == mut_co
+            assert parse_u64(f2[14]) == mut_curt && parse_u64(f2[15]) == mut_furn
+            assert parse_u64(f2[16]) == mut_clear
+            assert approx(parse_f64(f2[17]), clipf, 0.0002)
+            assert parse_u64(f2[18]) == mut_maxr
+            assert approx(parse_f64(f2[19]), mut_cmin, 0.0002)
+            assert approx(parse_f64(f2[20]), mut_cmax, 0.0002)
+        }
+    }
+}
+
+test "variant palettes and wear levels produce distinct schemes" {
+    let samples: [[u64; 2]; 6] = [[80u64, 8u64], [10u64, 10u64], [10u64, 10u64], [140u64, 140u64], [110u64, 50u64], [40u64, 16u64]]
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let cols = Vec.with_capacity<u64>(4u64)
+        let vi = 0u64
+        while vi < 4u64 {
+            let p = wall_base_pixel_variant(s, samples[s][0], samples[s][1], 1000u64 + s * 97u64, vi)
+            cols.push((p[0].to_u64() << 16u64) | (p[1].to_u64() << 8u64) | p[2].to_u64())
+            vi += 1u64
+        }
+        assert count_distinct(cols) >= 3u64
+        s += 1u64
+    }
+    let g0 = wall_base_pixel_variant(STYLE_GLASS, 10u64, 10u64, 1000u64 + STYLE_GLASS * 97u64, 0u64)
+    let g2 = wall_base_pixel_variant(STYLE_GLASS, 10u64, 10u64, 1000u64 + STYLE_GLASS * 97u64, 2u64)
+    assert g0[2] > g0[0] && g2[0] > g2[2]
+    let w1 = wall_base_pixel_variant(STYLE_WAREHOUSE, 110u64, 50u64, 1000u64 + STYLE_WAREHOUSE * 97u64, 1u64)
+    let w2 = wall_base_pixel_variant(STYLE_WAREHOUSE, 110u64, 50u64, 1000u64 + STYLE_WAREHOUSE * 97u64, 2u64)
+    assert w1[2] > w1[0] && w2[0] > w2[2]
+    let mut_wc = 0u64
+    let mut_ww = 0u64
+    let mut_vmask = 0u64
+    let k = 0u64
+    while k < 64u64 {
+        let (v, w) = pick_variant_wear(STYLE_BRICK, 5000u64 + k)
+        let (v2, w2) = pick_variant_wear(STYLE_BRICK, 5000u64 + k)
+        assert v == v2 && w == w2 && v < VARIANTS && (w == WEAR_CLEAN || w == WEAR_WEATHERED)
+        mut_vmask = mut_vmask | (1u64 << v)
+        if w == WEAR_CLEAN { mut_wc += 1u64 } else { mut_ww += 1u64 }
+        k += 1u64
+    }
+    assert mut_vmask == 15u64
+    assert mut_wc > 0u64 && mut_ww > 0u64
+    let tc = facade_wall_texture_wear(STYLE_BRICK, 0u64, WEAR_CLEAN)
+    let tw = facade_wall_texture_wear(STYLE_BRICK, 0u64, WEAR_WEATHERED)
+    assert t_sha_hex(tc.rgba) != t_sha_hex(tw.rgba)
+    let mut_sc = 0u64
+    let mut_sw = 0u64
+    let x = 0u64
+    while x < 1024u64 {
+        mut_sc += luma(rgba_at(tc, x, 1000u64))
+        mut_sw += luma(rgba_at(tw, x, 1000u64))
+        x += 16u64
+    }
+    assert mut_sc > mut_sw
+    let ts = facade_texture_set_wear(STYLE_RENDER, 2u64, WEAR_CLEAN)
+    assert ts.wear == WEAR_CLEAN && ts.variant == 2u64
+}
+
+test "wall deep detail probes: stone lintel/keystone vs soldier course, 6-over-6 muntins, quoins" {
+    let t = facade_wall_texture(STYLE_BRICK, 0u64)
+    let mut_stone = 0u64
+    let mut_soldier = 0u64
+    let r = 0u64
+    while r < TILE_ROWS {
+        let c = 0u64
+        while c < TILE_COLS {
+            let cx = c * WALL_CELL
+            let cy = r * WALL_CELL
+            let p = rgba_at(t, cx + 128u64, cy + 26u64)
+            let l = luma(p)
+            if l > 600u64 { mut_stone += 1u64 }
+            else if l < 500u64 { mut_soldier += 1u64 }
+            c += 1u64
+        }
+        r += 1u64
+    }
+    assert mut_stone >= 3u64 && mut_soldier >= 3u64
+    assert mut_stone + mut_soldier >= 14u64
+    let muntin = rgba_at(t, 106u64, 100u64)
+    let pane = rgba_at(t, 120u64, 100u64)
+    assert luma(muntin) > luma(pane) + 40u64
+    assert muntin[0].to_u64() <= muntin[2].to_u64() + 60u64
+    assert pane[2] > pane[0]
+    let qlon = rgba_at(t, 40u64, 130u64)
+    let qshort = rgba_at(t, 40u64, 70u64)
+    let base = wall_base_pixel(STYLE_BRICK, 40u64, 70u64, 1000u64)
+    assert qlon[0] != base[0] || qlon[1] != base[1]
+    assert qshort[0] == base[0] && qshort[1] == base[1] && qshort[2] == base[2]
+    assert luma(qlon) > luma(qshort)
+}
+
+test "bay windows, signs and facade prop slots populated on residential styles" {
+    let cb = city_mesh_new()
+    let sb = add_building(mut cb, building_spec(0.0, 0.0, 15.0, 12.0, 14.4, STYLE_BRICK, 0u64, 9001u64))
+    assert sb.total_tris > 1000u64
+    assert cb.extras[SLOT_BAY_FRAME].positions.len() > 0u64
+    assert cb.extras[SLOT_SIGN_WARM].positions.len() > 0u64
+    let cr = city_mesh_new()
+    let _ = add_building(mut cr, building_spec(0.0, 0.0, 15.0, 12.0, 14.4, STYLE_RENDER, 0u64, 9002u64))
+    assert cr.extras[SLOT_BAY_FRAME].positions.len() > 0u64
+    let cg = city_mesh_new()
+    let _ = add_building(mut cg, building_spec(0.0, 0.0, 14.0, 12.0, 25.2, STYLE_GLASS, 0u64, 9003u64))
+    assert cg.extras[SLOT_BAY_FRAME].positions.len() == 0u64
+    assert cg.extras[SLOT_SIGN_WARM].positions.len() > 0u64
+    let mut_metal_min_y = 1.0e30
+    let mut_metal_max_z = -1.0e30
+    let mi = 0u64
+    while mi < cb.extras[SLOT_METAL].positions.len() / 3u64 {
+        let py = cb.extras[SLOT_METAL].positions[mi * 3u64 + 1u64].to_f64()
+        let pz = cb.extras[SLOT_METAL].positions[mi * 3u64 + 2u64].to_f64()
+        if py < mut_metal_min_y { mut_metal_min_y = py }
+        if pz > mut_metal_max_z { mut_metal_max_z = pz }
+        mi += 1u64
+    }
+    assert mut_metal_min_y < 3.0
+    assert mut_metal_max_z > 6.0
 }
