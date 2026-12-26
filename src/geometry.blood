@@ -110,6 +110,9 @@ pub struct BuildingStats {
     pub wall_tris: u64
     pub roof_tris: u64
     pub pitched_tris: u64
+    /// Pitched-roof gable-end triangles (v0.3.1: wall-base textured, in
+    /// `CityMesh.gables[style]`, not in the flat-tint extras).
+    pub gable_tris: u64
     pub extra_tris: u64
     pub total_tris: u64
     pub bays: u64
@@ -119,18 +122,21 @@ pub struct BuildingStats {
     pub dormers: u64
 }
 
-/// Batched building meshes: one wall, storefront, flat-roof and pitched-roof
-/// mesh per style, plus `EXTRA_SLOTS` tint-only extras meshes.
+/// Batched building meshes: one wall, storefront, flat-roof, pitched-roof and
+/// gable-end mesh per style, plus `EXTRA_SLOTS` tint-only extras meshes.
 pub struct CityMesh {
     pub upper: Vec<MeshBuf>
     pub front: Vec<MeshBuf>
     pub roofs: Vec<MeshBuf>
     pub pitched: Vec<MeshBuf>
+    /// Wall-base textured gable-end triangles per style (v0.3.1).
+    pub gables: Vec<MeshBuf>
     pub extras: Vec<MeshBuf>
     pub n_buildings: u64
     pub wall_tris: u64
     pub roof_tris: u64
     pub pitched_tris: u64
+    pub gable_tris: u64
     pub extra_tris: u64
 }
 
@@ -139,12 +145,14 @@ pub fn city_mesh_new() -> CityMesh {
     let front = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
     let roofs = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
     let pitched = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
+    let gables = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
     let i = 0u64
     while i < STYLE_COUNT {
         upper.push(mesh_new())
         front.push(mesh_new())
         roofs.push(mesh_new())
         pitched.push(mesh_new())
+        gables.push(mesh_new())
         i += 1u64
     }
     let extras = Vec.with_capacity<MeshBuf>(EXTRA_SLOTS)
@@ -158,18 +166,20 @@ pub fn city_mesh_new() -> CityMesh {
         front: front
         roofs: roofs
         pitched: pitched
+        gables: gables
         extras: extras
         n_buildings: 0u64
         wall_tris: 0u64
         roof_tris: 0u64
         pitched_tris: 0u64
+        gable_tris: 0u64
         extra_tris: 0u64
     }
 }
 
 /// Total triangles across all city meshes.
 pub fn city_mesh_tris(cm: CityMesh) -> u64 {
-    cm.wall_tris + cm.roof_tris + cm.pitched_tris + cm.extra_tris
+    cm.wall_tris + cm.roof_tris + cm.pitched_tris + cm.gable_tris + cm.extra_tris
 }
 
 /// Storefront door bay index per style (which of the 4 strip bays has the
@@ -474,7 +484,10 @@ priv fn add_prism(mut cm: CityMesh, xf: Xf, slot: u64, cx: f64, cz: f64, y0: f64
 }
 
 /// Gabled pitched roof with shingle-textured slopes (`pitched[style]`),
-/// gable ends, ridge cap and chimneys / dormers in the extras meshes.
+/// wall-base textured gable ends (`gables[style]`, v0.3.1 — UVs in the
+/// 512x256 wall-base tile's metres: u = wall offset / (2 bay_m), v = height
+/// above the eave / floor_m), ridge cap and chimneys / dormers in the extras
+/// meshes.
 priv fn add_pitched_roof(
     mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64,
     style: u64, ridge_slot: u64, gable_slot: u64, want_dormers: bool
@@ -484,6 +497,9 @@ priv fn add_pitched_roof(
     let uv: [f32; 2] = [0.0f32, 0.0f32]
     let ex = hw + o
     let ez = hd + o
+    let gsp = style_spec(style)
+    let gu = 1.0 / (2.0 * gsp.bay_m)
+    let gv = 1.0 / gsp.floor_m
     // eave fascia ring under the overhang
     add_ring_band(mut cm, xf, hw, hd, h - 0.04, h + 0.16, 0.43, SLOT_TRIM)
     let mut_r = rng_new(0x51A7E00Du64 ^ (hw * 977.0).to_u64() ^ (h * 131.0).to_u64())
@@ -507,11 +523,16 @@ priv fn add_pitched_roof(
             [u0, 0.0f32], [u1, 0.0f32], [u1, slope.to_f32()], [u0, slope.to_f32()]
         )
         cm.pitched_tris += 4u64
-        // gable ends
-        cm.extras[gable_slot].oriented_tri(xf.pt(hw, h, -hd), xf.pt(hw, h, hd), xf.pt(hw, h + rh, 0.0), xf.dir(1.0, 0.0, 0.0), uv, uv, uv)
-        cm.extras[gable_slot].oriented_tri(xf.pt(-hw, h, hd), xf.pt(-hw, h, -hd), xf.pt(-hw, h + rh, 0.0), xf.dir(-1.0, 0.0, 0.0), uv, uv, uv)
+        // gable ends: wall-base textured (v0.3.1) — s runs along the gable
+        // base from 0 to 2*hd (ridge at hd), v from 0 at the eave to rh*gv.
+        let ga: [f32; 2] = [0.0f32, 0.0f32]
+        let gb: [f32; 2] = [(2.0 * hd * gu).to_f32(), 0.0f32]
+        let gc: [f32; 2] = [(hd * gu).to_f32(), (rh * gv).to_f32()]
+        cm.gables[style].oriented_tri(xf.pt(hw, h, -hd), xf.pt(hw, h, hd), xf.pt(hw, h + rh, 0.0), xf.dir(1.0, 0.0, 0.0), ga, gb, gc)
+        cm.gables[style].oriented_tri(xf.pt(-hw, h, hd), xf.pt(-hw, h, -hd), xf.pt(-hw, h + rh, 0.0), xf.dir(-1.0, 0.0, 0.0), ga, gb, gc)
+        cm.gable_tris += 2u64
         cm.extras[ridge_slot].box_tint(xf, 0.0, h + rh + 0.06, 0.0, 2.0 * ex + 0.06, 0.14, 0.36)
-        cm.extra_tris += 2u64 + 12u64
+        cm.extra_tris += 12u64
         // chimneys
         let mut_nch = 1u64 + (if rng_unit(mut mut_r) < 0.7 { 1u64 } else { 0u64 })
         if style == STYLE_BRICK && rng_unit(mut mut_r) < 0.55 { mut_nch += 1u64 }
@@ -572,10 +593,14 @@ priv fn add_pitched_roof(
             [v0, 0.0f32], [v1, 0.0f32], [v1, slope.to_f32()], [v0, slope.to_f32()]
         )
         cm.pitched_tris += 4u64
-        cm.extras[gable_slot].oriented_tri(xf.pt(hw, h, hd), xf.pt(-hw, h, hd), xf.pt(0.0, h + rh, hd), xf.dir(0.0, 0.0, 1.0), uv, uv, uv)
-        cm.extras[gable_slot].oriented_tri(xf.pt(-hw, h, -hd), xf.pt(hw, h, -hd), xf.pt(0.0, h + rh, -hd), xf.dir(0.0, 0.0, -1.0), uv, uv, uv)
+        let ga: [f32; 2] = [0.0f32, 0.0f32]
+        let gb: [f32; 2] = [(2.0 * hw * gu).to_f32(), 0.0f32]
+        let gc: [f32; 2] = [(hw * gu).to_f32(), (rh * gv).to_f32()]
+        cm.gables[style].oriented_tri(xf.pt(hw, h, hd), xf.pt(-hw, h, hd), xf.pt(0.0, h + rh, hd), xf.dir(0.0, 0.0, 1.0), ga, gb, gc)
+        cm.gables[style].oriented_tri(xf.pt(-hw, h, -hd), xf.pt(hw, h, -hd), xf.pt(0.0, h + rh, -hd), xf.dir(0.0, 0.0, -1.0), ga, gb, gc)
+        cm.gable_tris += 2u64
         cm.extras[ridge_slot].box_tint(xf, 0.0, h + rh + 0.06, 0.0, 0.36, 0.14, 2.0 * ez + 0.06)
-        cm.extra_tris += 2u64 + 12u64
+        cm.extra_tris += 12u64
         // chimney
         let cx = rng_range(mut mut_r, -(hw - 1.2), hw - 1.2)
         let cz = rng_range(mut mut_r, -(hd - 1.2), hd - 1.2)
@@ -752,6 +777,7 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
     let w0 = cm.wall_tris
     let r0 = cm.roof_tris
     let p0 = cm.pitched_tris
+    let g0 = cm.gable_tris
     let e0 = cm.extra_tris
 
     // 1. walls: +Z (front), -Z, +X, -X
@@ -768,9 +794,9 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
     let mut_n_units = 0u64
     let mut_n_dormers = 0u64
 
-    // 2. pavement plinth
+    // 2. pavement plinth (v0.3.1: concrete grey SLOT_PLINTH, was bright trim)
     if sp.plinth {
-        cm.extras[SLOT_TRIM].box_tint(xf, 0.0, 0.06, hd + 1.7, spec.w + 2.6, 0.12, 3.2)
+        cm.extras[SLOT_PLINTH].box_tint(xf, 0.0, 0.06, hd + 1.7, spec.w + 2.6, 0.12, 3.2)
         cm.extra_tris += 12u64
     }
 
@@ -1129,13 +1155,15 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
     let wt = cm.wall_tris - w0
     let rt = cm.roof_tris - r0
     let pt = cm.pitched_tris - p0
+    let gt = cm.gable_tris - g0
     let et = cm.extra_tris - e0
     BuildingStats {
         wall_tris: wt
         roof_tris: rt
         pitched_tris: pt
+        gable_tris: gt
         extra_tris: et
-        total_tris: wt + rt + pt + et
+        total_tris: wt + rt + pt + gt + et
         bays: fit.bays
         floors: fit.floors
         balconies: mut_n_balc

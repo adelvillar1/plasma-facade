@@ -179,6 +179,7 @@ priv fn gen_hashes() -> str {
             out.push_str("${s}\t${v}\tstorefront_lights\t${set.storefront_lights.w}\t${set.storefront_lights.h}\t${set.storefront_lights.rgba.len()}\t${sha_hex(set.storefront_lights.rgba)}\n")
             out.push_str("${s}\t${v}\troof\t${set.roof.w}\t${set.roof.h}\t${set.roof.rgba.len()}\t${sha_hex(set.roof.rgba)}\n")
             out.push_str("${s}\t${v}\tpitched\t${set.roof_pitched.w}\t${set.roof_pitched.h}\t${set.roof_pitched.rgba.len()}\t${sha_hex(set.roof_pitched.rgba)}\n")
+            out.push_str("${s}\t${v}\tgable\t${set.gable.w}\t${set.gable.h}\t${set.gable.rgba.len()}\t${sha_hex(set.gable.rgba)}\n")
             v += 1u64
         }
         s += 1u64
@@ -500,7 +501,7 @@ priv fn measure_mesh(mut b: Bounds, m: MeshBuf) -> () {
 
 priv fn gen_mesh_cases() -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("name\tstyle\tvariant\tseed\tw\td\th\tyaw\tpitched\tbalconies\tawning\twall_tris\troof_tris\tpitched_tris\textra_tris\ttotal_tris\tn_verts\tn_indices\tmin_x\tmax_x\tmin_y\tmax_y\tmin_z\tmax_z\tn_balconies\tn_units\tn_dormers\tslots_used\n")
+    out.push_str("name\tstyle\tvariant\tseed\tw\td\th\tyaw\tpitched\tbalconies\tawning\twall_tris\troof_tris\tpitched_tris\textra_tris\ttotal_tris\tn_verts\tn_indices\tmin_x\tmax_x\tmin_y\tmax_y\tmin_z\tmax_z\tn_balconies\tn_units\tn_dormers\tslots_used\tgable_tris\n")
     let specs = mesh_case_specs()
     let names: [str; 10] = ["brick_pitched", "render_flat", "glass_tower", "grid_flat", "warehouse_pitched", "civic_flat", "brick_nobalc_flat", "tiny_building", "odd_tall", "warehouse_flat"]
     let idx = 0u64
@@ -515,6 +516,7 @@ priv fn gen_mesh_cases() -> str {
             measure_mesh(mut mut_b, mut_cm.front[s])
             measure_mesh(mut mut_b, mut_cm.roofs[s])
             measure_mesh(mut mut_b, mut_cm.pitched[s])
+            measure_mesh(mut mut_b, mut_cm.gables[s])
             s += 1u64
         }
         let mut_slots = 0u64
@@ -524,7 +526,7 @@ priv fn gen_mesh_cases() -> str {
             measure_mesh(mut mut_b, mut_cm.extras[k])
             k += 1u64
         }
-        out.push_str("${names[idx]}\t${sp.style}\t${sp.variant}\t${sp.seed}\t${fmt_dec(sp.w, 2)}\t${fmt_dec(sp.d, 2)}\t${fmt_dec(sp.h, 2)}\t${fmt_dec(sp.yaw, 3)}\t${yn(sp.pitched)}\t${yn(sp.balconies)}\t${yn(sp.awning)}\t${stats.wall_tris}\t${stats.roof_tris}\t${stats.pitched_tris}\t${stats.extra_tris}\t${stats.total_tris}\t${mut_b.nv}\t${mut_b.ni}\t${fmt_dec(mut_b.min_x, 3)}\t${fmt_dec(mut_b.max_x, 3)}\t${fmt_dec(mut_b.min_y, 3)}\t${fmt_dec(mut_b.max_y, 3)}\t${fmt_dec(mut_b.min_z, 3)}\t${fmt_dec(mut_b.max_z, 3)}\t${stats.balconies}\t${stats.roof_units}\t${stats.dormers}\t${mut_slots}\n")
+        out.push_str("${names[idx]}\t${sp.style}\t${sp.variant}\t${sp.seed}\t${fmt_dec(sp.w, 2)}\t${fmt_dec(sp.d, 2)}\t${fmt_dec(sp.h, 2)}\t${fmt_dec(sp.yaw, 3)}\t${yn(sp.pitched)}\t${yn(sp.balconies)}\t${yn(sp.awning)}\t${stats.wall_tris}\t${stats.roof_tris}\t${stats.pitched_tris}\t${stats.extra_tris}\t${stats.total_tris}\t${mut_b.nv}\t${mut_b.ni}\t${fmt_dec(mut_b.min_x, 3)}\t${fmt_dec(mut_b.max_x, 3)}\t${fmt_dec(mut_b.min_y, 3)}\t${fmt_dec(mut_b.max_y, 3)}\t${fmt_dec(mut_b.min_z, 3)}\t${fmt_dec(mut_b.max_z, 3)}\t${stats.balconies}\t${stats.roof_units}\t${stats.dormers}\t${mut_slots}\t${stats.gable_tris}\n")
         idx += 1u64
     }
     out.to_str() ?? ""
@@ -574,13 +576,14 @@ fn test_city_specs() -> Vec<BuildingSpec> {
 
 priv fn gen_city_totals() -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("style\tbuildings\twall_tris\troof_tris\tpitched_tris\textra_tris\ttotal_tris\n")
+    out.push_str("style\tbuildings\twall_tris\troof_tris\tpitched_tris\textra_tris\ttotal_tris\tgable_tris\n")
     let specs = test_city_specs()
     let mut_cm = city_mesh_new()
     let mut_b: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
     let mut_w: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
     let mut_r: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
     let mut_p: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    let mut_g: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
     let mut_e: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
     let i = 0u64
     while i < specs.len() {
@@ -591,6 +594,7 @@ priv fn gen_city_totals() -> str {
         mut_w[s] += st.wall_tris
         mut_r[s] += st.roof_tris
         mut_p[s] += st.pitched_tris
+        mut_g[s] += st.gable_tris
         mut_e[s] += st.extra_tris
         i += 1u64
     }
@@ -598,21 +602,23 @@ priv fn gen_city_totals() -> str {
     let mut_tw = 0u64
     let mut_tr = 0u64
     let mut_tp = 0u64
+    let mut_tg = 0u64
     let mut_te = 0u64
     let s = 0u64
     while s < STYLE_COUNT {
-        let tot = mut_w[s] + mut_r[s] + mut_p[s] + mut_e[s]
-        out.push_str("${s}\t${mut_b[s]}\t${mut_w[s]}\t${mut_r[s]}\t${mut_p[s]}\t${mut_e[s]}\t${tot}\n")
+        let tot = mut_w[s] + mut_r[s] + mut_p[s] + mut_g[s] + mut_e[s]
+        out.push_str("${s}\t${mut_b[s]}\t${mut_w[s]}\t${mut_r[s]}\t${mut_p[s]}\t${mut_e[s]}\t${tot}\t${mut_g[s]}\n")
         mut_tb += mut_b[s]
         mut_tw += mut_w[s]
         mut_tr += mut_r[s]
         mut_tp += mut_p[s]
+        mut_tg += mut_g[s]
         mut_te += mut_e[s]
         s += 1u64
     }
-    out.push_str("total\t${mut_tb}\t${mut_tw}\t${mut_tr}\t${mut_tp}\t${mut_te}\t${mut_tw + mut_tr + mut_tp + mut_te}\n")
+    out.push_str("total\t${mut_tb}\t${mut_tw}\t${mut_tr}\t${mut_tp}\t${mut_te}\t${mut_tw + mut_tr + mut_tp + mut_tg + mut_te}\t${mut_tg}\n")
     out.to_str() ?? ""
-}
+    }
 
 // ---------------------------------------------------------------- run
 
@@ -628,8 +634,9 @@ priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
         let sb = storefront_png(s, 0u64)
         let sl = storefront_lights_png(s, 0u64)
         let pp = roof_pitched_png(s, 0u64)
-        let files: [str; 5] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png"]
-        let comps: [str; 5] = ["wall", "wall_lights", "storefront", "storefront_lights", "pitched"]
+        let gp = gable_png(s, 0u64)
+        let files: [str; 6] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png", "gable_${name}.png"]
+        let comps: [str; 6] = ["wall", "wall_lights", "storefront", "storefront_lights", "pitched", "gable"]
         if !save_bytes("tests/fixtures/${files[0]}", wb) { mut_ok = false }
         out.push_str("${files[0]}\t${s}\t0\t${comps[0]}\t${wb.len()}\t${sha_hex(wb)}\n")
         if !save_bytes("tests/fixtures/${files[1]}", wl) { mut_ok = false }
@@ -640,6 +647,8 @@ priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
         out.push_str("${files[3]}\t${s}\t0\t${comps[3]}\t${sl.len()}\t${sha_hex(sl)}\n")
         if !save_bytes("tests/fixtures/${files[4]}", pp) { mut_ok = false }
         out.push_str("${files[4]}\t${s}\t0\t${comps[4]}\t${pp.len()}\t${sha_hex(pp)}\n")
+        if !save_bytes("tests/fixtures/${files[5]}", gp) { mut_ok = false }
+        out.push_str("${files[5]}\t${s}\t0\t${comps[5]}\t${gp.len()}\t${sha_hex(gp)}\n")
         s += 1u64
     }
     let rb = roof_png(0u64)
@@ -651,7 +660,7 @@ priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
 
 priv fn build_notes() -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("# Fixture provenance (`facade` v0.3.0)\n\n")
+    b.push_str("# Fixture provenance (`facade` v0.3.1)\n\n")
     b.push_str("Everything in this directory is produced by running the library itself through\n")
     b.push_str("`examples/gen_fixtures.blood` (namespace `facade`, root `facade.main`):\n\n")
     b.push_str("```sh\nblood run --release facade.main\n```\n\n")
@@ -663,9 +672,10 @@ priv fn build_notes() -> str {
     b.push_str("- `wall_<style>.png`, `lights_<style>.png` — 1024² albedo / 512² emissive wall tiles (variant 0, weathered)\n")
     b.push_str("- `store_<style>.png`, `store_lights_<style>.png` — 256x128 storefront albedo / emissive strips\n")
     b.push_str("- `pitched_<style>.png` — 256² pitched roof detail tile; `roof_v0.png` — 256² flat roof tile\n")
+    b.push_str("- `gable_<style>.png` — 512x256 plain-masonry gable-end tile (v0.3.1 wall-base crop)\n")
     b.push_str("- `style_table.tsv` — every `StyleSpec` field per style\n")
     b.push_str("- `wall_fit_cases.tsv` — `wall_fit` outputs for 7 wall/height pairs x 6 styles (incl. tiny/odd/tall)\n")
-    b.push_str("- `hashes.tsv` — SHA-256 of every texture of every style x 4 variants (24 sets x 6 textures)\n")
+    b.push_str("- `hashes.tsv` — SHA-256 of every texture of every style x 4 variants (24 sets x 7 textures)\n")
     b.push_str("- `png_hashes.tsv` — SHA-256 + byte size of the committed PNG fixtures (variant 0)\n")
     b.push_str("- `probes.tsv` — pixel probes at fixed wall/storefront coordinates\n")
     b.push_str("- `lit_stats.tsv` — room-run / intensity / clipping statistics per style x 16 variants and aggregate (variant 99)\n")
@@ -674,7 +684,7 @@ priv fn build_notes() -> str {
     b.push_str("- `mesh_cases.tsv` — per-building tri counts, vertex/index counts, bounds and slot usage\n")
     b.push_str("- `city_totals.tsv` — 25-building `test_city_specs()` totals per style\n\n")
     b.push_str("## Texture memory\n\n")
-    b.push_str("- Per style: 1024² wall + 512² lights + 256x128 x2 strips + 256² x2 roofs = ${texture_bytes_per_style()} bytes (${fmt_dec(texture_bytes_per_style().to_f64() / 1048576.0, 3)} MiB)\n")
+    b.push_str("- Per style: 1024² wall + 512² lights + 256x128 x2 strips + 256² x2 roofs + 512x256 gable = ${texture_bytes_per_style()} bytes (${fmt_dec(texture_bytes_per_style().to_f64() / 1048576.0, 3)} MiB)\n")
     b.push_str("- All 6 styles, one variant each: ${texture_bytes_all_styles()} bytes (${fmt_dec(texture_bytes_all_styles().to_f64() / 1048576.0, 3)} MiB; <= 48 MB ceiling)\n")
     b.push_str("- All 6 styles x 4 variants: ${texture_bytes_all_variants()} bytes (${fmt_dec(texture_bytes_all_variants().to_f64() / 1048576.0, 3)} MiB); pick variant + wear per building with `pick_variant_wear` and upload only needed variants\n\n")
     b.push_str("## PNG fixture digests (variant 0)\n\n")
@@ -682,10 +692,10 @@ priv fn build_notes() -> str {
     let s = 0u64
     while s < STYLE_COUNT {
         let name = style_name(s)
-        let files: [str; 5] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png"]
-        let datas: [Vec<u8>; 5] = [wall_png(s, 0u64), wall_lights_png(s, 0u64), storefront_png(s, 0u64), storefront_lights_png(s, 0u64), roof_pitched_png(s, 0u64)]
+        let files: [str; 6] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png", "gable_${name}.png"]
+        let datas: [Vec<u8>; 6] = [wall_png(s, 0u64), wall_lights_png(s, 0u64), storefront_png(s, 0u64), storefront_lights_png(s, 0u64), roof_pitched_png(s, 0u64), gable_png(s, 0u64)]
         let k = 0u64
-        while k < 5u64 {
+        while k < 6u64 {
             b.push_str("| `${files[k]}` | ${datas[k].len()} | `${sha_hex(datas[k])}` |\n")
             k += 1u64
         }
@@ -771,8 +781,68 @@ priv fn write_all() -> bool needs { std.sys.Fs } {
     mut_ok
 }
 
+// ---------------------------------------------------------------- baked tiles
+
+/// Writes the shipped default tile set for all six styles (`default_variant_wear`
+/// per style: 7 PNGs each = wall, wall_lights, storefront, storefront_lights,
+/// roof, roof_pitched, gable) plus `manifest.tsv` (file, style, variant, wear,
+/// w, h, bytes, sha256) and `NOTES.md` into `dir`. Deterministic: same bytes on
+/// every run. Used by the app repo's `data/assets/facade_tiles/` bake.
+priv fn write_default_tiles(dir: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(dir.clone()) ?? return false
+    let mut_ok = true
+    let mf = std.bytes.Bytes.new()
+    mf.push_str("file\tstyle\tvariant\twear\tcomponent\tbytes\tsha256\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let (v, w) = default_variant_wear(s)
+        let ts = facade_texture_set_wear(s, v, w)
+        let name = style_name(s)
+        let files: [str; 7] = ["${name}_wall.png", "${name}_wall_lights.png", "${name}_storefront.png", "${name}_storefront_lights.png", "${name}_roof.png", "${name}_roof_pitched.png", "${name}_gable.png"]
+        let comps: [str; 7] = ["wall", "wall_lights", "storefront", "storefront_lights", "roof", "roof_pitched", "gable"]
+        let texs: [TexRgba; 7] = [ts.wall.clone(), ts.wall_lights.clone(), ts.storefront.clone(), ts.storefront_lights.clone(), ts.roof.clone(), ts.roof_pitched.clone(), ts.gable.clone()]
+        let k = 0u64
+        while k < 7u64 {
+            let bytes = to_png(texs[k].clone())
+            let path = std.path.join(dir.clone(), files[k].clone())
+            if !save_bytes(path, bytes.clone()) { mut_ok = false }
+            mf.push_str("${files[k]}\t${s}\t${v}\t${w}\t${comps[k]}\t${bytes.len()}\t${sha_hex(bytes)}\n")
+            k += 1u64
+        }
+        s += 1u64
+    }
+    if !save_text(std.path.join(dir.clone(), "manifest.tsv".clone()), mf.to_str() ?? "") { mut_ok = false }
+    let notes = std.bytes.Bytes.new()
+    notes.push_str("# Baked default facade tiles (`facade` v0.3.1)\n\n")
+    notes.push_str("Generated by the library itself — do not hand-edit. Written from the repo\nroot by `blood run --release facade.main -- --tiles-dir <dir>` (or the same\ncommand in a consumer workspace that lists `plasma/facade` as a member):\n\n")
+    notes.push_str("```sh\nblood run --release facade.main -- --tiles-dir data/assets/facade_tiles\n```\n\n")
+    notes.push_str("One default `(variant, wear)` per style from `default_variant_wear(style)`:\n")
+    notes.push_str("brick (0, clean), render (1, weathered), glass (0, clean), grid (1, clean),\nwarehouse (3, weathered), civic (3, weathered). Seven PNGs per style: 1024²\nwall albedo, 512² wall lights, 256x128 storefront, 256x128 storefront lights,\n256² flat roof, 256² pitched roof, 512x256 gable-end masonry tile. Each PNG\ndecodes to the exact `TexSet` RGBA bytes the runtime generator would build\n(lossless PNG); `manifest.tsv` pins style, variant, wear, byte size and\nsha256 for every file.\n")
+    if !save_text(std.path.join(dir.clone(), "NOTES.md".clone()), notes.to_str() ?? "") { mut_ok = false }
+    mut_ok
+}
+
 fn main() -> u8 {
     provide { std.sys.Host } {
+        let args = std.os.args()
+        let tiles_dir = ""
+        let ai = 0u64
+        while ai < args.len() {
+            if args[ai] == "--tiles-dir" && ai + 1u64 < args.len() {
+                tiles_dir = args[ai + 1u64].clone()
+            }
+            ai += 1u64
+        }
+        if tiles_dir.len() > 0u64 {
+            let ok = write_default_tiles(tiles_dir.clone())
+            if ok {
+                std.sys.Stdio.write_out(std.bytes.of_str("facade tiles written to ${tiles_dir}\n")) ?? ()
+                return 0u8
+            } else {
+                std.sys.Stdio.write_out(std.bytes.of_str("facade tiles FAILED\n")) ?? ()
+                return 1u8
+            }
+        }
         std.sys.Fs.make_dir_all("tests/fixtures") ?? ()
         let ok = write_all()
         if ok {

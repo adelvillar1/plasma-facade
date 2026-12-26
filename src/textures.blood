@@ -1574,6 +1574,32 @@ priv fn wrap_edges_to_base(mut t: TexRgba, style: u64, seed: u64, variant: u64, 
     }
 }
 
+/// Plain-masonry gable-end tile (v0.3.1): a 512x256 crop of the style's
+/// periodic wall base at the wall's native px/m scale (2 bays wide x 1 floor
+/// tall) using the same seed as `facade_wall_texture_wear`. Sampled with
+/// repeat wrapping, brick courses/bonds tile seamlessly (2 bays = 28 bricks
+/// of the 56-brick period, 1 floor = 40 courses of 6.4 px); used on pitched
+/// roof gable triangles so a gable reads as brick/render wall material
+/// instead of a flat tint. No windows/sills/overlays and no wear overlay.
+pub fn gable_texture(style: u64, variant: u64) -> TexRgba {
+    let seed = 1000u64 + style * 97u64 + variant * 13u64
+    let t = tex_new(GABLE_W, GABLE_H)
+    let y = 0u64
+    while y < GABLE_H {
+        let x = 0u64
+        while x < GABLE_W {
+            let c = wall_base_pixel_variant(style, x, y, seed, variant)
+            let at = (y * GABLE_W + x) * 4u64
+            t.rgba[at] = c[0]
+            t.rgba[at + 1u64] = c[1]
+            t.rgba[at + 2u64] = c[2]
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
 /// 1024² wall albedo tile (4 bays x 4 upper floors, 256 px cells) with 512
 /// logical stage upscaled, hi-res base restored in wall areas, crisp detail
 /// overlays, variant colour schemes and wear-controlled weathering.

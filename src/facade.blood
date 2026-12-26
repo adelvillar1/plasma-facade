@@ -14,7 +14,7 @@
 namespace facade
 
 /// Library version string.
-pub fn version() -> str { "0.3.0" }
+pub fn version() -> str { "0.3.1" }
 
 // ---------------------------------------------------------------- texture set
 
@@ -27,7 +27,10 @@ pub struct TexSizes {
     pub strip_h: u64
     pub roof_w: u64
     pub roof_h: u64
-    /// Sum of `w * h * 4` over all six textures in the set.
+    /// Plain-masonry gable end tile (v0.3.1, 512x256 wall-base crop).
+    pub gable_w: u64
+    pub gable_h: u64
+    /// Sum of `w * h * 4` over all seven textures in the set.
     pub total_bytes: u64
 }
 
@@ -35,8 +38,10 @@ pub struct TexSizes {
 /// `wall` (1024² albedo), `wall_lights` (512² emissive),
 /// `storefront` (256x128 albedo), `storefront_lights` (256x128 emissive),
 /// `roof` (256² flat-roof detail), `roof_pitched` (256² pitched shingle /
-/// slate / tar detail). Roof tiles are luminance maps to multiply by
-/// `StyleSpec.roof_tone`.
+/// slate / tar detail) and `gable` (512x256 plain masonry wall-base tile for
+/// pitched-roof gable ends, v0.3.1). Roof tiles are luminance maps to
+/// multiply by `StyleSpec.roof_tone`; the gable tile carries the wall base
+/// colours directly (tint 1).
 pub struct TexSet {
     pub style: u64
     pub variant: u64
@@ -47,16 +52,19 @@ pub struct TexSet {
     pub storefront_lights: TexRgba
     pub roof: TexRgba
     pub roof_pitched: TexRgba
+    pub gable: TexRgba
     pub sizes: TexSizes
 }
 
 /// Bytes of RGBA8 texture memory one style's `TexSet` occupies (no mipmaps):
-/// 1024² wall + 512² lights + 2× 256x128 strips + 2× 256² roofs.
+/// 1024² wall + 512² lights + 2× 256x128 strips + 2× 256² roofs + 512x256
+/// gable.
 pub fn texture_bytes_per_style() -> u64 {
     (TILE_W * TILE_H * 4u64)
         + (LIGHT_W * LIGHT_H * 4u64)
         + (STRIP_W * STRIP_H * 4u64) * 2u64
         + (ROOF_W * ROOF_H * 4u64) * 2u64
+        + (GABLE_W * GABLE_H * 4u64)
 }
 
 /// Bytes of RGBA8 texture memory for all six styles at one variant each.
@@ -73,7 +81,7 @@ pub fn texture_bytes_all_variants() -> u64 {
 pub fn texset_bytes(ts: TexSet) -> u64 {
     ts.wall.rgba.len() + ts.wall_lights.rgba.len()
         + ts.storefront.rgba.len() + ts.storefront_lights.rgba.len()
-        + ts.roof.rgba.len() + ts.roof_pitched.rgba.len()
+        + ts.roof.rgba.len() + ts.roof_pitched.rgba.len() + ts.gable.rgba.len()
 }
 
 /// Builds the complete texture set for `style` (0..STYLE_COUNT) and
@@ -91,8 +99,10 @@ pub fn facade_texture_set_wear(style: u64, variant: u64, wear: u64) -> TexSet {
     let storefront_lights = facade_storefront_lights(style, variant)
     let roof = roof_texture(variant)
     let roof_pitched = roof_pitched_texture(style, variant)
+    let gable = gable_texture(style, variant)
     let total = wall.rgba.len() + wall_lights.rgba.len() + storefront.rgba.len()
         + storefront_lights.rgba.len() + roof.rgba.len() + roof_pitched.rgba.len()
+        + gable.rgba.len()
     TexSet {
         style: style
         variant: variant
@@ -103,6 +113,7 @@ pub fn facade_texture_set_wear(style: u64, variant: u64, wear: u64) -> TexSet {
         storefront_lights: storefront_lights
         roof: roof
         roof_pitched: roof_pitched
+        gable: gable
         sizes: TexSizes {
             wall_w: TILE_W
             wall_h: TILE_H
@@ -110,6 +121,8 @@ pub fn facade_texture_set_wear(style: u64, variant: u64, wear: u64) -> TexSet {
             strip_h: STRIP_H
             roof_w: ROOF_W
             roof_h: ROOF_H
+            gable_w: GABLE_W
+            gable_h: GABLE_H
             total_bytes: total
         }
     }
@@ -161,4 +174,9 @@ pub fn roof_png(variant: u64) -> Vec<u8> {
 /// 256² pitched-roof detail tile as PNG bytes.
 pub fn roof_pitched_png(style: u64, variant: u64) -> Vec<u8> {
     to_png(roof_pitched_texture(style, variant))
+}
+
+/// 512x256 plain-masonry gable-end tile as PNG bytes (v0.3.1).
+pub fn gable_png(style: u64, variant: u64) -> Vec<u8> {
+    to_png(gable_texture(style, variant))
 }

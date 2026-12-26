@@ -223,13 +223,14 @@ test "style_id maps names and clamps unknown names to brick" {
     assert style_name(99u64) == "civic"
 }
 
-test "extra tint slots: 16 distinct linear tints, wrapping out-of-range" {
-    assert EXTRA_SLOTS == 16u64
+test "extra tint slots: 17 distinct linear tints, wrapping out-of-range" {
+    assert EXTRA_SLOTS == 17u64
     assert SLOT_TRIM == 0u64 && SLOT_METAL == 1u64 && SLOT_TERRACOTTA == 2u64
     assert SLOT_SLATE == 3u64 && SLOT_AWNING == 4u64 && SLOT_CREAM == 5u64
     assert SLOT_BRICK_DARK == 6u64 && SLOT_WOOD == 7u64 && SLOT_GLASS_DARK == 8u64
     assert SLOT_COPPER == 9u64 && SLOT_STONE_MID == 10u64 && SLOT_SAFETY_YELLOW == 11u64
     assert SLOT_SIGN_WARM == 12u64 && SLOT_PLANT_GREEN == 13u64 && SLOT_BAY_FRAME == 14u64 && SLOT_SHUTTER_BLUE == 15u64
+    assert SLOT_PLINTH == 16u64
     let i = 0u64
     while i < EXTRA_SLOTS {
         let t = extra_tint(i)
@@ -248,6 +249,14 @@ test "extra tint slots: 16 distinct linear tints, wrapping out-of-range" {
     let a = extra_tint(0u64)
     let b = extra_tint(EXTRA_SLOTS)
     assert a[0] == b[0] && a[1] == b[1] && a[2] == b[2]
+    // v0.3.1 plinth: concrete grey (#6b6a66 linear), clearly darker than the
+    // bright trim beige so a plinth never out-shines a wall highlight.
+    let pl = extra_tint(SLOT_PLINTH)
+    let tr = extra_tint(SLOT_TRIM)
+    let pl_luma = 0.2126 * pl[0] + 0.7152 * pl[1] + 0.0722 * pl[2]
+    let tr_luma = 0.2126 * tr[0] + 0.7152 * tr[1] + 0.0722 * tr[2]
+    assert pl_luma < tr_luma * 0.35 && pl_luma > 0.10
+    assert pl[0] > pl[2] && pl[1] > pl[2]  // warm grey, not blue
 }
 
 test "style_table.tsv matches style_spec for all six styles" {
@@ -387,17 +396,19 @@ test "texture set sizes and memory budget" {
     assert ts.storefront_lights.w == 256u64 && ts.storefront_lights.h == 128u64
     assert ts.roof.w == 256u64 && ts.roof.h == 256u64
     assert ts.roof_pitched.w == 256u64 && ts.roof_pitched.h == 256u64
+    assert ts.gable.w == 512u64 && ts.gable.h == 256u64 && ts.gable.rgba.len() == 524288u64
     assert ts.sizes.wall_w == 1024u64 && ts.sizes.wall_h == 1024u64
     assert ts.sizes.strip_w == 256u64 && ts.sizes.strip_h == 128u64
     assert ts.sizes.roof_w == 256u64 && ts.sizes.roof_h == 256u64
-    let per = 1024u64 * 1024u64 * 4u64 + 512u64 * 512u64 * 4u64 + 256u64 * 128u64 * 4u64 * 2u64 + 256u64 * 256u64 * 4u64 * 2u64
+    assert ts.sizes.gable_w == 512u64 && ts.sizes.gable_h == 256u64
+    let per = 1024u64 * 1024u64 * 4u64 + 512u64 * 512u64 * 4u64 + 256u64 * 128u64 * 4u64 * 2u64 + 256u64 * 256u64 * 4u64 * 2u64 + 512u64 * 256u64 * 4u64
     assert texture_bytes_per_style() == per
-    assert per == 6029312u64
+    assert per == 6553600u64
     assert ts.sizes.total_bytes == per
     assert texset_bytes(ts) == per
     assert rgba_len(ts.wall) == 4194304u64
     assert texture_bytes_all_styles() == per * 6u64
-    assert texture_bytes_all_styles() == 36175872u64
+    assert texture_bytes_all_styles() == 39321600u64
     assert texture_bytes_all_styles() <= 48u64 * 1024u64 * 1024u64
     assert texture_bytes_all_variants() == texture_bytes_all_styles() * VARIANTS
 }
@@ -431,7 +442,7 @@ test "textures are deterministic per (style, variant) and vary across variants/s
 test "hashes.tsv matches regenerated texture bytes for every style and variant" {
     provide { std.sys.Host } {
         let lines = load_text("hashes.tsv")?
-        assert lines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS * 6u64
+        assert lines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS * 7u64
         for i in 1..lines.lines().len() {
             let f = lines.lines()[i].split("\t")
             let s = parse_u64(f[0])
@@ -456,8 +467,11 @@ test "hashes.tsv matches regenerated texture bytes for every style and variant" 
             } else if comp == "roof" {
                 let t = roof_texture(v)
                 mut_w = t.w; mut_h = t.h; mut_bytes = t.rgba.len(); mut_sha = t_sha_hex(t.rgba)
-            } else {
+            } else if comp == "pitched" {
                 let t = roof_pitched_texture(s, v)
+                mut_w = t.w; mut_h = t.h; mut_bytes = t.rgba.len(); mut_sha = t_sha_hex(t.rgba)
+            } else {
+                let t = gable_texture(s, v)
                 mut_w = t.w; mut_h = t.h; mut_bytes = t.rgba.len(); mut_sha = t_sha_hex(t.rgba)
             }
             assert mut_w == parse_u64(f[3])
@@ -472,7 +486,7 @@ test "committed PNG fixtures: file hashes match and decode to the recorded RGBA"
     provide { std.sys.Host } {
         let png_lines = load_text("png_hashes.tsv")?
         let hash_lines = load_text("hashes.tsv")?.lines()
-        assert png_lines.lines().len() == 1u64 + STYLE_COUNT * 5u64 + 1u64
+        assert png_lines.lines().len() == 1u64 + STYLE_COUNT * 6u64 + 1u64
         for i in 1..png_lines.lines().len() {
             let f = png_lines.lines()[i].split("\t")
             let file = f[0]
@@ -491,6 +505,8 @@ test "committed PNG fixtures: file hashes match and decode to the recorded RGBA"
                 mut_ew = 256u64; mut_eh = 128u64
             } else if comp == "roof" || comp == "pitched" {
                 mut_ew = 256u64; mut_eh = 256u64
+            } else if comp == "gable" {
+                mut_ew = 512u64; mut_eh = 256u64
             }
             assert img.w == mut_ew && img.h == mut_eh
             // compare decoded RGBA against hashes.tsv row (roof compares to style 0)
@@ -1336,8 +1352,9 @@ test "mesh_cases.tsv reproduces tri counts, vertex counts, bounds and slot usage
                 let m2 = mut_cm.front[s]
                 let m3 = mut_cm.roofs[s]
                 let m4 = mut_cm.pitched[s]
-                let arr: [u64; 4] = [m1.positions.len() / 3u64, m2.positions.len() / 3u64, m3.positions.len() / 3u64, m4.positions.len() / 3u64]
-                for k in 0..4u64 { mut_nv += arr[k] }
+                let m5 = mut_cm.gables[s]
+                let arr: [u64; 5] = [m1.positions.len() / 3u64, m2.positions.len() / 3u64, m3.positions.len() / 3u64, m4.positions.len() / 3u64, m5.positions.len() / 3u64]
+                for k in 0..5u64 { mut_nv += arr[k] }
                 let vi = 0u64
                 while vi < m1.positions.len() / 3u64 {
                     let x = m1.positions[vi * 3u64].to_f64(); let y = m1.positions[vi * 3u64 + 1u64].to_f64(); let z = m1.positions[vi * 3u64 + 2u64].to_f64()
@@ -1370,6 +1387,14 @@ test "mesh_cases.tsv reproduces tri counts, vertex counts, bounds and slot usage
                     if z < mut_mn_z { mut_mn_z = z }; if z > mut_mx_z { mut_mx_z = z }
                     vl += 1u64
                 }
+                let vm = 0u64
+                while vm < m5.positions.len() / 3u64 {
+                    let x = m5.positions[vm * 3u64].to_f64(); let y = m5.positions[vm * 3u64 + 1u64].to_f64(); let z = m5.positions[vm * 3u64 + 2u64].to_f64()
+                    if x < mut_mn_x { mut_mn_x = x }; if x > mut_mx_x { mut_mx_x = x }
+                    if y < mut_mn_y { mut_mn_y = y }; if y > mut_mx_y { mut_mx_y = y }
+                    if z < mut_mn_z { mut_mn_z = z }; if z > mut_mx_z { mut_mx_z = z }
+                    vm += 1u64
+                }
                 s += 1u64
             }
             let mut_slots = 0u64
@@ -1400,6 +1425,7 @@ test "mesh_cases.tsv reproduces tri counts, vertex counts, bounds and slot usage
             assert stats.roof_units == parse_u64(f[25])
             assert stats.dormers == parse_u64(f[26])
             assert mut_slots == parse_u64(f[27])
+            assert stats.gable_tris == parse_u64(f[28])
         }
     }
 }
@@ -1413,11 +1439,12 @@ test "mesh validity: indices in range, unit normals, finite buffers, no degenera
         let s = 0u64
         while s < STYLE_COUNT {
             let mut_bi = 0u64
-            while mut_bi < 4u64 {
+            while mut_bi < 5u64 {
                 let m = if mut_bi == 0u64 { mut_cm.upper[s] }
                     else if mut_bi == 1u64 { mut_cm.front[s] }
                     else if mut_bi == 2u64 { mut_cm.roofs[s] }
-                    else { mut_cm.pitched[s] }
+                    else if mut_bi == 3u64 { mut_cm.pitched[s] }
+                    else { mut_cm.gables[s] }
                 let nv = m.positions.len() / 3u64
                 assert m.positions.len() % 3u64 == 0u64
                 assert m.normals.len() == m.positions.len()
@@ -1494,11 +1521,12 @@ test "mesh validity: indices in range, unit normals, finite buffers, no degenera
         assert mut_cm.wall_tris == stats.wall_tris
         assert mut_cm.roof_tris == stats.roof_tris
         assert mut_cm.pitched_tris == stats.pitched_tris
+        assert mut_cm.gable_tris == stats.gable_tris
         assert mut_cm.extra_tris == stats.extra_tris
     }
 }
 
-test "25-building test city: totals fixture, tri budget and all 12 extras slots used" {
+test "25-building test city: totals fixture, tri budget and all 17 extras slots used" {
     provide { std.sys.Host } {
         let specs = t_test_city_specs()
         assert specs.len() == 25u64
@@ -1507,6 +1535,7 @@ test "25-building test city: totals fixture, tri budget and all 12 extras slots 
         let mut_w: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
         let mut_r: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
         let mut_p: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        let mut_g: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
         let mut_e: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
         for i in 0..specs.len() {
             let sp = specs[i]
@@ -1516,12 +1545,13 @@ test "25-building test city: totals fixture, tri budget and all 12 extras slots 
             mut_w[s] += st.wall_tris
             mut_r[s] += st.roof_tris
             mut_p[s] += st.pitched_tris
+            mut_g[s] += st.gable_tris
             mut_e[s] += st.extra_tris
         }
         assert mut_cm.n_buildings == 25u64
         assert city_mesh_tris(mut_cm) <= 60000u64
         assert city_mesh_tris(mut_cm) >= 15000u64
-        assert city_mesh_tris(mut_cm) == mut_cm.wall_tris + mut_cm.roof_tris + mut_cm.pitched_tris + mut_cm.extra_tris
+        assert city_mesh_tris(mut_cm) == mut_cm.wall_tris + mut_cm.roof_tris + mut_cm.pitched_tris + mut_cm.gable_tris + mut_cm.extra_tris
         // fixture agreement: per style + total rows
         let lines = load_text("city_totals.tsv")?
         assert lines.lines().len() == 1u64 + STYLE_COUNT + 1u64
@@ -1534,6 +1564,7 @@ test "25-building test city: totals fixture, tri budget and all 12 extras slots 
                 assert parse_u64(f[4]) == mut_cm.pitched_tris
                 assert parse_u64(f[5]) == mut_cm.extra_tris
                 assert parse_u64(f[6]) == city_mesh_tris(mut_cm)
+                assert parse_u64(f[7]) == mut_cm.gable_tris
             } else {
                 let s = parse_u64(f[0])
                 assert parse_u64(f[1]) == mut_b[s]
@@ -1541,7 +1572,8 @@ test "25-building test city: totals fixture, tri budget and all 12 extras slots 
                 assert parse_u64(f[3]) == mut_r[s]
                 assert parse_u64(f[4]) == mut_p[s]
                 assert parse_u64(f[5]) == mut_e[s]
-                assert parse_u64(f[6]) == mut_w[s] + mut_r[s] + mut_p[s] + mut_e[s]
+                assert parse_u64(f[6]) == mut_w[s] + mut_r[s] + mut_p[s] + mut_g[s] + mut_e[s]
+                assert parse_u64(f[7]) == mut_g[s]
             }
         }
         // every style has buildings and non-trivial extras
@@ -1552,7 +1584,7 @@ test "25-building test city: totals fixture, tri budget and all 12 extras slots 
             assert mut_e[s2] >= mut_b[s2] * 150u64
             s2 += 1u64
         }
-        // all 16 extras slots receive geometry
+        // all 17 extras slots receive geometry
         let mut_used = 0u64
         let k = 0u64
         while k < EXTRA_SLOTS {
@@ -1615,6 +1647,8 @@ test "style flags gate geometry: pitched vs flat, balconies and awning contribut
     let c_p = city_mesh_new()
     let st_p = add_building(mut c_p, base)
     assert st_p.pitched_tris == 4u64 && st_p.roof_tris == 0u64
+    assert st_p.gable_tris == 2u64 && c_p.gable_tris == 2u64
+    assert c_p.gables[STYLE_BRICK].indices.len() == 6u64
     assert st_p.dormers >= 1u64 && st_p.balconies >= 4u64
     assert c_p.pitched[STYLE_BRICK].indices.len() == 12u64
     assert c_p.roofs[STYLE_BRICK].indices.len() == 0u64
@@ -2861,4 +2895,173 @@ test "roof units: four distinct forms by seed; thin quoins; downpipe; planters" 
         ps += 1u64
     }
     assert mut_planter
+}
+
+// ---------------------------------------------------------------- v0.3.1 gable / plinth / defaults
+
+test "gable tile: wall-base crop, textured masonry not a flat tint (v0.3.1)" {
+    assert gable_texture(STYLE_BRICK, 0u64).w == GABLE_W && gable_texture(STYLE_BRICK, 0u64).h == GABLE_H
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let v = 0u64
+        while v < VARIANTS {
+            let g = gable_texture(s, v)
+            assert g.w == 512u64 && g.h == 256u64 && g.rgba.len() == 524288u64
+            let seed = 1000u64 + s * 97u64 + v * 13u64
+            // exact 512x256 crop of the periodic wall base at the wall's px/m
+            let px = 37u64
+            let py = 91u64
+            let a = rgba_at(g, px, py)
+            let b = wall_base_pixel_variant(s, px, py, seed, v)
+            assert a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == 255u8
+            let qx = 499u64
+            let qy = 250u64
+            let c = rgba_at(g, qx, qy)
+            let d = wall_base_pixel_variant(s, qx, qy, seed, v)
+            assert c[0] == d[0] && c[1] == d[1] && c[2] == d[2]
+            v += 1u64
+        }
+        s += 1u64
+    }
+    // brick gable: real masonry texture (tone spread + distinct colours), not
+    // one flat maroon tint; mean sits in the brick palette.
+    let gb = gable_texture(STYLE_BRICK, 0u64)
+    let mut_sum: f64 = 0.0
+    let mut_sq: f64 = 0.0
+    let mut_n: f64 = 0.0
+    let mut_sr: f64 = 0.0
+    let mut_sg: f64 = 0.0
+    let mut_sb: f64 = 0.0
+    let mut_tones = Vec.with_capacity<u64>(512u64)
+    let y = 0u64
+    while y < 256u64 {
+        let x = 0u64
+        while x < 512u64 {
+            let p = rgba_at(gb, x, y)
+            let l = 0.2126 * p[0].to_f64() + 0.7152 * p[1].to_f64() + 0.0722 * p[2].to_f64()
+            mut_sum += l
+            mut_sq += l * l
+            mut_n += 1.0
+            mut_sr += p[0].to_f64()
+            mut_sg += p[1].to_f64()
+            mut_sb += p[2].to_f64()
+            if (x % 16u64) == 0u64 && (y % 16u64) == 0u64 {
+                mut_tones.push((p[0].to_u64() << 16u64) | (p[1].to_u64() << 8u64) | p[2].to_u64())
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    let mean = mut_sum / mut_n
+    let sd = std.f64.sqrt(std.f64.max(mut_sq / mut_n - mean * mean, 0.0))
+    assert sd > 4.0 && sd < 40.0
+    assert count_distinct(mut_tones) >= 12u64
+    // brick-ish warm mean (R > G > B), unlike a constant flat tint
+    assert (mut_sr / mut_n) > (mut_sg / mut_n) + 20.0
+    assert (mut_sg / mut_n) > (mut_sb / mut_n) + 10.0
+    // different variants are different masonry palettes
+    assert t_sha_hex(gable_texture(STYLE_BRICK, 0u64).rgba) != t_sha_hex(gable_texture(STYLE_BRICK, 3u64).rgba)
+    // gable PNG helper encodes the same bytes
+    let gp = gable_png(STYLE_BRICK, 0u64)
+    assert gp.len() > 1000u64 && t_sha_hex(gp) != t_sha_hex(gable_png(STYLE_RENDER, 0u64))
+}
+
+test "pitched-roof gables: textured wall mesh with UVs, not flat tint extras (v0.3.1)" {
+    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 8.0, d: 10.0, h: 6.0, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 1234u64, pitched: true, balconies: false, awning: false }
+    let cm = city_mesh_new()
+    let st = add_building(mut cm, sp)
+    assert st.gable_tris == 2u64 && cm.gable_tris == 2u64
+    let gm = cm.gables[STYLE_BRICK]
+    assert gm.positions.len() == 18u64 && gm.uvs.len() == 12u64 && gm.indices.len() == 6u64
+    // 2 tris x 3 verts; UVs in metres of the 512x256 base tile (2 bays x 1 floor):
+    // w=8, d=10 -> hw=4 < hd=5: ridge along Z, gable ends face +Z/-Z, the
+    // gable base spans 2*hw = w = 8 m, ridge height rh = 0.30 * 2*hw.
+    let bay = style_spec(STYLE_BRICK).bay_m
+    let fl = style_spec(STYLE_BRICK).floor_m
+    let rh = 0.30 * 2.0 * 4.0
+    let mut_umax: f64 = 0.0
+    let mut_vmax: f64 = 0.0
+    let mut_usum: f64 = 0.0
+    let mut_vsum: f64 = 0.0
+    let vi = 0u64
+    while vi < 6u64 {
+        let u = gm.uvs[vi * 2u64].to_f64()
+        let v = gm.uvs[vi * 2u64 + 1u64].to_f64()
+        assert u >= 0.0 && v >= 0.0
+        if u > mut_umax { mut_umax = u }
+        if v > mut_vmax { mut_vmax = v }
+        mut_usum += u
+        mut_vsum += v
+        // gable vertices sit at the wall top or the ridge
+        let yv = gm.positions[vi * 3u64 + 1u64].to_f64()
+        assert approx(yv, 6.0, 1e-4) || approx(yv, 6.0 + rh, 1e-4)
+        vi += 1u64
+    }
+    assert approx(mut_umax, 8.0 / (2.0 * bay), 1.0e-3)
+    assert approx(mut_vmax, rh / fl, 1.0e-3)
+    assert mut_usum > 0.0 && mut_vsum > 0.0
+    // outward normals: +Z and -Z gable faces (ridge along Z)
+    let mut_pz = 0u64
+    let mut_nz = 0u64
+    let ni = 0u64
+    while ni < 6u64 {
+        let nz = gm.normals[ni * 3u64 + 2u64].to_f64()
+        if nz > 0.9 { mut_pz += 1u64 }
+        if nz < -0.9 { mut_nz += 1u64 }
+        ni += 1u64
+    }
+    assert mut_pz == 3u64 && mut_nz == 3u64
+    // flat roof buildings have no gables; pitched warehouse/civic/render/glass
+    // styles keep gables in their own style mesh
+    let spf = BuildingSpec { x: 0.0, z: 0.0, w: 8.0, d: 10.0, h: 6.0, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 1234u64, pitched: false, balconies: false, awning: false }
+    let cmf = city_mesh_new()
+    let stf = add_building(mut cmf, spf)
+    assert stf.gable_tris == 0u64 && cmf.gables[STYLE_BRICK].indices.len() == 0u64
+    let spw = BuildingSpec { x: 0.0, z: 0.0, w: 30.0, d: 12.0, h: 8.0, yaw: 0.0, style: STYLE_WAREHOUSE, variant: 0u64, seed: 77u64, pitched: true, balconies: false, awning: false }
+    let cmw = city_mesh_new()
+    let stw = add_building(mut cmw, spw)
+    assert stw.gable_tris == 2u64 && cmw.gables[STYLE_WAREHOUSE].indices.len() == 6u64
+    // gable tris are counted once: not in the extras meshes
+    assert st.gable_tris + st.extra_tris + st.pitched_tris + st.wall_tris == st.total_tris
+}
+
+test "plinth slab uses concrete SLOT_PLINTH, not the bright trim tint (v0.3.1)" {
+    let pl = extra_tint(SLOT_PLINTH)
+    let tr = extra_tint(SLOT_TRIM)
+    let pl_luma = 0.2126 * pl[0] + 0.7152 * pl[1] + 0.0722 * pl[2]
+    let tr_luma = 0.2126 * tr[0] + 0.7152 * tr[1] + 0.0722 * tr[2]
+    // #6b6a66 linear ≈ (0.147, 0.144, 0.133): concrete band, far below the
+    // bright trim beige so the plinth never out-shines wall highlights.
+    assert pl_luma >= 0.12 && pl_luma <= 0.17
+    assert pl_luma < tr_luma * 0.35
+    assert pl[0] > pl[2] && pl[1] > pl[2]
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let sp = BuildingSpec { x: 0.0, z: 0.0, w: 10.0, d: 8.0, h: 12.0, yaw: 0.0, style: s, variant: 0u64, seed: 99u64, pitched: true, balconies: false, awning: false }
+        let cm = city_mesh_new()
+        let _ = add_building(mut cm, sp)
+        assert cm.extras[SLOT_PLINTH].indices.len() == 36u64
+        s += 1u64
+    }
+}
+
+test "default_variant_wear ships one baked variant/wear per style; version 0.3.1" {
+    assert version() == "0.3.1"
+    assert default_variant_wear(STYLE_BRICK) == (0u64, WEAR_CLEAN)
+    assert default_variant_wear(STYLE_RENDER) == (1u64, WEAR_WEATHERED)
+    assert default_variant_wear(STYLE_GLASS) == (0u64, WEAR_CLEAN)
+    assert default_variant_wear(STYLE_GRID) == (1u64, WEAR_CLEAN)
+    assert default_variant_wear(STYLE_WAREHOUSE) == (3u64, WEAR_WEATHERED)
+    assert default_variant_wear(STYLE_CIVIC) == (3u64, WEAR_WEATHERED)
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let (v, w) = default_variant_wear(s)
+        assert v < VARIANTS && w <= WEAR_WEATHERED
+        let ts = facade_texture_set_wear(s, v, w)
+        assert ts.style == s && ts.variant == v && ts.wear == w
+        assert ts.sizes.total_bytes == texture_bytes_per_style()
+        let g = gable_texture(s, v)
+        assert g.rgba.len() == 524288u64
+        s += 1u64
+    }
 }

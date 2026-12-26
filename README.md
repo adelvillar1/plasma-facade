@@ -6,7 +6,7 @@ lit-window emissive tiles, and batched geometry extras (cornice, parapet,
 balconies, entrance steps/canopy, roof units, pitched roofs) — without any
 model files or textures shipped with the app.
 
-Status: **v0.3.0** (Blood 0.0.19). Pure library: no services (`grep -n
+Status: **v0.3.1** (Blood 0.0.19). Pure library: no services (`grep -n
 "needs\s*{" src/` is empty), deterministic, no rendering/GPU types, no sky or
 app vocabulary. Depends on `geom` (`Vec3`) and `png` (`png.encode` /
 `png.Image` for PNG helpers and fixtures).
@@ -70,19 +70,19 @@ Base lit fractions: brick 0.46, render 0.48, glass 0.58, grid 0.42, warehouse
 
 ### Tint slots (`extra_tint(slot) -> [f32; 3]` linear RGB)
 
-`EXTRA_SLOTS = 16`; out-of-range slots wrap modulo 16. Extras are tint-only
+`EXTRA_SLOTS = 17` (v0.3.1 adds `SLOT_PLINTH`); out-of-range slots wrap modulo 17. Extras are tint-only
 meshes (`MeshBuf`, UV `[0,0]`) batched per slot; draw with a white 1×1 albedo
 and `extra_tint(slot)` as the tint multiplier.
 
 | Slot | Constant | Hex (sRGB) | Used for |
 | --- | --- | --- | --- |
-| 0 | `SLOT_TRIM` | `#b4ada0` | parapet + cap, cornice bands/dentils, plinth, bulkhead, canopy slab, steps, sills/lintels (brick), eave fascia, roof vent caps, dormer body, balcony top/side rails |
+| 0 | `SLOT_TRIM` | `#b4ada0` | parapet + cap, cornice bands/dentils, bulkhead, canopy slab, steps, sills/lintels (brick), eave fascia, roof vent caps, dormer body, balcony top/side rails |
 | 1 | `SLOT_METAL` | `#505762` | balcony railings/posts/balusters, AC boxes, louver stack + slats, vent pipes, gutters/downspouts, bay-edge downpipe + brackets + hopper, bay shadow reveals/corbels, quoin shadow backing, hanging-sign arm/hangers, floor bands + mullion fins (glass), structural columns + dock canopy (warehouse) |
 | 2 | `SLOT_TERRACOTTA` | `#94482f` | ridge caps + chimney caps on brick pitched roofs |
 | 3 | `SLOT_SLATE` | `#434a54` | ridge caps (warehouse), cylindrical roof tanks, secondary roof boxes, skylight frame glass base |
 | 4 | `SLOT_AWNING` | `#8a2a22` | storefront awning (grid) |
 | 5 | `SLOT_CREAM` | `#d6cbb4` | civic pilasters, sills, base course, steps, canopy columns, entablature, pediment, parapet balustrade blocks |
-| 6 | `SLOT_BRICK_DARK` | `#7c4536` | continuous alternate long/short brick quoins, gable ends, chimney stacks |
+| 6 | `SLOT_BRICK_DARK` | `#7c4536` | continuous alternate long/short brick quoins, chimney stacks (gable ends are wall-base textured since v0.3.1) |
 | 7 | `SLOT_WOOD` | `#5c4630` | balcony door panels, planter soil, entrance doors |
 | 8 | `SLOT_GLASS_DARK` | `#435d72` | bay-window centre lite + cheek glazing, balcony-door upper pane, dormer glass, skylight glazing |
 | 9 | `SLOT_COPPER` | `#3f6b5e` | glass + civic entrance canopy / fascia |
@@ -92,6 +92,7 @@ and `extra_tint(slot)` as the tint multiplier.
 | 13 | `SLOT_PLANT_GREEN` | `#4a6038` | window-box foliage blobs |
 | 14 | `SLOT_BAY_FRAME` | `#cbc0aa` | projecting bay-window frames/caps/sills/mullions/corner posts, dormer framed windows |
 | 15 | `SLOT_SHUTTER_BLUE` | `#35495a` | bay-window side-lite glazing, open shutters on selected brick/render windows |
+| 16 | `SLOT_PLINTH` | `#6b6a66` | concrete pavement / plinth slab at the building base (v0.3.1: mid concrete grey instead of the bright trim beige; never out-shines a wall highlight) |
 
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
@@ -169,18 +170,31 @@ Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
 - `wall_base_pixel(style, x, y, seed)` / `wall_base_pixel_variant(style, x, y, seed, variant)`
   and `fill_wall_base` / `fill_wall_base_variant` — per-pixel wall base pattern,
   periodic over 1024 px (variant 0..3 selects colour scheme).
+- `gable_texture(style, variant) -> TexRgba` — 512×256 plain-masonry gable-end
+  tile (v0.3.1): a 512×256 crop of `wall_base_pixel_variant` at the wall's
+  native px/m scale (2 bays wide × 1 floor tall, same seed as the wall tile),
+  wrapped on pitched-roof gable triangles (`MeshOpts` tint 1, repeat sampler).
+  Brick bond tiles seamlessly (2 bays = 28 bricks of the 56-brick period, 1
+  floor = 40 courses of 6.4 px); no windows/sills/overlays, no wear overlay.
 - `facade_texture_set(style, variant)` -> weathered `TexSet`;
   `facade_texture_set_wear(style, variant, wear)` -> `{ style, variant, wear,
-  wall, wall_lights, storefront, storefront_lights, roof, roof_pitched, sizes }`.
-  `pick_variant_wear(style, seed)` -> `(variant, wear)` picks per building.
-- Memory: `texture_bytes_per_style() = 6,029,312` B (5.75 MiB; 1024² wall 4 MiB +
-  512² lights 1 MiB + two 256×128 strips + two 256² roofs); all 6 styles at one
-  variant = `texture_bytes_all_styles() = 36,175,872` B (34.5 MiB, inside the
-  48 MB ceiling); all 4 variants × 6 styles = 138 MiB (upload only needed
-  variants); `texset_bytes(ts)` sums an actual set's buffers.
+  wall, wall_lights, storefront, storefront_lights, roof, roof_pitched, gable,
+  sizes }`. `pick_variant_wear(style, seed)` -> `(variant, wear)` picks per
+  building; `default_variant_wear(style)` -> the shipped baked default per
+  style (brick 0 clean, render 1 weathered, glass 0 clean, grid 1 clean,
+  warehouse 3 weathered, civic 3 weathered) for consumers that bake/cache one
+  tile set per style (`blood run --release facade.main -- --tiles-dir <dir>`
+  writes the 42 default PNGs + `manifest.tsv`).
+- Memory: `texture_bytes_per_style() = 6,553,600` B (6.25 MiB; 1024² wall 4 MiB
+  + 512² lights 1 MiB + two 256×128 strips + two 256² roofs + 512×256 gable
+  0.5 MiB); all 6 styles at one variant = `texture_bytes_all_styles() =
+  39,321,600` B (37.5 MiB, inside the 48 MB ceiling); all 4 variants × 6
+  styles = 150 MiB (upload only needed variants); `texset_bytes(ts)` sums an
+  actual set's buffers.
 - PNG helpers: `to_png(t) -> Vec<u8>` (deterministic via `png.encode`),
   `wall_png`, `wall_lights_png`, `storefront_png`, `storefront_lights_png`,
-  `roof_png(variant)`, `roof_pitched_png(style, variant)`.
+  `roof_png(variant)`, `roof_pitched_png(style, variant)`, `gable_png(style,
+  variant)`.
 
 ### Wall fit and UV mapping (`geometry.blood`)
 
@@ -207,28 +221,33 @@ WallUv  { u, v, storefront }
 
 ```
 BuildingSpec { x, z, w, d, h, yaw, style, variant, seed, pitched, balconies, awning }
-BuildingStats { wall_tris, roof_tris, pitched_tris, extra_tris, total_tris,
-                bays, floors, balconies, roof_units, dormers }
+BuildingStats { wall_tris, roof_tris, pitched_tris, gable_tris, extra_tris,
+                total_tris, bays, floors, balconies, roof_units, dormers }
 CityMesh { upper: Vec<MeshBuf>, front: Vec<MeshBuf>, roofs: Vec<MeshBuf>,
-           pitched: Vec<MeshBuf>, extras: Vec<MeshBuf>,
-           n_buildings, wall_tris, roof_tris, pitched_tris, extra_tris }
+           pitched: Vec<MeshBuf>, gables: Vec<MeshBuf>, extras: Vec<MeshBuf>,
+           n_buildings, wall_tris, roof_tris, pitched_tris, gable_tris,
+           extra_tris }
 ```
 
 - `building_spec(x, z, w, d, h, style, variant, seed) -> BuildingSpec` —
   `yaw = 0`, pitched/balconies/awning requested true (the style spec gates
   them).
 - `city_mesh_new() -> CityMesh` — allocates 6 meshes per per-style group
-  (`upper`, `front`, `roofs`, `pitched`) and `EXTRA_SLOTS` extras meshes.
-  Consumer batching: draw `upper[s]` with `TexSet.wall` of style `s`, `front[s]`
-  with `TexSet.storefront`, `roofs[s]` with `TexSet.roof`, `pitched[s]` with
-  `TexSet.roof_pitched` (tinted by `StyleSpec.roof_tone`), and `extras[k]`
-  tint-only with `extra_tint(k)`. `city_mesh_tris(cm)` totals all counters.
+  (`upper`, `front`, `roofs`, `pitched`, `gables`) and `EXTRA_SLOTS` extras
+  meshes. Consumer batching: draw `upper[s]` with `TexSet.wall` of style `s`,
+  `front[s]` with `TexSet.storefront`, `roofs[s]` with `TexSet.roof`,
+  `pitched[s]` with `TexSet.roof_pitched` (tinted by `StyleSpec.roof_tone`),
+  `gables[s]` with `TexSet.gable` (tint 1, repeat), and `extras[k]` tint-only
+  with `extra_tint(k)`. `city_mesh_tris(cm)` totals all counters.
 - `add_building(mut cm, spec) -> BuildingStats` — adds four wall faces
   (upper + storefront quads, each face fitted to its own length/height so
   front w and side d get separate bay counts), flat roof quad or pitched
   gabled roof (shingle/slate slopes into `pitched[style]` with meter-scaled
-  UVs, gables/ridge cap into extras), and style-gated extras:
-  - pavement plinth, rain gutter + two downspouts (all styles);
+  UVs; gable ends into `gables[style]` with UVs in the 512×256 wall-base tile's
+  metres — u = wall offset / (2 bay_m), v = height above eave / floor_m; ridge
+  cap/chimneys into extras), and style-gated extras:
+  - pavement plinth (concrete grey `SLOT_PLINTH`, v0.3.1), rain gutter + two
+    downspouts (all styles);
   - brick: continuous alternating long/short quoin chain up both front
     corners (half-brick projection over a thin dark shadow-gap backing),
     per-window sills + lintels, two projecting glazed bay windows on one
@@ -370,8 +389,9 @@ let uv = facade.wall_uv_for_wall(12.0, fit, 6.0, 9.0)              // { u: 0.375
 
 Batch/draw mapping: `upper[style]` + `TexSet.wall`; `front[style]` +
 `TexSet.storefront`; `roofs[style]` + `TexSet.roof` (tint `roof_tone`);
-`pitched[style]` + `TexSet.roof_pitched` (tint `roof_tone`); `extras[k]` on a
-white 1×1 texture tinted with `extra_tint(k)`. Wall/lights tiles upload as
+`pitched[style]` + `TexSet.roof_pitched` (tint `roof_tone`); `gables[style]` +
+`TexSet.gable` (tint 1, repeat); `extras[k]` on a
+white 1×1 texture tinted with `extra_tint(k)` (17 slots). Wall/lights tiles upload as
 wrapped sRGB textures; emissive maps multiply by the renderer's window
 emissive strength (bloom threshold ~0.85 luma: hot windows reach it, dim/normal
 tiers stay below).
@@ -382,17 +402,25 @@ tiers stay below).
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-53 tests in `tests/facade_tests.blood` (v0.3.0):
+57 tests in `tests/facade_tests.blood` (v0.3.1):
 
 - style table: metrics/palette sanity, pairwise distinctness, flag policy,
-  name/id mapping, 16 tint slots, `style_table.tsv` agreement;
+  name/id mapping, 17 tint slots, `style_table.tsv` agreement;
 - wall fit/UV: fixture table (7 sizes × 6 styles), invariants (whole
   bays/floors, tiny/odd/tall/degenerate clamps), storefront/upper UV bands,
   endpoints and monotonicity; wall-face UV spans per face and bounds;
 - textures: sizes + memory accounting, determinism and variant sensitivity,
-  `hashes.tsv` for all 24 style×variant sets (6 components each), committed
-  PNG fixtures (file SHA-256 + `png.decode` RGBA vs `hashes.tsv`),
+  `hashes.tsv` for all 24 style×variant sets (7 components each: wall,
+  wall_lights, storefront, storefront_lights, roof, roof_pitched, gable),
+  committed PNG fixtures (file SHA-256 + `png.decode` RGBA vs `hashes.tsv`),
   `probes.tsv` pixel probes;
+- v0.3.1: gable tile is an exact 512×256 crop of the periodic wall base at the
+  wall's px/m (brick tone spread sd > 4, ≥ 12 distinct sampled tones, warm
+  brick mean), gable tris live in `CityMesh.gables[style]` with metre-scaled
+  UVs (u = offset / (2·bay_m), v = height / floor_m) and outward face
+  normals, flat roofs have none, plinth slab uses concrete `SLOT_PLINTH`
+  (`#6b6a66` linear luma 0.12–0.17, < 0.35× trim beige), and
+  `default_variant_wear` pins the shipped baked default per style;
 - albedo details: brick bond/mortar/tone/stone-lintel vs soldier course,
   6-over-6 muntins/no painted quoins or downpipe (geometry extras instead),
   glass gradient/spandrel/mullion shadow/interior hints, render
@@ -418,7 +446,7 @@ blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
   balconies/units/dormers) for 10 cases, full mesh validity (finite buffers,
   unit normals, winding/normal agreement, no degenerate tris, index range,
   counter agreement), 25-building city totals vs `city_totals.tsv` + budget
-  (46,714 tris ≤ 120,000; all 16 extras slots used; bay-window glazing/
+  (46,714 tris ≤ 120,000; all 17 extras slots used; bay-window glazing/
   projection, roof-unit forms, thin quoins/downpipe, planters tested),
   determinism + seed sensitivity, flag gating (pitched vs flat, balcony
   204-tri delta, awning 6-tri delta, style overrides), yaw rotation bounds,
