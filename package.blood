@@ -1,0 +1,9 @@
+Package {
+    name: "facade"
+    version: "0.1.0"
+    entry: "facade.main"
+    deps: [
+        Dep { name: "geom" },
+        Dep { name: "png" }
+    ]
+}

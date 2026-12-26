@@ -1,0 +1,580 @@
+/// Storefront strip and roof tile drawing for `facade` (albedo + emissive).
+namespace facade
+
+// ---------------------------------------------------------------- sign helpers
+
+/// Clean deterministic sign motif rectangles inside one 64 px bay; coordinates
+/// are bay-local relative to the bay's left edge and y=0 (fascia band is
+/// y 4..26). Up to 3 blocks: logo square + word bars.
+priv fn motif_rects(motif: u64) -> [Rect; 3] {
+    if motif == 0u64 {
+        [rect(8i64, 8i64, 18i64, 18i64), rect(22i64, 11i64, 52i64, 17i64), rect_empty()]
+    } else if motif == 1u64 {
+        [rect(8i64, 10i64, 34i64, 18i64), rect(40i64, 8i64, 50i64, 18i64), rect_empty()]
+    } else {
+        [rect(8i64, 7i64, 16i64, 15i64), rect(20i64, 7i64, 50i64, 11i64), rect(20i64, 13i64, 42i64, 17i64)]
+    }
+}
+
+/// Fascia background and motif foreground colours for a style bay.
+priv fn sign_colours(style: u64, h: f64) -> ([u8; 3], [u8; 3]) {
+    if style == STYLE_GLASS {
+        if h < 0.35 { ([28u8, 32u8, 38u8], [232u8, 226u8, 206u8]) }
+        else if h < 0.65 { ([28u8, 32u8, 38u8], [120u8, 198u8, 222u8]) }
+        else { ([28u8, 32u8, 38u8], [236u8, 196u8, 106u8]) }
+    } else if style == STYLE_GRID {
+        if h < 0.5 { ([40u8, 42u8, 46u8], [238u8, 218u8, 120u8]) }
+        else { ([40u8, 42u8, 46u8], [232u8, 232u8, 226u8]) }
+    } else if style == STYLE_WAREHOUSE {
+        if h < 0.5 { ([196u8, 164u8, 52u8], [30u8, 30u8, 30u8]) }
+        else { ([38u8, 40u8, 44u8], [228u8, 196u8, 76u8]) }
+    } else if style == STYLE_CIVIC {
+        ([206u8, 196u8, 174u8], [104u8, 86u8, 58u8])
+    } else if h < 0.25 { ([232u8, 226u8, 212u8], [48u8, 42u8, 34u8]) }
+    else if h < 0.50 { ([120u8, 42u8, 34u8], [236u8, 224u8, 200u8]) }
+    else if h < 0.75 { ([46u8, 74u8, 58u8], [226u8, 232u8, 214u8]) }
+    else { ([42u8, 58u8, 84u8], [228u8, 230u8, 236u8]) }
+}
+
+/// Paints the fascia band (y 4..26) + clean motif into `t` at bay x0.
+priv fn draw_sign_for(mut t: TexRgba, x0: i64, style: u64, h: f64, motif: u64) -> () {
+    let (bg, fg) = sign_colours(style, h)
+    fill_rect(mut t, x0 + 4i64, 4i64, x0 + 60i64, 26i64, bg)
+    fill_rect(mut t, x0 + 4i64, 4i64, x0 + 60i64, 5i64, rgb_u8(bg[0].to_f64() * 0.80, bg[1].to_f64() * 0.80, bg[2].to_f64() * 0.80))
+    fill_rect(mut t, x0 + 4i64, 25i64, x0 + 60i64, 26i64, rgb_u8(bg[0].to_f64() * 0.72, bg[1].to_f64() * 0.72, bg[2].to_f64() * 0.72))
+    let rs = motif_rects(motif)
+    let i = 0u64
+    while i < 3u64 {
+        let r = rs[i]
+        if r.x1 > r.x0 {
+            fill_rect(mut t, x0 + r.x0, r.y0, x0 + r.x1, r.y1, fg)
+        }
+        i += 1u64
+    }
+}
+
+/// Emissive sign motif glow in `t` at bay x0 (only the motif blocks glow).
+priv fn draw_sign_glow(mut t: TexRgba, x0: i64, style: u64, h: f64, motif: u64, level: f64) -> () {
+    let (_, fg) = sign_colours(style, h)
+    let kind = if style == STYLE_CIVIC { 0u64 } else if style == STYLE_GLASS { if h < 0.65 && h >= 0.35 { 2u64 } else { 1u64 } } else { 1u64 }
+    let c = if kind == 2u64 {
+        rgb_u8(140.0 * level, 214.0 * level + 20.0, 246.0 * level)
+    } else {
+        rgb_u8(246.0 * level, 214.0 * level, fg[2].to_f64() * 0.85 * level + 40.0)
+    }
+    let rs = motif_rects(motif)
+    let i = 0u64
+    while i < 3u64 {
+        let r = rs[i]
+        if r.x1 > r.x0 {
+            fill_rect(mut t, x0 + r.x0, r.y0, x0 + r.x1, r.y1, c)
+        }
+        i += 1u64
+    }
+}
+
+// ---------------------------------------------------------------- shop interiors (albedo)
+
+/// Shop display interior behind glass `[x0,x1) x [y0,y1)`: cool gradient,
+/// shelves, product blocks and reflection; reads as a lit shop even by day.
+priv fn shop_interior(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, seed: u64, warm: bool) -> () {
+    if warm {
+        fill_glass_v(mut t, x0, y0, x1, y1, [136u8, 122u8, 96u8], [52u8, 44u8, 34u8])
+    } else {
+        fill_glass_v(mut t, x0, y0, x1, y1, [102u8, 116u8, 124u8], [38u8, 46u8, 54u8])
+    }
+    let w = x1 - x0
+    let h = y1 - y0
+    // two shelf lines
+    let s1 = y0 + (h * 58i64) / 100i64
+    let s2 = y0 + (h * 80i64) / 100i64
+    fill_rect(mut t, x0 + 2i64, s1, x1 - 2i64, s1 + 2i64, [34u8, 36u8, 38u8])
+    fill_rect(mut t, x0 + 2i64, s2, x1 - 2i64, s2 + 2i64, [34u8, 36u8, 38u8])
+    // deterministic product blocks on the shelves
+    let cols: [u8; 10] = [180u8, 160u8, 96u8, 60u8, 120u8, 196u8, 78u8, 150u8, 108u8, 170u8]
+    let k = 0u64
+    while k < 6u64 {
+        let hh = hash_unit(k, 17u64, seed)
+        let bw = 4i64 + (hh * 4.0).to_i64()
+        let bx = x0 + 3i64 + k.to_i64() * ((w - 8i64) / 6i64)
+        let b1 = (hash_unit(k, 23u64, seed) * 9.0).to_u64() % 10u64
+        let b2 = (hash_unit(k, 29u64, seed) * 9.0).to_u64() % 10u64
+        let bh1 = 6i64 + (hash_unit(k, 31u64, seed) * 12.0).to_i64()
+        let bh2 = 5i64 + (hash_unit(k, 37u64, seed) * 10.0).to_i64()
+        let c1 = cols[b1]
+        let c2 = cols[b2]
+        fill_rect(mut t, bx, s1 - bh1, bx + bw, s1, [c1, (c1.to_f64() * 0.82).to_u8(), (c1.to_f64() * 0.66).to_u8()])
+        fill_rect(mut t, bx, s2 - bh2, bx + bw, s2, [c2, (c2.to_f64() * 0.82).to_u8(), (c2.to_f64() * 0.66).to_u8()])
+        k += 1u64
+    }
+    // merchandise on the lower floor band
+    fill_rect(mut t, x0, y1 - 8i64, x1, y1, [32u8, 34u8, 38u8])
+    reflection_band(mut t, x0, y0, x1, y1, 74i64, 10i64, (hash_unit(seed, 3u64, 7u64) * 60.0).to_i64(), 10.0)
+}
+
+// ---------------------------------------------------------------- storefront albedo
+
+/// Draws one 64x128 storefront bay of `style` at bay index `b` (albedo).
+pub fn draw_storefront_bay(mut t: TexRgba, style: u64, b: u64, seed: u64) -> () {
+    let x0 = (b * 64u64).to_i64()
+    let h2 = hash_unit(b + 5u64, 7u64, seed + 23u64)
+    let h3 = hash_unit(b + 11u64, 9u64, seed + 41u64)
+    let motif = (hash_unit(b + 2u64, 5u64, seed + 13u64) * 2.99).to_u64()
+
+    if style == STYLE_BRICK {
+        // sign fascia
+        draw_sign_for(mut t, x0, style, h3, motif)
+        fill_rect(mut t, x0 + 2i64, 26i64, x0 + 62i64, 30i64, [70u8, 52u8, 38u8])
+        if b == 1u64 {
+            // stone entrance surround + paneled door
+            fill_rect(mut t, x0 + 12i64, 30i64, x0 + 52i64, 124i64, [206u8, 200u8, 188u8])
+            fill_rect(mut t, x0 + 12i64, 30i64, x0 + 52i64, 32i64, [224u8, 218u8, 206u8])
+            fill_rect(mut t, x0 + 15i64, 32i64, x0 + 49i64, 124i64, [72u8, 56u8, 40u8])
+            // transom
+            fill_glass_v(mut t, x0 + 18i64, 35i64, x0 + 46i64, 45i64, [76u8, 94u8, 110u8], [40u8, 54u8, 68u8])
+            reflection_band(mut t, x0 + 18i64, 35i64, x0 + 46i64, 45i64, 40i64, 6i64, 9i64, 10.0)
+            fill_rect(mut t, x0 + 18i64, 45i64, x0 + 46i64, 48i64, [62u8, 46u8, 32u8])
+            // door slab + upper glass panel
+            fill_rect(mut t, x0 + 18i64, 48i64, x0 + 46i64, 124i64, [86u8, 64u8, 42u8])
+            fill_rect(mut t, x0 + 21i64, 51i64, x0 + 43i64, 79i64, [70u8, 54u8, 38u8])
+            shop_interior(mut t, x0 + 22i64, 52i64, x0 + 42i64, 78i64, seed + b * 5u64, true)
+            // lower panels
+            fill_rect(mut t, x0 + 21i64, 85i64, x0 + 43i64, 117i64, [78u8, 58u8, 38u64.to_u8()])
+            fill_rect(mut t, x0 + 23i64, 87i64, x0 + 41i64, 100i64, [96u8, 72u8, 46u8])
+            fill_rect(mut t, x0 + 23i64, 104i64, x0 + 41i64, 115i64, [96u8, 72u8, 46u8])
+            fill_rect(mut t, x0 + 21i64, 117i64, x0 + 43i64, 122i64, [54u8, 42u8, 30u8])
+            fill_rect(mut t, x0 + 40i64, 82i64, x0 + 43i64, 92i64, [196u8, 178u8, 120u8])
+        } else {
+            // display window in painted frame
+            fill_rect(mut t, x0 + 6i64, 32i64, x0 + 58i64, 112i64, [228u8, 226u8, 220u8])
+            fill_rect(mut t, x0 + 10i64, 36i64, x0 + 54i64, 108i64, [40u8, 44u8, 48u8])
+            shop_interior(mut t, x0 + 10i64, 36i64, x0 + 54i64, 108i64, seed + b * 7u64, false)
+            fill_rect(mut t, x0 + 30i64, 36i64, x0 + 34i64, 108i64, [228u8, 226u8, 220u8])
+            fill_rect(mut t, x0 + 10i64, 36i64, x0 + 54i64, 39i64, [26u8, 32u8, 38u8])
+            fill_rect(mut t, x0 + 10i64, 36i64, x0 + 13i64, 108i64, [34u8, 40u8, 46u8])
+            fill_rect(mut t, x0 + 12i64, 112i64, x0 + 61i64, 116i64, [204u8, 198u8, 186u8])
+            fill_rect(mut t, x0 + 4i64, 116i64, x0 + 62i64, 124i64, [122u8, 116u8, 106i64.to_u8()])
+            fill_rect(mut t, x0 + 4i64, 116i64, x0 + 62i64, 117i64, [142u8, 136u8, 124u8])
+        }
+        fill_rect(mut t, x0, 124i64, x0 + 64i64, 128i64, [74u8, 68u8, 60u8])
+    } else if style == STYLE_RENDER {
+        draw_sign_for(mut t, x0, style, h3, motif)
+        fill_rect(mut t, x0 + 4i64, 26i64, x0 + 60i64, 29i64, [110u8, 106u8, 96u8])
+        if b == 2u64 {
+            fill_rect(mut t, x0 + 14i64, 30i64, x0 + 50i64, 124i64, [222u8, 216u8, 204u8])
+            fill_rect(mut t, x0 + 18i64, 34i64, x0 + 46i64, 124i64, [44u8, 70u8, 74u8])
+            fill_rect(mut t, x0 + 21i64, 38i64, x0 + 43i64, 66i64, [34u8, 54u8, 58u8])
+            shop_interior(mut t, x0 + 22i64, 39i64, x0 + 42i64, 65i64, seed + b * 5u64, true)
+            fill_rect(mut t, x0 + 21i64, 72i64, x0 + 43i64, 118i64, [38u8, 60u8, 64u8])
+            fill_rect(mut t, x0 + 23i64, 74i64, x0 + 41i64, 92i64, [50u8, 76u8, 80u8])
+            fill_rect(mut t, x0 + 23i64, 96i64, x0 + 41i64, 116i64, [50u8, 76u8, 80u8])
+            fill_rect(mut t, x0 + 40i64, 80i64, x0 + 42i64, 89i64, [196u8, 180u8, 126u8])
+        } else {
+            fill_rect(mut t, x0 + 8i64, 32i64, x0 + 56i64, 110i64, [84u8, 88u8, 92u8])
+            fill_rect(mut t, x0 + 12i64, 36i64, x0 + 52i64, 106i64, [40u8, 44u8, 48u8])
+            shop_interior(mut t, x0 + 12i64, 36i64, x0 + 52i64, 106i64, seed + b * 7u64, false)
+            fill_rect(mut t, x0 + 30i64, 36i64, x0 + 34i64, 106i64, [84u8, 88u8, 92u8])
+            fill_rect(mut t, x0 + 12i64, 36i64, x0 + 52i64, 39i64, [26u8, 32u8, 38u8])
+            fill_rect(mut t, x0 + 12i64, 36i64, x0 + 15i64, 106i64, [34u8, 40u8, 46u8])
+            fill_rect(mut t, x0 + 10i64, 110i64, x0 + 58i64, 114i64, [176u8, 170u8, 158u8])
+            fill_rect(mut t, x0 + 4i64, 114i64, x0 + 60i64, 124i64, [128u8, 122u8, 112u8])
+            fill_rect(mut t, x0 + 4i64, 114i64, x0 + 60i64, 115i64, [150u8, 144u8, 132u8])
+        }
+        fill_rect(mut t, x0, 124i64, x0 + 64i64, 128i64, [100u8, 96u8, 88u8])
+    } else if style == STYLE_GLASS {
+        // clear podium: slim dark fascia + tall glazing
+        fill_rect(mut t, x0, 0i64, x0 + 64i64, 4i64, [64u8, 70u8, 78u8])
+        draw_sign_for(mut t, x0, style, h3, motif)
+        fill_rect(mut t, x0 + 2i64, 24i64, x0 + 62i64, 28i64, [22u8, 26u8, 32u8])
+        if b == 0u64 {
+            // entrance door + side lights
+            fill_rect(mut t, x0 + 18i64, 28i64, x0 + 46i64, 122i64, [22u8, 28u8, 34u8])
+            fill_glass_v(mut t, x0 + 22i64, 32i64, x0 + 42i64, 118i64, [88u8, 122u8, 140u8], [44u8, 66u8, 82u8])
+            shop_interior(mut t, x0 + 22i64, 32i64, x0 + 42i64, 118i64, seed + b * 9u64, true)
+            fill_rect(mut t, x0 + 38i64, 74i64, x0 + 41i64, 86i64, [190u8, 194u8, 198u8])
+            fill_glass_v(mut t, x0 + 6i64, 28i64, x0 + 18i64, 118i64, [80u8, 112u8, 130u8], [40u8, 60u8, 76u8])
+            fill_glass_v(mut t, x0 + 46i64, 28i64, x0 + 58i64, 118i64, [80u8, 112u8, 130u8], [40u8, 60u8, 76u8])
+        } else {
+            fill_glass_v(mut t, x0 + 4i64, 28i64, x0 + 30i64, 118i64, [98u8, 132u8, 150u8], [46u8, 72u8, 90u8])
+            fill_glass_v(mut t, x0 + 34i64, 28i64, x0 + 60i64, 118i64, [86u8, 120u8, 138u8], [42u8, 68u8, 84u8])
+            shop_interior(mut t, x0 + 4i64, 28i64, x0 + 30i64, 118i64, seed + b * 9u64, false)
+            shop_interior(mut t, x0 + 34i64, 28i64, x0 + 60i64, 118i64, seed + b * 11u64, false)
+            // reception desk silhouette
+            fill_rect(mut t, x0 + 39i64, 94i64, x0 + 55i64, 116i64, [44u8, 60u8, 72u8])
+            fill_glow_bar(mut t, x0 + 8i64, 33i64, x0 + 26i64, 36i64, [150u8, 168u8, 178u8])
+        }
+        // frame mullions
+        fill_rect(mut t, x0, 28i64, x0 + 4i64, 120i64, [44u8, 50u8, 58u8])
+        fill_rect(mut t, x0 + 60i64, 28i64, x0 + 64i64, 120i64, [44u8, 50u8, 58u8])
+        fill_rect(mut t, x0 + 30i64, 28i64, x0 + 34i64, 118i64, [36u8, 42u8, 50i64.to_u8()])
+        fill_rect(mut t, x0, 118i64, x0 + 64i64, 122i64, [52u8, 58i64.to_u8(), 66u8])
+        fill_rect(mut t, x0, 122i64, x0 + 64i64, 128i64, [30u8, 34u8, 40u8])
+    } else if style == STYLE_GRID {
+        draw_sign_for(mut t, x0, style, h3, motif)
+        fill_rect(mut t, x0 + 4i64, 26i64, x0 + 60i64, 30i64, [22u8, 24u8, 28u8])
+        if b == 3u64 {
+            fill_rect(mut t, x0 + 16i64, 30i64, x0 + 48i64, 122i64, [40u8, 44u8, 48u8])
+            fill_rect(mut t, x0 + 20i64, 34i64, x0 + 44i64, 118i64, [54u8, 58u8, 62u8])
+            shop_interior(mut t, x0 + 22i64, 38i64, x0 + 42i64, 76i64, seed + b * 5u64, true)
+            fill_rect(mut t, x0 + 22i64, 80i64, x0 + 42i64, 114i64, [46u8, 50u8, 54u8])
+            fill_rect(mut t, x0 + 38i64, 82i64, x0 + 41i64, 92i64, [188u8, 190u8, 194u8])
+        } else {
+            fill_rect(mut t, x0 + 6i64, 34i64, x0 + 58i64, 110i64, [48u8, 52u8, 56u64.to_u8()])
+            fill_rect(mut t, x0 + 10i64, 38i64, x0 + 54i64, 106i64, [38u8, 42u8, 46i64.to_u8()])
+            shop_interior(mut t, x0 + 10i64, 38i64, x0 + 54i64, 106i64, seed + b * 7u64, false)
+            fill_rect(mut t, x0 + 30i64, 38i64, x0 + 34i64, 106i64, [48u8, 52u8, 56u8])
+            fill_rect(mut t, x0 + 10i64, 38i64, x0 + 54i64, 41i64, [24u8, 30u8, 36u8])
+            fill_rect(mut t, x0 + 10i64, 38i64, x0 + 13i64, 106i64, [32u8, 38u8, 44u8])
+        }
+        fill_rect(mut t, x0 + 2i64, 110i64, x0 + 62i64, 124i64, [122u8, 116u8, 104u8])
+        fill_rect(mut t, x0 + 2i64, 110i64, x0 + 62i64, 112i64, [144u8, 138u8, 124u8])
+        fill_rect(mut t, x0, 124i64, x0 + 64i64, 128i64, [72u8, 68u8, 62u8])
+    } else if style == STYLE_WAREHOUSE {
+        if b == 0u64 || b == 2u64 {
+            // slatted roller shutter
+            fill_rect(mut t, x0 + 4i64, 8i64, x0 + 60i64, 122i64, [72u8, 76u8, 80u8])
+            fill_rect(mut t, x0 + 8i64, 12i64, x0 + 56i64, 118i64, [112u8, 118u8, 122u8])
+            let yy = 12i64
+            let k = 0i64
+            while yy < 118i64 {
+                if k % 6i64 == 0i64 {
+                    fill_rect(mut t, x0 + 8i64, yy, x0 + 56i64, yy + 2i64, [138u8, 144u8, 148u8])
+                } else if k % 6i64 == 2i64 {
+                    fill_rect(mut t, x0 + 8i64, yy, x0 + 56i64, yy + 1i64, [84u8, 90i64.to_u8(), 94u8])
+                }
+                yy += 1i64
+                k += 1i64
+            }
+            // side tracks + bottom rail + hazard edge
+            fill_rect(mut t, x0 + 4i64, 8i64, x0 + 8i64, 122i64, [60u8, 64u8, 68u8])
+            fill_rect(mut t, x0 + 56i64, 8i64, x0 + 60i64, 122i64, [60u8, 64u8, 68u8])
+            fill_rect(mut t, x0 + 8i64, 110i64, x0 + 56i64, 116i64, [70u8, 74u8, 78u8])
+            fill_rect(mut t, x0 + 8i64, 116i64, x0 + 56i64, 121i64, [196u8, 166u8, 58u8])
+            let bi = 0i64
+            while bi < 6i64 {
+                fill_rect(mut t, x0 + 10i64 + bi * 8i64, 116i64, x0 + 13i64 + bi * 8i64, 121i64, [40u8, 40u8, 40u8])
+                bi += 1i64
+            }
+            // lamp housing above the door
+            fill_rect(mut t, x0 + 26i64, 14i64, x0 + 38i64, 22i64, [46u8, 50u8, 54u8])
+            fill_rect(mut t, x0 + 29i64, 16i64, x0 + 35i64, 21i64, [120u8, 112u8, 92u8])
+        } else if b == 1u64 {
+            // personnel door with small hood
+            fill_rect(mut t, x0 + 18i64, 28i64, x0 + 46i64, 34i64, [70u8, 74u8, 78u8])
+            fill_rect(mut t, x0 + 20i64, 34i64, x0 + 44i64, 122i64, [72u8, 78u8, 84i64.to_u8()])
+            fill_rect(mut t, x0 + 23i64, 38i64, x0 + 41i64, 118i64, [88u8, 96u8, 102u8])
+            fill_glass_v(mut t, x0 + 26i64, 44i64, x0 + 38i64, 64i64, [70u8, 88u8, 102u8], [38u8, 50u8, 60u8])
+            fill_rect(mut t, x0 + 26i64, 44i64, x0 + 38i64, 46i64, [22u8, 30u8, 40u8])
+            fill_rect(mut t, x0 + 24i64, 70i64, x0 + 40i64, 112i64, [76u8, 84u8, 90u8])
+            fill_rect(mut t, x0 + 38i64, 80i64, x0 + 41i64, 90i64, [188u8, 190u8, 194u8])
+            fill_rect(mut t, x0 + 26i64, 14i64, x0 + 38i64, 22i64, [46u8, 50u8, 54u8])
+            fill_rect(mut t, x0 + 29i64, 16i64, x0 + 35i64, 21i64, [120u8, 112u8, 92u8])
+        } else {
+            // high strip window
+            fill_rect(mut t, x0 + 10i64, 40i64, x0 + 54i64, 76i64, [92u8, 98u8, 104u8])
+            fill_glass_v(mut t, x0 + 14i64, 44i64, x0 + 50i64, 72i64, [58u8, 74u8, 90u8], [34u8, 44u8, 56u8])
+            reflection_band(mut t, x0 + 14i64, 44i64, x0 + 50i64, 72i64, 58i64, 8i64, 11i64, 9.0)
+            fill_rect(mut t, x0 + 30i64, 44i64, x0 + 34i64, 72i64, [92u8, 98u8, 104u8])
+            fill_rect(mut t, x0 + 14i64, 44i64, x0 + 50i64, 46i64, [20u8, 28u8, 36u8])
+            fill_rect(mut t, x0 + 8i64, 76i64, x0 + 56i64, 82i64, [108u8, 114u8, 120u8])
+        }
+        fill_rect(mut t, x0, 122i64, x0 + 64i64, 128i64, [112u8, 108u8, 100u8])
+    } else {
+        // civic: pilasters + entablature with carved sign, portal bay 1
+        fill_rect(mut t, x0, 0i64, x0 + 5i64, 124i64, [210u8, 200u8, 178u8])
+        fill_rect(mut t, x0 + 59i64, 0i64, x0 + 64i64, 124i64, [210u8, 200u8, 178u8])
+        fill_rect(mut t, x0 + 3i64, 0i64, x0 + 5i64, 124i64, [168u8, 158u8, 138u8])
+        fill_rect(mut t, x0 + 59i64, 0i64, x0 + 61i64, 124i64, [232u8, 222u8, 200u8])
+        fill_rect(mut t, x0 + 5i64, 2i64, x0 + 59i64, 22i64, [214u8, 204u8, 182u8])
+        fill_rect(mut t, x0 + 5i64, 2i64, x0 + 59i64, 4i64, [232u8, 222u8, 200u8])
+        fill_rect(mut t, x0 + 5i64, 20i64, x0 + 59i64, 24i64, [122u8, 112u8, 92u8])
+        let (_, fg) = sign_colours(style, h3)
+        let rs = motif_rects(motif)
+        let mi = 0u64
+        while mi < 3u64 {
+            let r = rs[mi]
+            if r.x1 > r.x0 {
+                fill_rect(mut t, x0 + r.x0, r.y0, x0 + r.x1, r.y1, fg)
+            }
+            mi += 1u64
+        }
+        if b == 1u64 {
+            // portal: columns, fanlight, double doors
+            fill_rect(mut t, x0 + 6i64, 22i64, x0 + 58i64, 124i64, [202u8, 192u8, 170u8])
+            fill_rect(mut t, x0 + 8i64, 24i64, x0 + 14i64, 122i64, [214u8, 204u8, 182u8])
+            fill_rect(mut t, x0 + 50i64, 24i64, x0 + 56i64, 122i64, [214u8, 204u8, 182u8])
+            fill_rect(mut t, x0 + 12i64, 24i64, x0 + 14i64, 122i64, [150u8, 140u8, 118u8])
+            fill_rect(mut t, x0 + 50i64, 24i64, x0 + 52i64, 122i64, [150u8, 140u8, 118u8])
+            fill_rect(mut t, x0 + 14i64, 24i64, x0 + 50i64, 42i64, [64u8, 56u8, 44u8])
+            fill_glass_v(mut t, x0 + 16i64, 26i64, x0 + 48i64, 40i64, [116u8, 96u8, 66u8], [72u8, 60u8, 44u8])
+            fill_rect(mut t, x0 + 31i64, 26i64, x0 + 33i64, 40i64, [64u8, 56u8, 44u8])
+            fill_rect(mut t, x0 + 14i64, 42i64, x0 + 50i64, 124i64, [60u8, 46u8, 32u8])
+            let li = 0i64
+            while li < 2i64 {
+                let lx = x0 + 16i64 + li * 18i64
+                fill_rect(mut t, lx, 46i64, lx + 14i64, 78i64, [74u8, 56u8, 38u8])
+                fill_rect(mut t, lx, 82i64, lx + 14i64, 118i64, [74u8, 56u8, 38u8])
+                li += 1i64
+            }
+            fill_rect(mut t, x0 + 31i64, 42i64, x0 + 33i64, 124i64, [34u8, 26u8, 18u8])
+            fill_rect(mut t, x0 + 27i64, 74i64, x0 + 29i64, 88i64, [188u8, 166u8, 104u8])
+            fill_rect(mut t, x0 + 35i64, 74i64, x0 + 37i64, 88i64, [188u8, 166u8, 104u8])
+        } else {
+            // tall stone-framed window
+            fill_rect(mut t, x0 + 12i64, 28i64, x0 + 52i64, 112i64, [204u8, 194u8, 172u8])
+            fill_rect(mut t, x0 + 12i64, 28i64, x0 + 52i64, 30i64, [226u8, 216u8, 194u8])
+            fill_rect(mut t, x0 + 16i64, 32i64, x0 + 48i64, 108i64, [70u8, 64u8, 52u8])
+            fill_glass_v(mut t, x0 + 20i64, 36i64, x0 + 44i64, 104i64, [68u8, 82u8, 86u8], [30u8, 42u8, 46u8])
+            interior_hint(mut t, x0 + 20i64, 36i64, x0 + 44i64, 104i64, h2)
+            reflection_band(mut t, x0 + 20i64, 36i64, x0 + 44i64, 104i64, 84i64, 10i64, 13i64, 8.0)
+            fill_rect(mut t, x0 + 31i64, 36i64, x0 + 33i64, 104i64, [168u8, 158i64.to_u8(), 136u8])
+            fill_rect(mut t, x0 + 20i64, 68i64, x0 + 44i64, 70i64, [168u8, 158u8, 136u8])
+            fill_rect(mut t, x0 + 20i64, 36i64, x0 + 44i64, 40i64, [22u8, 30u8, 34u8])
+            fill_rect(mut t, x0 + 10i64, 112i64, x0 + 54i64, 118i64, [200u8, 190u8, 168u8])
+        }
+        fill_rect(mut t, x0, 124i64, x0 + 64i64, 128i64, [148u8, 140u8, 120u8])
+    }
+}
+
+priv fn fill_glow_bar(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, c: [u8; 3]) -> () {
+    fill_rect(mut t, x0, y0, x1, y1, c)
+}
+
+/// 256x128 storefront strip albedo: 4 bays x 1 ground floor for `style`.
+pub fn facade_storefront_texture(style: u64, variant: u64) -> TexRgba {
+    let t = tex_new(STRIP_W, STRIP_H)
+    let seed = 1000u64 + style * 97u64 + variant * 13u64
+    fill_wall_base(mut t, style, seed)
+    let b = 0u64
+    while b < STRIP_BAYS {
+        draw_storefront_bay(mut t, style, b, seed)
+        b += 1u64
+    }
+    t
+}
+
+// ---------------------------------------------------------------- storefront lights
+
+/// Fills a lit glass rectangle with a top-bright gradient and optional
+/// interior silhouette band (`silhouette` 0..1 darkens the bottom).
+priv fn light_pane(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, kind: u64, level: f64, silhouette: bool) -> () {
+    let lv = clamp01(level)
+    fill_glass_v(mut t, x0, y0, x1, y1, lit_colour(kind, lv), lit_colour(kind, lv * 0.80))
+    // ceiling light strip
+    add_rect(mut t, x0 + 1i64, y0 + 1i64, x1 - 1i64, y0 + 4i64, 16.0)
+    if silhouette {
+        let h = y1 - y0
+        mul_rect(mut t, x0, y1 - h / 4i64, x1, y1, 0.55)
+        mul_rect(mut t, x0, y0 + h / 3i64, x1, y0 + h / 3i64 + 2i64, 0.72)
+    }
+    mul_rect(mut t, x0, y0, x1, y0 + 2i64, 0.6)
+}
+
+/// Draws one bay of the storefront emissive strip (moderate glow, no hot
+/// white clipping; warm/cool mix).
+pub fn draw_storefront_lights_bay(mut t: TexRgba, style: u64, b: u64, seed: u64) -> () {
+    let x0 = (b * 64u64).to_i64()
+    let h = hash_unit(b + 11u64, 5u64, seed + 9u64)
+    let h2 = hash_unit(b + 17u64, 8u64, seed + 29u64)
+    let h3 = hash_unit(b + 23u64, 4u64, seed + 37u64)
+    let motif = (hash_unit(b + 2u64, 5u64, seed + 13u64) * 2.99).to_u64()
+    let bright = 0.62 + 0.24 * h3
+
+    if style == STYLE_BRICK {
+        if h2 < 0.55 { draw_sign_glow(mut t, x0, style, h3, motif, 0.55 + 0.16 * h3) }
+        if b == 1u64 {
+            if h < 0.82 { light_pane(mut t, x0 + 18i64, 35i64, x0 + 46i64, 44i64, 0, 0.74 + 0.12 * h2, false) }
+            if h < 0.74 { light_pane(mut t, x0 + 22i64, 52i64, x0 + 42i64, 78i64, 0, 0.50 + 0.18 * h2, true) }
+        } else if h < 0.78 {
+            light_pane(mut t, x0 + 10i64, 36i64, x0 + 30i64, 108i64, 0, bright, true)
+            light_pane(mut t, x0 + 34i64, 36i64, x0 + 54i64, 108i64, 0, bright * 0.94, true)
+        }
+    } else if style == STYLE_RENDER {
+        if h2 < 0.55 { draw_sign_glow(mut t, x0, style, h3, motif, 0.52 + 0.16 * h3) }
+        if b == 2u64 {
+            if h < 0.80 { light_pane(mut t, x0 + 21i64, 38i64, x0 + 43i64, 66i64, 0, 0.58 + 0.18 * h2, true) }
+        } else if h < 0.76 {
+            light_pane(mut t, x0 + 12i64, 36i64, x0 + 30i64, 106i64, 0, bright * 0.92, true)
+            light_pane(mut t, x0 + 34i64, 36i64, x0 + 52i64, 106i64, 0, bright, true)
+        }
+    } else if style == STYLE_GLASS {
+        if h2 < 0.62 { draw_sign_glow(mut t, x0, style, h3, motif, 0.56 + 0.16 * h3) }
+        if b == 0u64 {
+            if h < 0.85 { light_pane(mut t, x0 + 22i64, 32i64, x0 + 42i64, 118i64, 0, 0.52 + 0.20 * h2, true) }
+            if h < 0.70 {
+                light_pane(mut t, x0 + 6i64, 28i64, x0 + 17i64, 118i64, 1, 0.46 + 0.16 * h2, false)
+                light_pane(mut t, x0 + 47i64, 28i64, x0 + 58i64, 118i64, 1, 0.44 + 0.16 * h2, false)
+            }
+        } else if h < 0.84 {
+            let k = if h2 < 0.62 { 0u64 } else if h2 < 0.86 { 1u64 } else { 2u64 }
+            light_pane(mut t, x0 + 4i64, 28i64, x0 + 29i64, 118i64, k, 0.48 + 0.22 * h2, true)
+            light_pane(mut t, x0 + 35i64, 28i64, x0 + 60i64, 118i64, k, 0.44 + 0.22 * h3, true)
+        }
+    } else if style == STYLE_GRID {
+        if h2 < 0.60 { draw_sign_glow(mut t, x0, style, h3, motif, 0.58 + 0.16 * h3) }
+        if b == 3u64 {
+            if h < 0.72 { light_pane(mut t, x0 + 22i64, 38i64, x0 + 42i64, 76i64, 0, 0.54 + 0.18 * h2, true) }
+        } else if h < 0.80 {
+            light_pane(mut t, x0 + 10i64, 38i64, x0 + 30i64, 106i64, 0, bright, true)
+            light_pane(mut t, x0 + 34i64, 38i64, x0 + 54i64, 106i64, 0, bright * 0.93, true)
+        }
+    } else if style == STYLE_WAREHOUSE {
+        if b == 0u64 || b == 2u64 {
+            // wall lamp above the roller door
+            let lh = hash_unit(b + 41u64, 3u64, seed + 7u64)
+            if lh < 0.65 {
+                let lv = 0.74 + 0.22 * lh / 0.65
+                fill_rect(mut t, x0 + 29i64, 16i64, x0 + 35i64, 21i64, lit_colour(0, lv))
+                // light spill on the shutter top (dim)
+                mul_rect(mut t, x0 + 10i64, 12i64, x0 + 54i64, 30i64, 1.0)
+            }
+        } else if b == 1u64 {
+            if h < 0.62 { light_pane(mut t, x0 + 26i64, 44i64, x0 + 38i64, 64i64, 1, 0.48 + 0.16 * h2, false) }
+            let lh = hash_unit(b + 41u64, 3u64, seed + 7u64)
+            if lh < 0.65 { fill_rect(mut t, x0 + 29i64, 16i64, x0 + 35i64, 21i64, lit_colour(0, 0.74 + 0.18 * lh)) }
+        } else if h < 0.50 {
+            light_pane(mut t, x0 + 14i64, 44i64, x0 + 30i64, 72i64, 1, 0.42 + 0.18 * h2, false)
+            light_pane(mut t, x0 + 34i64, 44i64, x0 + 50i64, 72i64, 1, 0.42 + 0.18 * h2, false)
+        }
+    } else {
+        // civic: warm interior + portal fanlight
+        if h2 < 0.42 { draw_sign_glow(mut t, x0, style, h3, motif, 0.42 + 0.14 * h3) }
+        if b == 1u64 {
+            if h < 0.86 { light_pane(mut t, x0 + 16i64, 26i64, x0 + 31i64, 40i64, 0, 0.72 + 0.14 * h2, false) }
+            if h < 0.86 { light_pane(mut t, x0 + 33i64, 26i64, x0 + 48i64, 40i64, 0, 0.72 + 0.14 * h2, false) }
+        } else if h < 0.64 {
+            let lv = 0.54 + 0.22 * h2
+            light_pane(mut t, x0 + 20i64, 36i64, x0 + 31i64, 68i64, 0, lv, true)
+            light_pane(mut t, x0 + 33i64, 36i64, x0 + 44i64, 68i64, 0, lv, true)
+            light_pane(mut t, x0 + 20i64, 72i64, x0 + 31i64, 104i64, 0, lv * 0.92, true)
+            light_pane(mut t, x0 + 33i64, 72i64, x0 + 44i64, 104i64, 0, lv * 0.92, true)
+        }
+    }
+}
+
+/// 256x128 storefront strip emissive for `style`.
+pub fn facade_storefront_lights(style: u64, variant: u64) -> TexRgba {
+    let t = tex_new(STRIP_W, STRIP_H)
+    let seed = 5000u64 + style * 89u64 + variant * 17u64
+    let b = 0u64
+    while b < STRIP_BAYS {
+        draw_storefront_lights_bay(mut t, style, b, seed)
+        b += 1u64
+    }
+    t
+}
+
+// ---------------------------------------------------------------- roof tiles
+
+/// 256² flat-roof detail tile (gravel/tar luminance map; seamless; multiply
+/// by `StyleSpec.roof_tone`). Deterministic per `variant`.
+pub fn roof_texture(variant: u64) -> TexRgba {
+    let t = tex_new(ROOF_W, ROOF_H)
+    let seed = 7000u64 + variant * 23u64
+    let y = 0u64
+    while y < ROOF_H {
+        let x = 0u64
+        while x < ROOF_W {
+            let xf = x.to_f64() / 256.0
+            let yf = y.to_f64() / 256.0
+            let n1 = periodic_noise_xy(xf, yf, 8i64, 8i64, seed)
+            let n2 = periodic_noise_xy(xf, yf, 32i64, 32i64, seed + 7u64)
+            let n3 = periodic_noise_xy(xf, yf, 96i64, 96i64, seed + 13u64)
+            let peb = hash_unit(x / 2u64, y / 2u64, seed + 21u64)
+            let seam = if x % 128u64 < 2u64 || y % 128u64 < 2u64 { 0.84 } else { 1.0 }
+            let patch = 0.94 + 0.10 * hash_unit(x / 128u64, y / 128u64, seed + 33u64)
+            let v = (0.60 + 0.22 * n1 + 0.16 * (n2 - 0.5) + 0.10 * (n3 - 0.5) + 0.16 * (peb - 0.5)) * seam * patch
+            let vc = clamp(v, 0.25, 1.0)
+            let at = (y * ROOF_W + x) * 4u64
+            t.rgba[at] = byte_from_unit(vc * 0.97)
+            t.rgba[at + 1u64] = byte_from_unit(vc * 0.96)
+            t.rgba[at + 2u64] = byte_from_unit(vc * 0.93)
+            t.rgba[at + 3u64] = 255u8
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+/// 256² pitched-roof detail tile for `style` (shingle / slate / tar membrane
+/// luminance map, seamless; multiply by `StyleSpec.roof_tone`).
+pub fn roof_pitched_texture(style: u64, variant: u64) -> TexRgba {
+    let t = tex_new(ROOF_W, ROOF_H)
+    let seed = 9000u64 + style * 41u64 + variant * 19u64
+    let mode = if style == STYLE_BRICK { 0u64 }       // terracotta shingle
+        else if style == STYLE_RENDER { 1u64 }         // grey shingle
+        else if style == STYLE_WAREHOUSE || style == STYLE_CIVIC { 2u64 } // slate
+        else { 3u64 }                                   // tar membrane
+    let y = 0u64
+    while y < ROOF_H {
+        let x = 0u64
+        while x < ROOF_W {
+            let xf = x.to_f64() / 256.0
+            let yf = y.to_f64() / 256.0
+            let mut_v = 0.8
+            if mode == 0u64 || mode == 1u64 {
+                // 16 px courses, 32 px tabs, half-tab stagger, rounded bottom lip
+                let row = y / 16u64
+                let ly = y % 16u64
+                let off = if row % 2u64 == 0u64 { 0u64 } else { 16u64 }
+                let xo = x + off
+                let tab = (xo / 32u64) % 8u64
+                let lx = xo % 32u64
+                let th = hash_unit(tab, row % 16u64, seed + 5u64)
+                let tone = 0.80 + 0.28 * th
+                let shadow = if ly < 2u64 { 0.52 } else if ly == 2u64 { 0.72 } else if ly == 3u64 { 0.86 } else { 1.0 }
+                let lip = if ly >= 14u64 { 1.06 } else { 1.0 }
+                let gap = if lx < 1u64 { 0.78 } else if lx == 31u64 { 0.88 } else { 1.0 }
+                let round = if ly >= 12u64 && (lx < 2u64 || lx >= 30u64) { 0.62 } else { 1.0 }
+                let grain = (hash_unit(x, y, seed + 11u64) - 0.5) * 0.08
+                let fine = periodic_noise_xy(xf, yf, 64i64, 32i64, seed + 17u64)
+                let warm = if mode == 0u64 { 0.05 } else { 0.0 }
+                mut_v = (tone + grain + (fine - 0.5) * 0.10) * shadow * lip * gap * round
+                let at = (y * ROOF_W + x) * 4u64
+                t.rgba[at] = byte_from_unit(clamp(mut_v * (0.96 + warm), 0.1, 1.0))
+                t.rgba[at + 1u64] = byte_from_unit(clamp(mut_v * 0.95, 0.1, 1.0))
+                t.rgba[at + 2u64] = byte_from_unit(clamp(mut_v * (0.93 - warm), 0.1, 1.0))
+                t.rgba[at + 3u64] = 255u8
+            } else if mode == 2u64 {
+                // slate: 16 px courses, 32 px slates, stronger stagger, chipped edges
+                let row = y / 16u64
+                let ly = y % 16u64
+                let off = if row % 2u64 == 0u64 { 0u64 } else { 16u64 }
+                let xo = x + off
+                let tab = (xo / 32u64) % 8u64
+                let lx = xo % 32u64
+                let th = hash_unit(tab, row % 16u64, seed + 9u64)
+                let tone = 0.76 + 0.34 * th
+                let shadow = if ly < 2u64 { 0.48 } else if ly == 2u64 { 0.68 } else if ly == 3u64 { 0.84 } else { 1.0 }
+                let lip = if ly >= 15u64 { 1.05 } else { 1.0 }
+                let gap = if lx < 1u64 { 0.72 } else { 1.0 }
+                let chip = if ly >= 13u64 && (lx < 3u64 || lx >= 29u64) { 0.70 } else { 1.0 }
+                let grain = (hash_unit(x, y, seed + 13u64) - 0.5) * 0.06
+                mut_v = (tone + grain) * shadow * lip * gap * chip
+                let at = (y * ROOF_W + x) * 4u64
+                t.rgba[at] = byte_from_unit(clamp(mut_v * 0.94, 0.1, 1.0))
+                t.rgba[at + 1u64] = byte_from_unit(clamp(mut_v * 0.96, 0.1, 1.0))
+                t.rgba[at + 2u64] = byte_from_unit(clamp(mut_v * 0.99, 0.1, 1.0))
+                t.rgba[at + 3u64] = 255u8
+            } else {
+                // tar membrane: 64 px panels, lap seams, blisters
+                let n1 = periodic_noise_xy(xf, yf, 10i64, 10i64, seed + 3u64)
+                let n2 = periodic_noise_xy(xf, yf, 40i64, 40i64, seed + 15u64)
+                let patch = 0.88 + 0.16 * hash_unit(x / 64u64, y / 64u64, seed + 27u64)
+                let seam = if x % 64u64 < 2u64 || y % 64u64 < 2u64 { 0.78 }
+                    else if x % 64u64 == 2u64 || y % 64u64 == 2u64 { 1.12 } else { 1.0 }
+                let blis = if hash_unit(x / 3u64, y / 3u64, seed + 39u64) > 0.93 { 0.80 } else { 1.0 }
+                mut_v = (0.74 + 0.20 * (n1 - 0.5) + 0.12 * (n2 - 0.5)) * patch * seam * blis
+                let at = (y * ROOF_W + x) * 4u64
+                t.rgba[at] = byte_from_unit(clamp(mut_v * 0.96, 0.1, 1.0))
+                t.rgba[at + 1u64] = byte_from_unit(clamp(mut_v * 0.96, 0.1, 1.0))
+                t.rgba[at + 2u64] = byte_from_unit(clamp(mut_v * 0.97, 0.1, 1.0))
+                t.rgba[at + 3u64] = 255u8
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}

@@ -1,0 +1,652 @@
+/// Fixture generator for `facade`: runs the library, writes committed PNG
+/// fixtures + TSV expectation tables + NOTES.md. Run from the repo root:
+///
+///   blood run --release facade.main
+///
+/// Every value written here is produced by the library on this machine (no
+/// hand-invented numbers); the tests re-derive and compare.
+namespace facade
+
+// ---------------------------------------------------------------- helpers
+
+priv fn fmt_dec(value: f64, decimals: u64) -> str {
+    let d = if decimals > 6 { 6 } else { decimals }
+    let mut_scale: f64 = 1.0
+    let si: u64 = 0
+    while si < d {
+        mut_scale *= 10.0
+        si += 1u64
+    }
+    let scaled = std.f64.round(value * mut_scale)
+    let neg = scaled < 0.0
+    let mag_f = if neg { -scaled } else { scaled }
+    let mag_i: i64 = mag_f.to_i64()
+    let scale_i: i64 = mut_scale.to_i64()
+    let b = std.bytes.Bytes.new()
+    if neg && mag_i != 0 { b.push_str("-") }
+    if d == 0u64 {
+        b.push_i64(mag_i)
+    } else {
+        b.push_i64(mag_i / scale_i)
+        b.push_str(".")
+        let mut_frac = mag_i % scale_i
+        let mut_place = scale_i / 10i64
+        while mut_place > 0i64 {
+            let digit = mut_frac / mut_place
+            b.push_i64(digit)
+            mut_frac = mut_frac % mut_place
+            mut_place = mut_place / 10i64
+        }
+    }
+    b.to_str() ?? ""
+}
+
+priv fn sha_hex(bytes: [u8]) -> str {
+    std.enc.hex_32(std.crypto.sha256(bytes))
+}
+
+priv fn save_text(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let ok = try {
+        std.sys.Fs.write(path, std.bytes.of_str(text)) ?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    ok
+}
+
+priv fn save_bytes(path: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
+    let ok = try {
+        std.sys.Fs.write(path, bytes) ?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    ok
+}
+
+priv fn yn(v: bool) -> u64 {
+    if v { 1u64 } else { 0u64 }
+}
+
+// ---------------------------------------------------------------- stats helpers
+
+priv fn lit_pixel_sum(t: TexRgba) -> (u64, u64, u64, u64, u64, u64) {
+    let mut_lit = 0u64
+    let mut_clip = 0u64
+    let mut_warm = 0u64
+    let mut_sr = 0u64
+    let mut_sg = 0u64
+    let mut_sb = 0u64
+    let mut_i = 0u64
+    let n = t.w * t.h
+    while mut_i < n {
+        let at = mut_i * 4u64
+        let r = t.rgba[at]
+        let g = t.rgba[at + 1u64]
+        let b = t.rgba[at + 2u64]
+        if r > 0u8 || g > 0u8 || b > 0u8 {
+            mut_lit += 1u64
+            if r >= 250u8 { mut_clip += 1u64 }
+            if r > b { mut_warm += 1u64 }
+            mut_sr += r.to_u64()
+            mut_sg += g.to_u64()
+            mut_sb += b.to_u64()
+        }
+        mut_i += 1u64
+    }
+    (mut_lit, mut_clip, mut_warm, mut_sr, mut_sg, mut_sb)
+}
+
+priv fn lit_cell_counts(lights: TexRgba, style: u64) -> (u64, u64, u64, u64, u64, u64, u64) {
+    // (lit, runs, max_run, top_row, bottom_row, dim, hot)
+    let mut_lit = 0u64
+    let mut_runs = 0u64
+    let mut_max_run = 0u64
+    let mut_top = 0u64
+    let mut_bottom = 0u64
+    let mut_dim = 0u64
+    let mut_hot = 0u64
+    let r = 0u64
+    while r < TILE_ROWS {
+        let c = 0u64
+        let mut_run = 0u64
+        while c <= TILE_COLS {
+            let on = if c < TILE_COLS { cell_lit(lights, style, c, r) } else { false }
+            if on {
+                mut_lit += 1u64
+                mut_run += 1u64
+                if r == 0u64 { mut_top += 1u64 }
+                if r == TILE_ROWS - 1u64 { mut_bottom += 1u64 }
+                let lv = cell_level(lights, style, c, r)
+                if lv < 0.62 { mut_dim += 1u64 }
+                if lv >= 0.80 { mut_hot += 1u64 }
+            } else if mut_run > 0u64 {
+                mut_runs += 1u64
+                if mut_run > mut_max_run { mut_max_run = mut_run }
+                mut_run = 0u64
+            }
+            c += 1u64
+        }
+        r += 1u64
+    }
+    (mut_lit, mut_runs, mut_max_run, mut_top, mut_bottom, mut_dim, mut_hot)
+}
+
+// ---------------------------------------------------------------- tables
+
+priv fn gen_style_table() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tname\tbay_m\tfloor_m\tground_scale\tparapet_h\tcornice_bands\tcornice_out\tcornice_h\tdentils\tquoins\tpilasters\tsills\tlintels\tbalconies\tpitched\tdormers\tawning\tstorefront\tplinth\troof_units\tentrance_steps\tcanopy\tdock\twin_w\twin_h\tlit_fraction\troof_extra\twall_r\twall_g\twall_b\troof_r\troof_g\troof_b\taccent_r\taccent_g\taccent_b\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let sp = style_spec(s)
+        out.push_str("${s}\t${style_name(s)}\t${fmt_dec(sp.bay_m, 3)}\t${fmt_dec(sp.floor_m, 3)}\t${fmt_dec(sp.ground_scale, 3)}\t${fmt_dec(sp.parapet_h, 3)}\t${sp.cornice_bands}\t${fmt_dec(sp.cornice_out, 3)}\t${fmt_dec(sp.cornice_h, 3)}\t${yn(sp.dentils)}\t${yn(sp.quoins)}\t${yn(sp.pilasters)}\t${yn(sp.sills)}\t${yn(sp.lintels)}\t${yn(sp.balconies)}\t${yn(sp.pitched)}\t${yn(sp.dormers)}\t${yn(sp.awning)}\t${yn(sp.storefront)}\t${yn(sp.plinth)}\t${yn(sp.roof_units)}\t${sp.entrance_steps}\t${yn(sp.canopy)}\t${yn(sp.dock)}\t${fmt_dec(sp.win_w, 3)}\t${fmt_dec(sp.win_h, 3)}\t${fmt_dec(sp.lit_fraction, 3)}\t${sp.roof_extra}\t${fmt_dec(sp.wall_tone[0].to_f64(), 4)}\t${fmt_dec(sp.wall_tone[1].to_f64(), 4)}\t${fmt_dec(sp.wall_tone[2].to_f64(), 4)}\t${fmt_dec(sp.roof_tone[0].to_f64(), 4)}\t${fmt_dec(sp.roof_tone[1].to_f64(), 4)}\t${fmt_dec(sp.roof_tone[2].to_f64(), 4)}\t${fmt_dec(sp.accent_tone[0].to_f64(), 4)}\t${fmt_dec(sp.accent_tone[1].to_f64(), 4)}\t${fmt_dec(sp.accent_tone[2].to_f64(), 4)}\n")
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn gen_wall_fit_cases() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("wall_len\theight\tstyle\tbays\tfloors\tupper_floors\tbay_w\tfloor_h\tstorefront_h\tupper_h\tu0\tv0\tu1\tv1\n")
+    let lens: [f64; 7] = [12.0, 7.7, 0.2, 60.0, 3.0, 25.0, 9.5]
+    let hs: [f64; 7] = [18.0, 9.0, 0.5, 120.0, 6.0, 6.5, 31.7]
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let k = 0u64
+        while k < 7u64 {
+            let fit = wall_fit_style(lens[k], hs[k], s)
+            out.push_str("${fmt_dec(lens[k], 2)}\t${fmt_dec(hs[k], 2)}\t${s}\t${fit.bays}\t${fit.floors}\t${fit.upper_floors}\t${fmt_dec(fit.bay_w, 4)}\t${fmt_dec(fit.floor_h, 4)}\t${fmt_dec(fit.storefront_h, 4)}\t${fmt_dec(fit.upper_h, 4)}\t${fmt_dec(fit.u0, 4)}\t${fmt_dec(fit.v0, 4)}\t${fmt_dec(fit.u1, 4)}\t${fmt_dec(fit.v1, 4)}\n")
+            k += 1u64
+        }
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn gen_hashes() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tvariant\tcomponent\tw\th\tbytes\tsha256\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let v = 0u64
+        while v < VARIANTS {
+            let set = facade_texture_set(s, v)
+            out.push_str("${s}\t${v}\twall\t${set.wall.w}\t${set.wall.h}\t${set.wall.rgba.len()}\t${sha_hex(set.wall.rgba)}\n")
+            out.push_str("${s}\t${v}\twall_lights\t${set.wall_lights.w}\t${set.wall_lights.h}\t${set.wall_lights.rgba.len()}\t${sha_hex(set.wall_lights.rgba)}\n")
+            out.push_str("${s}\t${v}\tstorefront\t${set.storefront.w}\t${set.storefront.h}\t${set.storefront.rgba.len()}\t${sha_hex(set.storefront.rgba)}\n")
+            out.push_str("${s}\t${v}\tstorefront_lights\t${set.storefront_lights.w}\t${set.storefront_lights.h}\t${set.storefront_lights.rgba.len()}\t${sha_hex(set.storefront_lights.rgba)}\n")
+            out.push_str("${s}\t${v}\troof\t${set.roof.w}\t${set.roof.h}\t${set.roof.rgba.len()}\t${sha_hex(set.roof.rgba)}\n")
+            out.push_str("${s}\t${v}\tpitched\t${set.roof_pitched.w}\t${set.roof_pitched.h}\t${set.roof_pitched.rgba.len()}\t${sha_hex(set.roof_pitched.rgba)}\n")
+            v += 1u64
+        }
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn gen_probes() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("name\tstyle\tsurface\tx\ty\tr\tg\tb\ta\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let t = facade_wall_texture(s, 0u64)
+        let st = facade_storefront_texture(s, 0u64)
+        let name = style_name(s)
+        let probes_w: [u64; 6] = [2u64, 6u64, 16u64, 44u64, 64u64, 102u64]
+        let k = 0u64
+        while k < 6u64 {
+            let x = probes_w[k]
+            let y = if k == 0u64 { 1u64 } else if k == 1u64 { 8u64 } else if k == 2u64 { 16u64 } else if k == 3u64 { 46u64 } else if k == 4u64 { 46u64 } else { 102u64 }
+            let pix = rgba_at(t, x, y)
+            out.push_str("wall_${name}_p${k}\t${s}\twall\t${x}\t${y}\t${pix[0]}\t${pix[1]}\t${pix[2]}\t${pix[3]}\n")
+            k += 1u64
+        }
+        let spx: [u64; 4] = [6u64, 12u64, 32u64, 58u64]
+        let k2 = 0u64
+        while k2 < 4u64 {
+            let sy = if k2 == 0u64 { 8u64 } else if k2 == 1u64 { 12u64 } else if k2 == 2u64 { 60u64 } else { 100u64 }
+            let pix2 = rgba_at(st, spx[k2], sy)
+            out.push_str("store_${name}_p${k2}\t${s}\tstorefront\t${spx[k2]}\t${sy}\t${pix2[0]}\t${pix2[1]}\t${pix2[2]}\t${pix2[3]}\n")
+            k2 += 1u64
+        }
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn gen_lit_stats() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tvariant\tlit_cells\truns\tmax_run\ttop_row\tbottom_row\tdim_cells\thot_cells\tlit_pixels\twarm_pixels\tclipped_pixels\tclip_frac\twarm_frac\tmean_r\tmean_g\tmean_b\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let mut_agg_lit = 0u64
+        let mut_agg_runs = 0u64
+        let mut_agg_max = 0u64
+        let mut_agg_top = 0u64
+        let mut_agg_bot = 0u64
+        let mut_agg_dim = 0u64
+        let mut_agg_hot = 0u64
+        let mut_agg_tot_lit = 0u64
+        let mut_agg_clip = 0u64
+        let mut_agg_warm = 0u64
+        let mut_agg_sr = 0u64
+        let mut_agg_sg = 0u64
+        let mut_agg_sb = 0u64
+        let mut_agg_n = 0u64
+        let v = 0u64
+        while v < 16u64 {
+            let lights = facade_wall_lights(s, v)
+            let (lit_c, runs, max_run, top, bot, dim, hot) = lit_cell_counts(lights, s)
+            let (nlit, clip, warm, sr, sg, sb) = lit_pixel_sum(lights)
+            let cf = if nlit > 0u64 { clip.to_f64() / nlit.to_f64() } else { 0.0 }
+            let wf = if nlit > 0u64 { warm.to_f64() / nlit.to_f64() } else { 0.0 }
+            let mr = if nlit > 0u64 { sr.to_f64() / nlit.to_f64() } else { 0.0 }
+            let mg = if nlit > 0u64 { sg.to_f64() / nlit.to_f64() } else { 0.0 }
+            let mb = if nlit > 0u64 { sb.to_f64() / nlit.to_f64() } else { 0.0 }
+            out.push_str("${s}\t${v}\t${lit_c}\t${runs}\t${max_run}\t${top}\t${bot}\t${dim}\t${hot}\t${nlit}\t${warm}\t${clip}\t${fmt_dec(cf, 4)}\t${fmt_dec(wf, 4)}\t${fmt_dec(mr, 2)}\t${fmt_dec(mg, 2)}\t${fmt_dec(mb, 2)}\n")
+            mut_agg_lit += lit_c
+            mut_agg_runs += runs
+            if max_run > mut_agg_max { mut_agg_max = max_run }
+            mut_agg_top += top
+            mut_agg_bot += bot
+            mut_agg_dim += dim
+            mut_agg_hot += hot
+            mut_agg_tot_lit += nlit
+            mut_agg_clip += clip
+            mut_agg_warm += warm
+            mut_agg_sr += sr
+            mut_agg_sg += sg
+            mut_agg_sb += sb
+            mut_agg_n += 1u64
+            v += 1u64
+        }
+        let acf = if mut_agg_tot_lit > 0u64 { mut_agg_clip.to_f64() / mut_agg_tot_lit.to_f64() } else { 0.0 }
+        let awf = if mut_agg_tot_lit > 0u64 { mut_agg_warm.to_f64() / mut_agg_tot_lit.to_f64() } else { 0.0 }
+        let amr = if mut_agg_tot_lit > 0u64 { mut_agg_sr.to_f64() / mut_agg_tot_lit.to_f64() } else { 0.0 }
+        let amg = if mut_agg_tot_lit > 0u64 { mut_agg_sg.to_f64() / mut_agg_tot_lit.to_f64() } else { 0.0 }
+        let amb = if mut_agg_tot_lit > 0u64 { mut_agg_sb.to_f64() / mut_agg_tot_lit.to_f64() } else { 0.0 }
+        out.push_str("${s}\t99\t${mut_agg_lit}\t${mut_agg_runs}\t${mut_agg_max}\t${mut_agg_top}\t${mut_agg_bot}\t${mut_agg_dim}\t${mut_agg_hot}\t${mut_agg_tot_lit}\t${mut_agg_warm}\t${mut_agg_clip}\t${fmt_dec(acf, 4)}\t${fmt_dec(awf, 4)}\t${fmt_dec(amr, 2)}\t${fmt_dec(amg, 2)}\t${fmt_dec(amb, 2)}\n")
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn gen_storefront_stats() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tvariant\tlit_pixels\tclipped_pixels\tclip_frac\twarm_frac\tmean_r\tmean_g\tmean_b\tmax_r\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let mut_tot = 0u64
+        let mut_clip = 0u64
+        let mut_warm = 0u64
+        let mut_sr = 0u64
+        let mut_sg = 0u64
+        let mut_sb = 0u64
+        let mut_maxr = 0u64
+        let v = 0u64
+        while v < VARIANTS {
+            let t = facade_storefront_lights(s, v)
+            let (nlit, clip, warm, sr, sg, sb) = lit_pixel_sum(t)
+            let mut_mr = 0u64
+            let i = 0u64
+            let n = t.w * t.h
+            while i < n {
+                let r = t.rgba[i * 4u64].to_u64()
+                if r > mut_mr { mut_mr = r }
+                i += 1u64
+            }
+            let cf = if nlit > 0u64 { clip.to_f64() / nlit.to_f64() } else { 0.0 }
+            let wf = if nlit > 0u64 { warm.to_f64() / nlit.to_f64() } else { 0.0 }
+            let mr = if nlit > 0u64 { sr.to_f64() / nlit.to_f64() } else { 0.0 }
+            let mg = if nlit > 0u64 { sg.to_f64() / nlit.to_f64() } else { 0.0 }
+            let mb = if nlit > 0u64 { sb.to_f64() / nlit.to_f64() } else { 0.0 }
+            out.push_str("${s}\t${v}\t${nlit}\t${clip}\t${fmt_dec(cf, 4)}\t${fmt_dec(wf, 4)}\t${fmt_dec(mr, 2)}\t${fmt_dec(mg, 2)}\t${fmt_dec(mb, 2)}\t${mut_mr}\n")
+            mut_tot += nlit
+            mut_clip += clip
+            mut_warm += warm
+            mut_sr += sr
+            mut_sg += sg
+            mut_sb += sb
+            if mut_mr > mut_maxr { mut_maxr = mut_mr }
+            v += 1u64
+        }
+        let acf = if mut_tot > 0u64 { mut_clip.to_f64() / mut_tot.to_f64() } else { 0.0 }
+        let awf = if mut_tot > 0u64 { mut_warm.to_f64() / mut_tot.to_f64() } else { 0.0 }
+        let amr = if mut_tot > 0u64 { mut_sr.to_f64() / mut_tot.to_f64() } else { 0.0 }
+        let amg = if mut_tot > 0u64 { mut_sg.to_f64() / mut_tot.to_f64() } else { 0.0 }
+        let amb = if mut_tot > 0u64 { mut_sb.to_f64() / mut_tot.to_f64() } else { 0.0 }
+        out.push_str("${s}\t99\t${mut_tot}\t${mut_clip}\t${fmt_dec(acf, 4)}\t${fmt_dec(awf, 4)}\t${fmt_dec(amr, 2)}\t${fmt_dec(amg, 2)}\t${fmt_dec(amb, 2)}\t${mut_maxr}\n")
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------- mesh cases
+
+priv fn mesh_case_specs() -> Vec<BuildingSpec> {
+    let v = Vec.with_capacity<BuildingSpec>(12u64)
+    let a = building_spec(0.0, 0.0, 12.0, 10.0, 15.0, STYLE_BRICK, 0u64, 1001u64)
+    v.push(BuildingSpec { x: a.x, z: a.z, w: a.w, d: a.d, h: a.h, yaw: 0.0, style: a.style, variant: a.variant, seed: a.seed, pitched: true, balconies: true, awning: true })
+    let b = building_spec(4.0, -3.0, 10.0, 9.0, 12.0, STYLE_RENDER, 1u64, 2002u64)
+    v.push(BuildingSpec { x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, yaw: 0.35, style: b.style, variant: b.variant, seed: b.seed, pitched: true, balconies: true, awning: true })
+    let c = building_spec(-6.0, 2.0, 14.0, 12.0, 48.0, STYLE_GLASS, 2u64, 3003u64)
+    v.push(BuildingSpec { x: c.x, z: c.z, w: c.w, d: c.d, h: c.h, yaw: 0.0, style: c.style, variant: c.variant, seed: c.seed, pitched: true, balconies: true, awning: true })
+    let d = building_spec(8.0, 8.0, 18.0, 12.0, 16.0, STYLE_GRID, 3u64, 4004u64)
+    v.push(BuildingSpec { x: d.x, z: d.z, w: d.w, d: d.d, h: d.h, yaw: -0.2, style: d.style, variant: d.variant, seed: d.seed, pitched: true, balconies: true, awning: true })
+    let e = building_spec(0.0, -10.0, 24.0, 14.0, 8.0, STYLE_WAREHOUSE, 0u64, 5005u64)
+    v.push(BuildingSpec { x: e.x, z: e.z, w: e.w, d: e.d, h: e.h, yaw: 0.0, style: e.style, variant: e.variant, seed: e.seed, pitched: true, balconies: true, awning: true })
+    let f = building_spec(-2.0, 5.0, 16.0, 12.0, 14.0, STYLE_CIVIC, 1u64, 6006u64)
+    v.push(BuildingSpec { x: f.x, z: f.z, w: f.w, d: f.d, h: f.h, yaw: 0.0, style: f.style, variant: f.variant, seed: f.seed, pitched: true, balconies: true, awning: true })
+    let g = building_spec(0.0, 0.0, 9.0, 8.0, 9.0, STYLE_BRICK, 2u64, 7007u64)
+    v.push(BuildingSpec { x: g.x, z: g.z, w: g.w, d: g.d, h: g.h, yaw: 0.0, style: g.style, variant: g.variant, seed: g.seed, pitched: false, balconies: false, awning: false })
+    let h = building_spec(0.0, 0.0, 3.0, 3.0, 4.0, STYLE_RENDER, 3u64, 8008u64)
+    v.push(BuildingSpec { x: h.x, z: h.z, w: h.w, d: h.d, h: h.h, yaw: 0.5, style: h.style, variant: h.variant, seed: h.seed, pitched: false, balconies: true, awning: false })
+    let i = building_spec(3.0, 1.0, 21.5, 13.3, 37.7, STYLE_CIVIC, 0u64, 9009u64)
+    v.push(BuildingSpec { x: i.x, z: i.z, w: i.w, d: i.d, h: i.h, yaw: 1.1, style: i.style, variant: i.variant, seed: i.seed, pitched: true, balconies: true, awning: true })
+    let j = building_spec(0.0, 0.0, 20.0, 12.0, 7.0, STYLE_WAREHOUSE, 2u64, 1111u64)
+    v.push(BuildingSpec { x: j.x, z: j.z, w: j.w, d: j.d, h: j.h, yaw: 0.0, style: j.style, variant: j.variant, seed: j.seed, pitched: false, balconies: true, awning: true })
+    v
+}
+
+priv struct Bounds {
+    nv: u64
+    ni: u64
+    min_x: f64
+    max_x: f64
+    min_y: f64
+    max_y: f64
+    min_z: f64
+    max_z: f64
+}
+
+priv fn measure_mesh(mut b: Bounds, m: MeshBuf) -> () {
+    let nv = m.positions.len() / 3u64
+    b.nv += nv
+    b.ni += m.indices.len()
+    let vi = 0u64
+    while vi < nv {
+        let px = m.positions[vi * 3u64].to_f64()
+        let py = m.positions[vi * 3u64 + 1u64].to_f64()
+        let pz = m.positions[vi * 3u64 + 2u64].to_f64()
+        if px < b.min_x { b.min_x = px }
+        if px > b.max_x { b.max_x = px }
+        if py < b.min_y { b.min_y = py }
+        if py > b.max_y { b.max_y = py }
+        if pz < b.min_z { b.min_z = pz }
+        if pz > b.max_z { b.max_z = pz }
+        vi += 1u64
+    }
+}
+
+priv fn gen_mesh_cases() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("name\tstyle\tvariant\tseed\tw\td\th\tyaw\tpitched\tbalconies\tawning\twall_tris\troof_tris\tpitched_tris\textra_tris\ttotal_tris\tn_verts\tn_indices\tmin_x\tmax_x\tmin_y\tmax_y\tmin_z\tmax_z\tn_balconies\tn_units\tn_dormers\tslots_used\n")
+    let specs = mesh_case_specs()
+    let names: [str; 10] = ["brick_pitched", "render_flat", "glass_tower", "grid_flat", "warehouse_pitched", "civic_flat", "brick_nobalc_flat", "tiny_building", "odd_tall", "warehouse_flat"]
+    let idx = 0u64
+    while idx < specs.len() {
+        let sp = specs[idx]
+        let mut_cm = city_mesh_new()
+        let stats = add_building(mut mut_cm, sp)
+        let mut_b = Bounds { nv: 0u64, ni: 0u64, min_x: 1.0e30, max_x: -1.0e30, min_y: 1.0e30, max_y: -1.0e30, min_z: 1.0e30, max_z: -1.0e30 }
+        let s = 0u64
+        while s < STYLE_COUNT {
+            measure_mesh(mut mut_b, mut_cm.upper[s])
+            measure_mesh(mut mut_b, mut_cm.front[s])
+            measure_mesh(mut mut_b, mut_cm.roofs[s])
+            measure_mesh(mut mut_b, mut_cm.pitched[s])
+            s += 1u64
+        }
+        let mut_slots = 0u64
+        let k = 0u64
+        while k < EXTRA_SLOTS {
+            if mut_cm.extras[k].positions.len() > 0u64 { mut_slots += 1u64 }
+            measure_mesh(mut mut_b, mut_cm.extras[k])
+            k += 1u64
+        }
+        out.push_str("${names[idx]}\t${sp.style}\t${sp.variant}\t${sp.seed}\t${fmt_dec(sp.w, 2)}\t${fmt_dec(sp.d, 2)}\t${fmt_dec(sp.h, 2)}\t${fmt_dec(sp.yaw, 3)}\t${yn(sp.pitched)}\t${yn(sp.balconies)}\t${yn(sp.awning)}\t${stats.wall_tris}\t${stats.roof_tris}\t${stats.pitched_tris}\t${stats.extra_tris}\t${stats.total_tris}\t${mut_b.nv}\t${mut_b.ni}\t${fmt_dec(mut_b.min_x, 3)}\t${fmt_dec(mut_b.max_x, 3)}\t${fmt_dec(mut_b.min_y, 3)}\t${fmt_dec(mut_b.max_y, 3)}\t${fmt_dec(mut_b.min_z, 3)}\t${fmt_dec(mut_b.max_z, 3)}\t${stats.balconies}\t${stats.roof_units}\t${stats.dormers}\t${mut_slots}\n")
+        idx += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// Deterministic 25-building test city: 5x5 grid, styles cycling, varied
+/// footprints/heights. Used by the fixture generator and mirrored in tests.
+fn test_city_specs() -> Vec<BuildingSpec> {
+    let v = Vec.with_capacity<BuildingSpec>(25u64)
+    let i = 0u64
+    while i < 25u64 {
+        let style = i % STYLE_COUNT
+        let col = (i % 5u64).to_f64()
+        let row = (i / 5u64).to_f64()
+        let mut_w = 8.0 + ((i * 7u64 + 3u64) % 10u64).to_f64()
+        let mut_h = 9.0 + ((i * 11u64 + 2u64) % 13u64).to_f64()
+        let mut_d = 7.0 + ((i * 5u64 + 1u64) % 7u64).to_f64()
+        if style == STYLE_WAREHOUSE {
+            mut_w = 18.0 + ((i * 3u64) % 7u64).to_f64()
+            mut_d = 11.0 + ((i * 5u64) % 4u64).to_f64()
+            mut_h = 7.0 + ((i % 3u64)).to_f64() * 1.5
+        } else if style == STYLE_GLASS {
+            mut_h = 26.0 + ((i % 5u64)).to_f64() * 7.0
+        } else if style == STYLE_CIVIC {
+            mut_h = 11.0 + ((i % 4u64)).to_f64() * 2.5
+            mut_w = 14.0 + ((i % 3u64)).to_f64() * 2.0
+        }
+        let sp = BuildingSpec {
+            x: col * 30.0 - 60.0
+            z: row * 30.0 - 60.0
+            w: mut_w
+            d: mut_d
+            h: mut_h
+            yaw: if i % 3u64 == 0u64 { 0.12 } else { 0.0 }
+            style: style
+            variant: i % VARIANTS
+            seed: 4000u64 + i * 17u64
+            pitched: true
+            balconies: true
+            awning: true
+        }
+        v.push(sp)
+        i += 1u64
+    }
+    v
+}
+
+priv fn gen_city_totals() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tbuildings\twall_tris\troof_tris\tpitched_tris\textra_tris\ttotal_tris\n")
+    let specs = test_city_specs()
+    let mut_cm = city_mesh_new()
+    let mut_b: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    let mut_w: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    let mut_r: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    let mut_p: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    let mut_e: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    let i = 0u64
+    while i < specs.len() {
+        let sp = specs[i]
+        let st = add_building(mut mut_cm, sp)
+        let s = sp.style
+        mut_b[s] += 1u64
+        mut_w[s] += st.wall_tris
+        mut_r[s] += st.roof_tris
+        mut_p[s] += st.pitched_tris
+        mut_e[s] += st.extra_tris
+        i += 1u64
+    }
+    let mut_tb = 0u64
+    let mut_tw = 0u64
+    let mut_tr = 0u64
+    let mut_tp = 0u64
+    let mut_te = 0u64
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let tot = mut_w[s] + mut_r[s] + mut_p[s] + mut_e[s]
+        out.push_str("${s}\t${mut_b[s]}\t${mut_w[s]}\t${mut_r[s]}\t${mut_p[s]}\t${mut_e[s]}\t${tot}\n")
+        mut_tb += mut_b[s]
+        mut_tw += mut_w[s]
+        mut_tr += mut_r[s]
+        mut_tp += mut_p[s]
+        mut_te += mut_e[s]
+        s += 1u64
+    }
+    out.push_str("total\t${mut_tb}\t${mut_tw}\t${mut_tr}\t${mut_tp}\t${mut_te}\t${mut_tw + mut_tr + mut_tp + mut_te}\n")
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------- run
+
+priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
+    let mut_ok = true
+    let out = std.bytes.Bytes.new()
+    out.push_str("file\tstyle\tvariant\tcomponent\tbytes\tsha256\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let name = style_name(s)
+        let wb = wall_png(s, 0u64)
+        let wl = wall_lights_png(s, 0u64)
+        let sb = storefront_png(s, 0u64)
+        let sl = storefront_lights_png(s, 0u64)
+        let pp = roof_pitched_png(s, 0u64)
+        let files: [str; 5] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png"]
+        let comps: [str; 5] = ["wall", "wall_lights", "storefront", "storefront_lights", "pitched"]
+        if !save_bytes("tests/fixtures/${files[0]}", wb) { mut_ok = false }
+        out.push_str("${files[0]}\t${s}\t0\t${comps[0]}\t${wb.len()}\t${sha_hex(wb)}\n")
+        if !save_bytes("tests/fixtures/${files[1]}", wl) { mut_ok = false }
+        out.push_str("${files[1]}\t${s}\t0\t${comps[1]}\t${wl.len()}\t${sha_hex(wl)}\n")
+        if !save_bytes("tests/fixtures/${files[2]}", sb) { mut_ok = false }
+        out.push_str("${files[2]}\t${s}\t0\t${comps[2]}\t${sb.len()}\t${sha_hex(sb)}\n")
+        if !save_bytes("tests/fixtures/${files[3]}", sl) { mut_ok = false }
+        out.push_str("${files[3]}\t${s}\t0\t${comps[3]}\t${sl.len()}\t${sha_hex(sl)}\n")
+        if !save_bytes("tests/fixtures/${files[4]}", pp) { mut_ok = false }
+        out.push_str("${files[4]}\t${s}\t0\t${comps[4]}\t${pp.len()}\t${sha_hex(pp)}\n")
+        s += 1u64
+    }
+    let rb = roof_png(0u64)
+    if !save_bytes("tests/fixtures/roof_v0.png", rb) { mut_ok = false }
+    out.push_str("roof_v0.png\t-1\t0\troof\t${rb.len()}\t${sha_hex(rb)}\n")
+    if !save_text("tests/fixtures/png_hashes.tsv", out.to_str() ?? "") { mut_ok = false }
+    mut_ok
+}
+
+priv fn build_notes() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("# Fixture provenance (`facade` v0.1.0)\n\n")
+    b.push_str("Everything in this directory is produced by running the library itself through\n")
+    b.push_str("`examples/gen_fixtures.blood` (namespace `facade`, root `facade.main`):\n\n")
+    b.push_str("```sh\nblood run --release facade.main\n```\n\n")
+    b.push_str("No value here is hand-invented: the generator calls the same public API the\n")
+    b.push_str("tests call, writes the PNG bytes the encoder produces, and records SHA-256\n")
+    b.push_str("digests, TSV expectation tables and pixel probes from those actual outputs.\n")
+    b.push_str("The tests re-run the library and compare against these tables and PNG files.\n\n")
+    b.push_str("## Committed files\n\n")
+    b.push_str("- `wall_<style>.png`, `lights_<style>.png` — 512² albedo / emissive wall tiles (variant 0)\n")
+    b.push_str("- `store_<style>.png`, `store_lights_<style>.png` — 256x128 storefront albedo / emissive strips\n")
+    b.push_str("- `pitched_<style>.png` — 256² pitched roof detail tile; `roof_v0.png` — 256² flat roof tile\n")
+    b.push_str("- `style_table.tsv` — every `StyleSpec` field per style\n")
+    b.push_str("- `wall_fit_cases.tsv` — `wall_fit` outputs for 7 wall/height pairs x 6 styles (incl. tiny/odd/tall)\n")
+    b.push_str("- `hashes.tsv` — SHA-256 of every texture of every style x 4 variants (24 sets x 6 textures)\n")
+    b.push_str("- `png_hashes.tsv` — SHA-256 + byte size of the committed PNG fixtures (variant 0)\n")
+    b.push_str("- `probes.tsv` — pixel probes at fixed wall/storefront coordinates\n")
+    b.push_str("- `lit_stats.tsv` — room-run / intensity / clipping statistics per style x 16 variants and aggregate (variant 99)\n")
+    b.push_str("- `storefront_stats.tsv` — storefront emissive statistics per style x 4 variants and aggregate\n")
+    b.push_str("- `mesh_cases.tsv` — per-building tri counts, vertex/index counts, bounds and slot usage\n")
+    b.push_str("- `city_totals.tsv` — 25-building `test_city_specs()` totals per style\n\n")
+    b.push_str("## Texture memory\n\n")
+    b.push_str("- Per style: 512² x2 (1 MiB each) + 256x128 x2 (128 KiB each) + 256² x2 (256 KiB each) = ${texture_bytes_per_style()} bytes (${fmt_dec(texture_bytes_per_style().to_f64() / 1048576.0, 3)} MiB)\n")
+    b.push_str("- All 6 styles, one variant each: ${texture_bytes_all_styles()} bytes (${fmt_dec(texture_bytes_all_styles().to_f64() / 1048576.0, 3)} MiB)\n")
+    b.push_str("- All 6 styles x 4 variants: ${texture_bytes_all_variants()} bytes (${fmt_dec(texture_bytes_all_variants().to_f64() / 1048576.0, 3)} MiB)\n\n")
+    b.push_str("## PNG fixture digests (variant 0)\n\n")
+    b.push_str("| file | bytes | sha256 |\n| --- | --- | --- |\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let name = style_name(s)
+        let files: [str; 5] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png"]
+        let datas: [Vec<u8>; 5] = [wall_png(s, 0u64), wall_lights_png(s, 0u64), storefront_png(s, 0u64), storefront_lights_png(s, 0u64), roof_pitched_png(s, 0u64)]
+        let k = 0u64
+        while k < 5u64 {
+            b.push_str("| `${files[k]}` | ${datas[k].len()} | `${sha_hex(datas[k])}` |\n")
+            k += 1u64
+        }
+        s += 1u64
+    }
+    let rb = roof_png(0u64)
+    b.push_str("| `roof_v0.png` | ${rb.len()} | `${sha_hex(rb)}` |\n")
+    b.push_str("\n## Lit-window aggregate statistics (variants 0..15 summed, from `lit_stats.tsv`)\n\n")
+    b.push_str("| style | lit cells / 128 | runs | max run | top row | bottom row | clip frac (R>=250) | warm frac (R>B) | mean RGB |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+    let s2 = 0u64
+    while s2 < STYLE_COUNT {
+        let mut_lit = 0u64
+        let mut_runs = 0u64
+        let mut_max = 0u64
+        let mut_top = 0u64
+        let mut_bot = 0u64
+        let mut_tot = 0u64
+        let mut_clip = 0u64
+        let mut_warm = 0u64
+        let mut_sr = 0u64
+        let mut_sg = 0u64
+        let mut_sb = 0u64
+        let v = 0u64
+        while v < 16u64 {
+            let lights = facade_wall_lights(s2, v)
+            let (lit_c, runs, max_run, top, bot, dim, hot) = lit_cell_counts(lights, s2)
+            let (nlit, clip, warm, sr, sg, sb) = lit_pixel_sum(lights)
+            mut_lit += lit_c
+            mut_runs += runs
+            if max_run > mut_max { mut_max = max_run }
+            mut_top += top
+            mut_bot += bot
+            mut_tot += nlit
+            mut_clip += clip
+            mut_warm += warm
+            mut_sr += sr
+            mut_sg += sg
+            mut_sb += sb
+            v += 1u64
+        }
+        let cf = if mut_tot > 0u64 { mut_clip.to_f64() / mut_tot.to_f64() } else { 0.0 }
+        let wf = if mut_tot > 0u64 { mut_warm.to_f64() / mut_tot.to_f64() } else { 0.0 }
+        let mr = if mut_tot > 0u64 { mut_sr.to_f64() / mut_tot.to_f64() } else { 0.0 }
+        let mg = if mut_tot > 0u64 { mut_sg.to_f64() / mut_tot.to_f64() } else { 0.0 }
+        let mb = if mut_tot > 0u64 { mut_sb.to_f64() / mut_tot.to_f64() } else { 0.0 }
+        b.push_str("| ${style_name(s2)} | ${mut_lit} / 128 | ${mut_runs} | ${mut_max} | ${mut_top} | ${mut_bot} | ${fmt_dec(cf, 4)} | ${fmt_dec(wf, 4)} | ${fmt_dec(mr, 1)}, ${fmt_dec(mg, 1)}, ${fmt_dec(mb, 1)} |\n")
+        s2 += 1u64
+    }
+    b.push_str("\n## 25-building test city totals (`city_totals.tsv`)\n\n")
+    b.push_str("```\n${gen_city_totals()}```\n")
+    b.push_str("\n## Regenerating\n\n")
+    b.push_str("Run the command above from the repo root; it rewrites every fixture and this file.\n")
+    b.to_str() ?? ""
+}
+
+priv fn write_all() -> bool needs { std.sys.Fs } {
+    let mut_ok = true
+    if !save_text("tests/fixtures/style_table.tsv", gen_style_table()) { mut_ok = false }
+    if !save_text("tests/fixtures/wall_fit_cases.tsv", gen_wall_fit_cases()) { mut_ok = false }
+    if !save_text("tests/fixtures/hashes.tsv", gen_hashes()) { mut_ok = false }
+    if !save_text("tests/fixtures/probes.tsv", gen_probes()) { mut_ok = false }
+    if !save_text("tests/fixtures/lit_stats.tsv", gen_lit_stats()) { mut_ok = false }
+    if !save_text("tests/fixtures/storefront_stats.tsv", gen_storefront_stats()) { mut_ok = false }
+    if !save_text("tests/fixtures/mesh_cases.tsv", gen_mesh_cases()) { mut_ok = false }
+    if !save_text("tests/fixtures/city_totals.tsv", gen_city_totals()) { mut_ok = false }
+    if !write_png_fixtures() { mut_ok = false }
+    if !save_text("tests/fixtures/NOTES.md", build_notes()) { mut_ok = false }
+    mut_ok
+}
+
+fn main() -> u8 {
+    provide { std.sys.Host } {
+        std.sys.Fs.make_dir_all("tests/fixtures") ?? ()
+        let ok = write_all()
+        if ok {
+            std.sys.Stdio.write_out(std.bytes.of_str("facade fixtures written\n")) ?? ()
+            0u8
+        } else {
+            std.sys.Stdio.write_out(std.bytes.of_str("facade fixtures FAILED\n")) ?? ()
+            1u8
+        }
+    }
+}

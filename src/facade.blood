@@ -1,0 +1,148 @@
+/// facade — procedural building facades for 3D city/map views.
+///
+/// Pure, no services, deterministic: six building styles (brick, render,
+/// glass, grid, warehouse, civic) with 512² wall albedo + matching lit-window
+/// emissive tiles, 256x128 storefront strips (+ emissive), 256² flat and
+/// pitched roof detail tiles, `wall_fit` bay/floor UV mapping, and a batched
+/// geometry builder (`CityMesh`, 12 extras tint slots).
+///
+/// Modules: `util.blood` (math, RNG, noise, RGBA/mesh primitives),
+/// `styles.blood` (style table, tint slots, input records), `textures.blood`
+/// (wall albedo + lit windows), `storefront.blood` (storefronts + roofs),
+/// `geometry.blood` (wall_fit, UV helpers, `add_building`).
+namespace facade
+
+/// Library version string.
+pub fn version() -> str { "0.1.0" }
+
+// ---------------------------------------------------------------- texture set
+
+/// Per-texture dimensions and total RGBA bytes of one `TexSet`.
+@derive(Copy, Eq)
+pub struct TexSizes {
+    pub wall_w: u64
+    pub wall_h: u64
+    pub strip_w: u64
+    pub strip_h: u64
+    pub roof_w: u64
+    pub roof_h: u64
+    /// Sum of `w * h * 4` over all six textures in the set.
+    pub total_bytes: u64
+}
+
+/// Complete deterministic texture set for one style/variant:
+/// `wall` (512² albedo), `wall_lights` (512² emissive),
+/// `storefront` (256x128 albedo), `storefront_lights` (256x128 emissive),
+/// `roof` (256² flat-roof detail), `roof_pitched` (256² pitched shingle /
+/// slate / tar detail). Roof tiles are luminance maps to multiply by
+/// `StyleSpec.roof_tone`.
+pub struct TexSet {
+    pub style: u64
+    pub variant: u64
+    pub wall: TexRgba
+    pub wall_lights: TexRgba
+    pub storefront: TexRgba
+    pub storefront_lights: TexRgba
+    pub roof: TexRgba
+    pub roof_pitched: TexRgba
+    pub sizes: TexSizes
+}
+
+/// Bytes of RGBA8 texture memory one style's `TexSet` occupies (no mipmaps).
+pub fn texture_bytes_per_style() -> u64 {
+    (TILE_W * TILE_H * 4u64) * 2u64
+        + (STRIP_W * STRIP_H * 4u64) * 2u64
+        + (ROOF_W * ROOF_H * 4u64) * 2u64
+}
+
+/// Bytes of RGBA8 texture memory for all six styles at one variant each.
+pub fn texture_bytes_all_styles() -> u64 {
+    texture_bytes_per_style() * STYLE_COUNT
+}
+
+/// Bytes of RGBA8 texture memory for every style x variant combination.
+pub fn texture_bytes_all_variants() -> u64 {
+    texture_bytes_per_style() * STYLE_COUNT * VARIANTS
+}
+
+/// Sum of RGBA byte lengths of the textures actually present in `ts`.
+pub fn texset_bytes(ts: TexSet) -> u64 {
+    ts.wall.rgba.len() + ts.wall_lights.rgba.len()
+        + ts.storefront.rgba.len() + ts.storefront_lights.rgba.len()
+        + ts.roof.rgba.len() + ts.roof_pitched.rgba.len()
+}
+
+/// Builds the complete texture set for `style` (0..STYLE_COUNT) and
+/// `variant` (0..VARIANTS). Deterministic: same inputs -> identical bytes.
+pub fn facade_texture_set(style: u64, variant: u64) -> TexSet {
+    let wall = facade_wall_texture(style, variant)
+    let wall_lights = facade_wall_lights(style, variant)
+    let storefront = facade_storefront_texture(style, variant)
+    let storefront_lights = facade_storefront_lights(style, variant)
+    let roof = roof_texture(variant)
+    let roof_pitched = roof_pitched_texture(style, variant)
+    let total = wall.rgba.len() + wall_lights.rgba.len() + storefront.rgba.len()
+        + storefront_lights.rgba.len() + roof.rgba.len() + roof_pitched.rgba.len()
+    TexSet {
+        style: style
+        variant: variant
+        wall: wall
+        wall_lights: wall_lights
+        storefront: storefront
+        storefront_lights: storefront_lights
+        roof: roof
+        roof_pitched: roof_pitched
+        sizes: TexSizes {
+            wall_w: TILE_W
+            wall_h: TILE_H
+            strip_w: STRIP_W
+            strip_h: STRIP_H
+            roof_w: ROOF_W
+            roof_h: ROOF_H
+            total_bytes: total
+        }
+    }
+}
+
+/// Borrow a texture's RGBA bytes as a read-only slice.
+pub fn rgba_view(t: TexRgba) -> [u8] {
+    t.rgba.view_of()
+}
+
+// ---------------------------------------------------------------- PNG encode
+
+/// Encode a `TexRgba` as a complete PNG file (8-bit RGBA, via `png.encode`).
+/// Deterministic: same texture bytes -> identical PNG bytes.
+pub fn to_png(t: TexRgba) -> Vec<u8> {
+    png.encode(png.Image { w: t.w, h: t.h, rgba: t.rgba.clone() })
+}
+
+/// 512² wall albedo tile as PNG bytes.
+pub fn wall_png(style: u64, variant: u64) -> Vec<u8> {
+    to_png(facade_wall_texture(style, variant))
+}
+
+/// 512² wall emissive tile as PNG bytes.
+pub fn wall_lights_png(style: u64, variant: u64) -> Vec<u8> {
+    to_png(facade_wall_lights(style, variant))
+}
+
+/// 256x128 storefront albedo strip as PNG bytes.
+pub fn storefront_png(style: u64, variant: u64) -> Vec<u8> {
+    to_png(facade_storefront_texture(style, variant))
+}
+
+/// 256x128 storefront emissive strip as PNG bytes.
+pub fn storefront_lights_png(style: u64, variant: u64) -> Vec<u8> {
+    to_png(facade_storefront_lights(style, variant))
+}
+
+/// 256² flat-roof detail tile as PNG bytes.
+pub fn roof_png(variant: u64) -> Vec<u8> {
+    to_png(roof_texture(variant))
+}
+
+/// 256² pitched-roof detail tile as PNG bytes.
+pub fn roof_pitched_png(style: u64, variant: u64) -> Vec<u8> {
+    to_png(roof_pitched_texture(style, variant))
+}

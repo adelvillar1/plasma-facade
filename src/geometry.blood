@@ -1,0 +1,865 @@
+/// Wall UV fitting and the building mesh builder for `facade`: walls with
+/// per-face bay/floor UV fit, storefront band, flat/pitched roofs, stepped
+/// cornice, parapet + caps, quoins, pilasters, sill/lintel bands, balconies
+/// with doors, entrance steps, canopies, awnings, loading docks and roof
+/// units, all batched into per-style / per-slot `MeshBuf` meshes.
+namespace facade
+
+// ---------------------------------------------------------------- wall fit
+
+/// Bay/floor fit for one wall face.
+///
+/// Upper band UV rectangle: `u` in `[u0, u1]`, `v` in `[v1, v0]` (`v1` is
+/// negative: v grows downward in the tile image, row 0 at the storefront top
+/// and wrapped negatives going up the facade). `u1 = bays / TILE_COLS`,
+/// `v1 = -upper_floors / TILE_ROWS`.
+pub struct WallFit {
+    pub bays: u64
+    pub floors: u64
+    pub upper_floors: u64
+    pub bay_w: f64
+    pub floor_h: f64
+    pub storefront_h: f64
+    pub upper_h: f64
+    pub u0: f64
+    pub v0: f64
+    pub u1: f64
+    pub v1: f64
+}
+
+/// Fits whole bays and whole floors to a wall of `wall_len` x `height` metres
+/// using `spec` metrics. `wall_len` is clamped to >= 0.5 m and `height` to
+/// >= 2.0 m so tiny inputs still give a valid fit (at least 1 bay, 2 floors).
+pub fn wall_fit(wall_len: f64, height: f64, spec: StyleSpec) -> WallFit {
+    let wl = fmax(wall_len, 0.5)
+    let hh = fmax(height, 2.0)
+    let bays_f = std.f64.round(wl / spec.bay_m)
+    let bays = if bays_f < 1.0 { 1u64 } else { bays_f.to_u64() }
+    let floors_f = std.f64.round(hh / spec.floor_m)
+    let floors = if floors_f < 2.0 { 2u64 } else { floors_f.to_u64() }
+    let floor_h = hh / floors.to_f64()
+    let gh_raw = floor_h * spec.ground_scale
+    let gh = if gh_raw > hh * 0.72 { hh * 0.72 } else { gh_raw }
+    let upper_h = hh - gh
+    let upper_floors = floors - 1u64
+    WallFit {
+        bays: bays
+        floors: floors
+        upper_floors: upper_floors
+        bay_w: wl / bays.to_f64()
+        floor_h: floor_h
+        storefront_h: gh
+        upper_h: upper_h
+        u0: 0.0
+        v0: 0.0
+        u1: bays.to_f64() / TILE_COLS.to_f64()
+        v1: -(upper_floors.to_f64() / TILE_ROWS.to_f64())
+    }
+}
+
+/// `wall_fit` from a style id.
+pub fn wall_fit_style(wall_len: f64, height: f64, style: u64) -> WallFit {
+    wall_fit(wall_len, height, style_spec(style))
+}
+
+/// Result of `wall_uv_for_wall`.
+@derive(Copy, Eq)
+pub struct WallUv {
+    pub u: f64
+    pub v: f64
+    /// true when `y` lies inside the storefront band.
+    pub storefront: bool
+}
+
+/// Upper-facade UV for horizontal offset `s` (m from the wall's left edge)
+/// and height `y` (m above pavement, in `[storefront_h, height]`).
+pub fn upper_uv(wall_len: f64, fit: WallFit, s: f64, y: f64) -> [f32; 2] {
+    let wl = fmax(wall_len, 0.5)
+    let u = fit.u0 + (s / wl) * (fit.u1 - fit.u0)
+    let k = clamp01((y - fit.storefront_h) / fmax(fit.upper_h, 1.0e-6))
+    let v = fit.v0 + k * (fit.v1 - fit.v0)
+    [u.to_f32(), v.to_f32()]
+}
+
+/// Storefront-strip UV for horizontal offset `s` and height `y` (in
+/// `[0, storefront_h]`); v = 1 at the pavement, 0 at the storefront top.
+pub fn storefront_uv(fit: WallFit, s: f64, y: f64) -> [f32; 2] {
+    let wl = fmax(fit.bay_w * fit.bays.to_f64(), 0.5)
+    let u = (s / wl) * fit.u1
+    let v = 1.0 - clamp01(y / fmax(fit.storefront_h, 1.0e-6))
+    [u.to_f32(), v.to_f32()]
+}
+
+/// UV for a point `(s, y)` on a wall, choosing the storefront strip or the
+/// upper facade band automatically. `y < storefront_h` -> storefront.
+pub fn wall_uv_for_wall(wall_len: f64, fit: WallFit, s: f64, y: f64) -> WallUv {
+    if y < fit.storefront_h {
+        let uv = storefront_uv(fit, s, y)
+        WallUv { u: uv[0].to_f64(), v: uv[1].to_f64(), storefront: true }
+    } else {
+        let uv = upper_uv(wall_len, fit, s, y)
+        WallUv { u: uv[0].to_f64(), v: uv[1].to_f64(), storefront: false }
+    }
+}
+
+// ---------------------------------------------------------------- city mesh
+
+/// Triangles and counts contributed by one `add_building` call.
+@derive(Copy, Eq)
+pub struct BuildingStats {
+    pub wall_tris: u64
+    pub roof_tris: u64
+    pub pitched_tris: u64
+    pub extra_tris: u64
+    pub total_tris: u64
+    pub bays: u64
+    pub floors: u64
+    pub balconies: u64
+    pub roof_units: u64
+    pub dormers: u64
+}
+
+/// Batched building meshes: one wall, storefront, flat-roof and pitched-roof
+/// mesh per style, plus `EXTRA_SLOTS` tint-only extras meshes.
+pub struct CityMesh {
+    pub upper: Vec<MeshBuf>
+    pub front: Vec<MeshBuf>
+    pub roofs: Vec<MeshBuf>
+    pub pitched: Vec<MeshBuf>
+    pub extras: Vec<MeshBuf>
+    pub n_buildings: u64
+    pub wall_tris: u64
+    pub roof_tris: u64
+    pub pitched_tris: u64
+    pub extra_tris: u64
+}
+
+pub fn city_mesh_new() -> CityMesh {
+    let upper = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
+    let front = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
+    let roofs = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
+    let pitched = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
+    let i = 0u64
+    while i < STYLE_COUNT {
+        upper.push(mesh_new())
+        front.push(mesh_new())
+        roofs.push(mesh_new())
+        pitched.push(mesh_new())
+        i += 1u64
+    }
+    let extras = Vec.with_capacity<MeshBuf>(EXTRA_SLOTS)
+    let k = 0u64
+    while k < EXTRA_SLOTS {
+        extras.push(mesh_new())
+        k += 1u64
+    }
+    CityMesh {
+        upper: upper
+        front: front
+        roofs: roofs
+        pitched: pitched
+        extras: extras
+        n_buildings: 0u64
+        wall_tris: 0u64
+        roof_tris: 0u64
+        pitched_tris: 0u64
+        extra_tris: 0u64
+    }
+}
+
+/// Total triangles across all city meshes.
+pub fn city_mesh_tris(cm: CityMesh) -> u64 {
+    cm.wall_tris + cm.roof_tris + cm.pitched_tris + cm.extra_tris
+}
+
+/// Storefront door bay index per style (which of the 4 strip bays has the
+/// entrance).
+pub fn door_bay(style: u64) -> u64 {
+    if style == STYLE_BRICK { 1u64 }
+    else if style == STYLE_RENDER { 2u64 }
+    else if style == STYLE_GLASS { 0u64 }
+    else if style == STYLE_GRID { 3u64 }
+    else if style == STYLE_WAREHOUSE { 1u64 }
+    else { 1u64 }
+}
+
+// ---------------------------------------------------------------- wall faces
+
+/// Adds one wall face (upper facade quad + storefront band quad) into
+/// `upper[style]` and `front[style]`. `(ax, az)` is the local corner,
+/// `(tx, tz)` the unit direction along the face, `(nx, nz)` the outward normal.
+priv fn add_wall_face(
+    mut cm: CityMesh, xf: Xf,
+    ax: f64, az: f64, tx: f64, tz: f64, nx: f64, nz: f64,
+    len: f64, height: f64, style: u64
+) -> () {
+    let fit = wall_fit_style(len, height, style)
+    let n_world = xf.dir(nx, 0.0, nz)
+    let bx = ax + tx * len
+    let bz = az + tz * len
+    let gh = fit.storefront_h
+    let h = height
+    let ubl = xf.pt(ax, gh, az)
+    let ubr = xf.pt(bx, gh, bz)
+    let utr = xf.pt(bx, h, bz)
+    let utl = xf.pt(ax, h, az)
+    cm.upper[style].quad(
+        ubl, ubr, utr, utl, n_world,
+        [fit.u0.to_f32(), fit.v0.to_f32()], [fit.u1.to_f32(), fit.v0.to_f32()],
+        [fit.u1.to_f32(), fit.v1.to_f32()], [fit.u0.to_f32(), fit.v1.to_f32()]
+    )
+    cm.wall_tris += 2u64
+    if style_spec(style).storefront {
+        let fbl = xf.pt(ax, 0.0, az)
+        let fbr = xf.pt(bx, 0.0, bz)
+        let ftr = xf.pt(bx, gh, bz)
+        let ftl = xf.pt(ax, gh, az)
+        cm.front[style].quad(
+            fbl, fbr, ftr, ftl, n_world,
+            [fit.u0.to_f32(), 1.0f32], [fit.u1.to_f32(), 1.0f32],
+            [fit.u1.to_f32(), 0.0f32], [fit.u0.to_f32(), 0.0f32]
+        )
+        cm.wall_tris += 2u64
+    }
+}
+
+// ---------------------------------------------------------------- extras builders
+
+/// Adds one horizontal ring band (outer faces + top/bottom rings) protruding
+/// `out` metres from the wall face between heights `y0` and `y1`.
+priv fn add_ring_band(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, y0: f64, y1: f64, out: f64, slot: u64) -> () {
+    let ox = hw + out
+    let oz = hd + out
+    let ex = xf.dir(1.0, 0.0, 0.0)
+    let ez = xf.dir(0.0, 0.0, 1.0)
+    let up = xf.dir(0.0, 1.0, 0.0)
+    let dn = xf.dir(0.0, -1.0, 0.0)
+    // outer faces
+    cm.extras[slot].quad_uv0(xf.pt(-ox, y0, oz), xf.pt(ox, y0, oz), xf.pt(ox, y1, oz), xf.pt(-ox, y1, oz), ez)
+    cm.extras[slot].quad_uv0(xf.pt(ox, y0, -oz), xf.pt(-ox, y0, -oz), xf.pt(-ox, y1, -oz), xf.pt(ox, y1, -oz), ez.scale(-1.0))
+    cm.extras[slot].quad_uv0(xf.pt(ox, y0, oz), xf.pt(ox, y0, -oz), xf.pt(ox, y1, -oz), xf.pt(ox, y1, oz), ex)
+    cm.extras[slot].quad_uv0(xf.pt(-ox, y0, -oz), xf.pt(-ox, y0, oz), xf.pt(-ox, y1, oz), xf.pt(-ox, y1, -oz), ex.scale(-1.0))
+    // top ring
+    cm.extras[slot].quad_uv0(xf.pt(-ox, y1, oz), xf.pt(ox, y1, oz), xf.pt(hw, y1, hd), xf.pt(-hw, y1, hd), up)
+    cm.extras[slot].quad_uv0(xf.pt(ox, y1, -oz), xf.pt(-ox, y1, -oz), xf.pt(-hw, y1, -hd), xf.pt(hw, y1, -hd), up)
+    cm.extras[slot].quad_uv0(xf.pt(ox, y1, oz), xf.pt(ox, y1, -oz), xf.pt(hw, y1, -hd), xf.pt(hw, y1, hd), up)
+    cm.extras[slot].quad_uv0(xf.pt(-ox, y1, -oz), xf.pt(-ox, y1, oz), xf.pt(-hw, y1, hd), xf.pt(-hw, y1, -hd), up)
+    // bottom ring
+    cm.extras[slot].quad_uv0(xf.pt(-ox, y0, oz), xf.pt(ox, y0, oz), xf.pt(hw, y0, hd), xf.pt(-hw, y0, hd), dn)
+    cm.extras[slot].quad_uv0(xf.pt(ox, y0, -oz), xf.pt(-ox, y0, -oz), xf.pt(-hw, y0, -hd), xf.pt(hw, y0, -hd), dn)
+    cm.extras[slot].quad_uv0(xf.pt(ox, y0, oz), xf.pt(ox, y0, -oz), xf.pt(hw, y0, -hd), xf.pt(hw, y0, hd), dn)
+    cm.extras[slot].quad_uv0(xf.pt(-ox, y0, -oz), xf.pt(-ox, y0, oz), xf.pt(-hw, y0, hd), xf.pt(-hw, y0, -hd), dn)
+    cm.extra_tris += 24u64
+}
+
+/// Parapet ring at roof height `h` (height `ph`) plus a protruding cap band.
+priv fn add_parapet(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64, t: f64, ph: f64) -> () {
+    let ox = hw + t
+    let oz = hd + t
+    let y0 = h
+    let y1 = h + ph
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(-ox, y0, oz), xf.pt(ox, y0, oz), xf.pt(ox, y1, oz), xf.pt(-ox, y1, oz), xf.dir(0.0, 0.0, 1.0))
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(ox, y0, -oz), xf.pt(-ox, y0, -oz), xf.pt(-ox, y1, -oz), xf.pt(ox, y1, -oz), xf.dir(0.0, 0.0, -1.0))
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(ox, y0, oz), xf.pt(ox, y0, -oz), xf.pt(ox, y1, -oz), xf.pt(ox, y1, oz), xf.dir(1.0, 0.0, 0.0))
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(-ox, y0, -oz), xf.pt(-ox, y0, oz), xf.pt(-ox, y1, oz), xf.pt(-ox, y1, -oz), xf.dir(-1.0, 0.0, 0.0))
+    // inner faces
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(ox, y0, hd), xf.pt(-ox, y0, hd), xf.pt(-ox, y1, hd), xf.pt(ox, y1, hd), xf.dir(0.0, 0.0, -1.0))
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(-ox, y0, -hd), xf.pt(ox, y0, -hd), xf.pt(ox, y1, -hd), xf.pt(-ox, y1, -hd), xf.dir(0.0, 0.0, 1.0))
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(-hw, y0, hd), xf.pt(-hw, y0, -hd), xf.pt(-hw, y1, -hd), xf.pt(-hw, y1, hd), xf.dir(-1.0, 0.0, 0.0))
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(hw, y0, -hd), xf.pt(hw, y0, hd), xf.pt(hw, y1, hd), xf.pt(hw, y1, -hd), xf.dir(1.0, 0.0, 0.0))
+    // top strips
+    let up = xf.dir(0.0, 1.0, 0.0)
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(-ox, y1, oz), xf.pt(ox, y1, oz), xf.pt(ox, y1, hd), xf.pt(-ox, y1, hd), up)
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(ox, y1, -oz), xf.pt(-ox, y1, -oz), xf.pt(-ox, y1, -hd), xf.pt(ox, y1, -hd), up)
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(ox, y1, oz), xf.pt(ox, y1, -oz), xf.pt(hw, y1, -hd), xf.pt(hw, y1, hd), up)
+    cm.extras[SLOT_TRIM].quad_uv0(xf.pt(-ox, y1, -oz), xf.pt(-ox, y1, oz), xf.pt(-hw, y1, hd), xf.pt(-hw, y1, -hd), up)
+    cm.extra_tris += 24u64
+    // parapet cap band
+    add_ring_band(mut cm, xf, hw, hd, y1 - 0.06, y1 + 0.06, t + 0.09, SLOT_TRIM)
+}
+
+/// Stepped cornice: `bands` stacked rings stepping outward as they rise,
+/// plus an optional dentil row along the front.
+priv fn add_cornice(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64, out: f64, ch: f64, bands: u64, dentils: bool, trim_slot: u64) -> () {
+    let n = if bands < 1u64 { 1u64 } else { bands }
+    let bh = ch / n.to_f64()
+    let y_base = h - ch
+    let j = 0u64
+    while j < n {
+        let y0 = y_base + j.to_f64() * bh
+        let mut_y1 = y0 + bh
+        if j + 1u64 == n { mut_y1 = h + 0.04 }
+        let bo = out * ((j + 1u64).to_f64() / n.to_f64())
+        add_ring_band(mut cm, xf, hw, hd, y0, mut_y1, bo, trim_slot)
+        j += 1u64
+    }
+    if dentils {
+        let spacing = 0.68
+        let count = (2.0 * hw / spacing).to_u64()
+        if count > 0u64 {
+            let total = count.to_f64() * spacing
+            let x_start = -total * 0.5 + spacing * 0.5
+            let k = 0u64
+            while k < count {
+                let dx = x_start + k.to_f64() * spacing
+                cm.extras[trim_slot].box_tint(xf, dx, y_base - 0.08, hd + 0.14, 0.22, 0.16, 0.22)
+                k += 1u64
+            }
+            cm.extra_tris += count * 12u64
+        }
+    }
+}
+
+/// Balcony on the +Z front: slab, open railing with posts + balusters, and a
+/// framed balcony door panel above the slab.
+priv fn add_balcony(mut cm: CityMesh, xf: Xf, bx: f64, yb: f64, hd: f64, bw: f64) -> () {
+    let depth = 0.86
+    let slab_t = 0.16
+    let cy = yb
+    cm.extras[SLOT_TRIM].box_tint(xf, bx, cy, hd + depth * 0.5, bw, slab_t, depth)
+    let top = cy + slab_t * 0.5
+    // balcony door: frame + inset panel (slot wood) on the wall face
+    cm.extras[SLOT_TRIM].box_tint(xf, bx, top + 1.06, hd + 0.03, 1.08, 2.12, 0.08)
+    cm.extras[SLOT_WOOD].box_tint(xf, bx, top + 1.04, hd + 0.07, 0.94, 1.98, 0.06)
+    // open railing: posts, top + mid rails, balusters, side rails
+    let rz = hd + depth - 0.06
+    let ry0 = top
+    let ry1 = top + 1.04
+    let xl = bx - bw * 0.5 + 0.07
+    let xr = bx + bw * 0.5 - 0.07
+    cm.extras[SLOT_METAL].box_tint(xf, xl, ry1 - 0.03, rz, 0.07, 1.02, 0.07)
+    cm.extras[SLOT_METAL].box_tint(xf, xr, ry1 - 0.03, rz, 0.07, 1.02, 0.07)
+    cm.extras[SLOT_METAL].box_tint(xf, bx, ry1, rz, bw - 0.12, 0.07, 0.07)
+    cm.extras[SLOT_METAL].box_tint(xf, bx, ry0 + 0.48, rz, bw - 0.12, 0.04, 0.04)
+    let bal_i = 0u64
+    while bal_i < 4u64 {
+        let fx = xl + (xr - xl) * ((bal_i + 1u64).to_f64() / 5.0)
+        cm.extras[SLOT_METAL].box_tint(xf, fx, ry0 + 0.50, rz, 0.045, 0.96, 0.045)
+        bal_i += 1u64
+    }
+    cm.extras[SLOT_METAL].box_tint(xf, xl, ry0 + 0.50, hd + depth * 0.5, 0.05, 0.96, depth - 0.10)
+    cm.extras[SLOT_METAL].box_tint(xf, xr, ry0 + 0.50, hd + depth * 0.5, 0.05, 0.96, depth - 0.10)
+    cm.extra_tris += 12u64 * 13u64
+}
+
+/// Sloped awning + valance + side triangles over the storefront (+Z).
+priv fn add_awning(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, gh: f64, slot: u64) -> () {
+    let uv: [f32; 2] = [0.0f32, 0.0f32]
+    let x0 = -hw + 0.6
+    let x1 = hw - 0.6
+    let ya = gh + 0.10
+    let yb = gh - 0.42
+    let out = 1.20
+    let upout = xf.dir(0.0, 0.8, 0.5)
+    cm.extras[slot].quad(xf.pt(x0, ya, hd), xf.pt(x1, ya, hd), xf.pt(x1, yb, hd + out), xf.pt(x0, yb, hd + out), upout, uv, uv, uv, uv)
+    let yv = yb - 0.30
+    cm.extras[slot].quad(xf.pt(x0, yv, hd + out), xf.pt(x1, yv, hd + out), xf.pt(x1, yb, hd + out), xf.pt(x0, yb, hd + out), xf.dir(0.0, 0.0, 1.0), uv, uv, uv, uv)
+    cm.extras[slot].oriented_tri(xf.pt(x0, ya, hd), xf.pt(x0, yb, hd + out), xf.pt(x0, yv, hd + out), xf.dir(-1.0, 0.0, 0.0), uv, uv, uv)
+    cm.extras[slot].oriented_tri(xf.pt(x1, ya, hd), xf.pt(x1, yv, hd + out), xf.pt(x1, yb, hd + out), xf.dir(1.0, 0.0, 0.0), uv, uv, uv)
+    cm.extra_tris += 6u64
+}
+
+/// Gabled pitched roof with shingle-textured slopes (`pitched[style]`),
+/// gable ends, ridge cap and chimneys / dormers in the extras meshes.
+priv fn add_pitched_roof(
+    mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64,
+    style: u64, ridge_slot: u64, gable_slot: u64, want_dormers: bool
+) -> (u64, u64) {
+    let o = 0.42
+    let tile_m = 4.0
+    let uv: [f32; 2] = [0.0f32, 0.0f32]
+    let ex = hw + o
+    let ez = hd + o
+    // eave fascia ring under the overhang
+    add_ring_band(mut cm, xf, hw, hd, h - 0.04, h + 0.16, 0.43, SLOT_TRIM)
+    let mut_r = rng_new(0x51A7E00Du64 ^ (hw * 977.0).to_u64() ^ (h * 131.0).to_u64())
+    let mut_units = 0u64
+    let mut_dormers = 0u64
+    if hw >= hd {
+        let rh = 0.30 * (2.0 * hd)
+        let slope = std.f64.sqrt(rh * rh + ez * ez) / tile_m
+        let u0 = (-ex / tile_m).to_f32()
+        let u1 = (ex / tile_m).to_f32()
+        // front slope (+Z)
+        cm.pitched[style].quad(
+            xf.pt(-ex, h, ez), xf.pt(ex, h, ez), xf.pt(ex, h + rh, 0.0), xf.pt(-ex, h + rh, 0.0),
+            xf.dir(0.0, 0.8, 0.6),
+            [u0, 0.0f32], [u1, 0.0f32], [u1, slope.to_f32()], [u0, slope.to_f32()]
+        )
+        // back slope (-Z)
+        cm.pitched[style].quad(
+            xf.pt(ex, h, -ez), xf.pt(-ex, h, -ez), xf.pt(-ex, h + rh, 0.0), xf.pt(ex, h + rh, 0.0),
+            xf.dir(0.0, 0.8, -0.6),
+            [u0, 0.0f32], [u1, 0.0f32], [u1, slope.to_f32()], [u0, slope.to_f32()]
+        )
+        cm.pitched_tris += 4u64
+        // gable ends
+        cm.extras[gable_slot].oriented_tri(xf.pt(hw, h, -hd), xf.pt(hw, h, hd), xf.pt(hw, h + rh, 0.0), xf.dir(1.0, 0.0, 0.0), uv, uv, uv)
+        cm.extras[gable_slot].oriented_tri(xf.pt(-hw, h, hd), xf.pt(-hw, h, -hd), xf.pt(-hw, h + rh, 0.0), xf.dir(-1.0, 0.0, 0.0), uv, uv, uv)
+        cm.extras[ridge_slot].box_tint(xf, 0.0, h + rh + 0.06, 0.0, 2.0 * ex + 0.06, 0.14, 0.36)
+        cm.extra_tris += 2u64 + 12u64
+        // chimneys
+        let mut_nch = 1u64 + (if rng_unit(mut mut_r) < 0.7 { 1u64 } else { 0u64 })
+        if style == STYLE_BRICK && rng_unit(mut mut_r) < 0.55 { mut_nch += 1u64 }
+        let nch = mut_nch
+        let ci = 0u64
+        while ci < nch {
+            let cx = rng_range(mut mut_r, -(hw - 1.2), hw - 1.2)
+            let side = if hash_unit(ci, 3u64, 77u64) < 0.5 { 1.0 } else { -1.0 }
+            let cz = side * hd * 0.34
+            let ch = 1.55 + rng_unit(mut mut_r) * 0.55
+            let base_y = h + rh * (1.0 - 0.34) - 0.25
+            cm.extras[gable_slot].box_tint(xf, cx, base_y + ch * 0.5, cz, 0.72, ch, 0.72)
+            cm.extras[ridge_slot].box_tint(xf, cx, base_y + ch + 0.06, cz, 0.92, 0.13, 0.92)
+            cm.extra_tris += 24u64
+            ci += 1u64
+        }
+        // dormers on the front slope
+        if want_dormers {
+            let nd = 1u64 + (if rng_unit(mut mut_r) < 0.45 { 1u64 } else { 0u64 })
+            let di = 0u64
+            while di < nd {
+                let dx = rng_range(mut mut_r, -(hw - 1.9), hw - 1.9)
+                let t = 0.40
+                let z_slope = t * ez
+                let y_slope = h + rh * (1.0 - t) + 0.25
+                cm.extras[SLOT_TRIM].box_tint(xf, dx, y_slope, z_slope + 0.45, 1.20, 1.20, 1.50)
+                cm.extras[SLOT_GLASS_DARK].box_tint(xf, dx, y_slope + 0.08, z_slope + 1.23, 0.64, 0.74, 0.06)
+                // small gable cap (two slope quads)
+                cm.extras[ridge_slot].oriented_tri(xf.pt(dx - 0.72, y_slope + 0.60, z_slope + 1.32), xf.pt(dx + 0.72, y_slope + 0.60, z_slope + 1.32), xf.pt(dx, y_slope + 1.02, z_slope + 0.95), xf.dir(0.0, 0.7, 0.7), uv, uv, uv)
+                cm.extras[ridge_slot].oriented_tri(xf.pt(dx - 0.72, y_slope + 0.60, z_slope + 0.75), xf.pt(dx + 0.72, y_slope + 0.60, z_slope + 0.75), xf.pt(dx + 0.72, y_slope + 0.60, z_slope + 1.32), xf.dir(0.0, 1.0, 0.0), uv, uv, uv)
+                cm.extra_tris += 24u64 + 2u64
+                mut_dormers += 1u64
+                di += 1u64
+            }
+        }
+        // ridge vent pipe
+        cm.extras[SLOT_METAL].box_tint(xf, ex * 0.55, h + rh + 0.38, 0.0, 0.22, 0.95, 0.22)
+        cm.extra_tris += 12u64
+        mut_units += 1u64 + nch
+    } else {
+        let rh = 0.30 * (2.0 * hw)
+        let slope = std.f64.sqrt(rh * rh + ex * ex) / tile_m
+        let v0 = (-ez / tile_m).to_f32()
+        let v1 = (ez / tile_m).to_f32()
+        cm.pitched[style].quad(
+            xf.pt(ex, h, ez), xf.pt(ex, h, -ez), xf.pt(0.0, h + rh, -ez), xf.pt(0.0, h + rh, ez),
+            xf.dir(0.6, 0.8, 0.0),
+            [v0, 0.0f32], [v1, 0.0f32], [v1, slope.to_f32()], [v0, slope.to_f32()]
+        )
+        cm.pitched[style].quad(
+            xf.pt(-ex, h, -ez), xf.pt(-ex, h, ez), xf.pt(0.0, h + rh, ez), xf.pt(0.0, h + rh, -ez),
+            xf.dir(-0.6, 0.8, 0.0),
+            [v0, 0.0f32], [v1, 0.0f32], [v1, slope.to_f32()], [v0, slope.to_f32()]
+        )
+        cm.pitched_tris += 4u64
+        cm.extras[gable_slot].oriented_tri(xf.pt(hw, h, hd), xf.pt(-hw, h, hd), xf.pt(0.0, h + rh, hd), xf.dir(0.0, 0.0, 1.0), uv, uv, uv)
+        cm.extras[gable_slot].oriented_tri(xf.pt(-hw, h, -hd), xf.pt(hw, h, -hd), xf.pt(0.0, h + rh, -hd), xf.dir(0.0, 0.0, -1.0), uv, uv, uv)
+        cm.extras[ridge_slot].box_tint(xf, 0.0, h + rh + 0.06, 0.0, 0.36, 0.14, 2.0 * ez + 0.06)
+        cm.extra_tris += 2u64 + 12u64
+        // chimney
+        let cx = rng_range(mut mut_r, -(hw - 1.2), hw - 1.2)
+        let cz = rng_range(mut mut_r, -(hd - 1.2), hd - 1.2)
+        let ch = 1.55 + rng_unit(mut mut_r) * 0.55
+        let base_y = h + rh * 0.5
+        cm.extras[gable_slot].box_tint(xf, cx, base_y + ch * 0.5, cz, 0.72, ch, 0.72)
+        cm.extras[ridge_slot].box_tint(xf, cx, base_y + ch + 0.06, cz, 0.92, 0.13, 0.92)
+        cm.extra_tris += 24u64
+        // dormer on +Z slope
+        if want_dormers {
+            let dx = rng_range(mut mut_r, -(hw - 1.8), hw - 1.8)
+            let t = 0.40
+            let x_slope = t * ex
+            let y_slope = h + rh * (1.0 - t) + 0.25
+            cm.extras[SLOT_TRIM].box_tint(xf, x_slope + 0.45, y_slope, dx, 1.50, 1.20, 1.20)
+            cm.extras[SLOT_GLASS_DARK].box_tint(xf, x_slope + 1.23, y_slope + 0.08, dx, 0.06, 0.74, 0.64)
+            cm.extras[ridge_slot].oriented_tri(xf.pt(x_slope + 1.32, y_slope + 0.60, dx - 0.72), xf.pt(x_slope + 1.32, y_slope + 0.60, dx + 0.72), xf.pt(x_slope + 0.95, y_slope + 1.02, dx), xf.dir(0.7, 0.7, 0.0), uv, uv, uv)
+            cm.extras[ridge_slot].oriented_tri(xf.pt(x_slope + 0.75, y_slope + 0.60, dx - 0.72), xf.pt(x_slope + 0.75, y_slope + 0.60, dx + 0.72), xf.pt(x_slope + 1.32, y_slope + 0.60, dx + 0.72), xf.dir(0.0, 1.0, 0.0), uv, uv, uv)
+            cm.extra_tris += 24u64 + 2u64
+            mut_dormers += 1u64
+        }
+        mut_units += 1u64 + 1u64
+    }
+    (mut_units, mut_dormers)
+}
+
+/// Flat-roof units: stair bulkhead, AC boxes, louver stack with slat stripes,
+/// vent pipes and a secondary box, all spaced inside the roof footprint.
+priv fn add_roof_units(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64, seed: u64) -> u64 {
+    let mut_r = rng_new(seed ^ 0x9A1C0FFEEu64)
+    let sx = fmax(hw - 1.7, 0.35)
+    let sz = fmax(hd - 1.6, 0.35)
+    let mut_n = 0u64
+    // bulkhead
+    let bx = rng_range(mut mut_r, -sx, sx)
+    let bz = rng_range(mut mut_r, -sz, sz)
+    cm.extras[SLOT_TRIM].box_tint(xf, bx, h + 1.25, bz, 2.6, 2.5, 2.3)
+    cm.extras[SLOT_METAL].box_tint(xf, bx, h + 2.56, bz, 2.9, 0.12, 2.6)
+    cm.extra_tris += 24u64
+    mut_n += 1u64
+    // AC boxes
+    let nac = 2u64 + (if rng_unit(mut mut_r) < 0.55 { 1u64 } else { 0u64 })
+    let ai = 0u64
+    while ai < nac {
+        let ax = rng_range(mut mut_r, -sx, sx)
+        let az = rng_range(mut mut_r, -sz, sz)
+        let s = 0.85 + 0.40 * rng_unit(mut mut_r)
+        cm.extras[SLOT_METAL].box_tint(xf, ax, h + 0.45 * s, az, 1.5 * s, 0.9 * s, 1.05 * s)
+        cm.extra_tris += 12u64
+        mut_n += 1u64
+        ai += 1u64
+    }
+    // louver stack: box with 3 horizontal slat stripes on the front
+    if rng_unit(mut mut_r) < 0.70 {
+        let lx = rng_range(mut mut_r, -sx, sx)
+        let lz = rng_range(mut mut_r, -sz, sz)
+        cm.extras[SLOT_METAL].box_tint(xf, lx, h + 0.46, lz, 1.9, 0.92, 1.15)
+        let li = 0i64
+        while li < 3i64 {
+            let yy = h + 0.46 - 0.28 + li.to_f64() * 0.26
+            cm.extras[SLOT_METAL].box_tint(xf, lx, yy, lz + 0.58, 2.0, 0.10, 0.10)
+            li += 1i64
+        }
+        cm.extra_tris += 12u64 + 36u64
+        mut_n += 1u64
+    }
+    // roof vent pipes
+    let nv = 1u64 + (if rng_unit(mut mut_r) < 0.5 { 1u64 } else { 0u64 })
+    let vi = 0u64
+    while vi < nv {
+        let vx = rng_range(mut mut_r, -sx, sx)
+        let vz = rng_range(mut mut_r, -sz, sz)
+        cm.extras[SLOT_METAL].box_tint(xf, vx, h + 0.55, vz, 0.24, 1.1, 0.24)
+        cm.extras[SLOT_METAL].box_tint(xf, vx, h + 1.12, vz, 0.38, 0.08, 0.38)
+        cm.extra_tris += 24u64
+        mut_n += 1u64
+        vi += 1u64
+    }
+    // secondary slate box
+    if rng_unit(mut mut_r) < 0.50 {
+        let sx2 = rng_range(mut mut_r, -sx, sx)
+        let sz2 = rng_range(mut mut_r, -sz, sz)
+        cm.extras[SLOT_SLATE].box_tint(xf, sx2, h + 0.36, sz2, 1.15, 0.72, 0.95)
+        cm.extra_tris += 12u64
+        mut_n += 1u64
+    }
+    mut_n
+}
+
+// ---------------------------------------------------------------- add_building
+
+/// Adds one building into the batched `CityMesh`: four fitted wall faces
+/// (upper + storefront), flat or pitched roof, and style-gated extras.
+/// Deterministic for a given `BuildingSpec` (seeded extras use `spec.seed`).
+pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
+    let sp = style_spec(spec.style)
+    let xf = xf_new(spec.x, 0.0, spec.z, spec.yaw, 1.0)
+    let hw = fmax(spec.w, 1.0) * 0.5
+    let hd = fmax(spec.d, 1.0) * 0.5
+    let h = fmax(spec.h, 2.0)
+    let style = spec.style
+    let w0 = cm.wall_tris
+    let r0 = cm.roof_tris
+    let p0 = cm.pitched_tris
+    let e0 = cm.extra_tris
+
+    // 1. walls: +Z (front), -Z, +X, -X
+    add_wall_face(mut cm, xf, -hw, hd, 1.0, 0.0, 0.0, 1.0, spec.w, h, style)
+    add_wall_face(mut cm, xf, hw, -hd, -1.0, 0.0, 0.0, -1.0, spec.w, h, style)
+    add_wall_face(mut cm, xf, hw, hd, 0.0, -1.0, 1.0, 0.0, spec.d, h, style)
+    add_wall_face(mut cm, xf, -hw, -hd, 0.0, 1.0, -1.0, 0.0, spec.d, h, style)
+
+    let fit = wall_fit(spec.w, h, sp)
+    let bay_w = spec.w / fit.bays.to_f64()
+    let ufh = fit.upper_h / fit.upper_floors.to_f64()
+    let door_x = -hw + (door_bay(style).to_f64() + 0.5) * bay_w
+    let mut_n_balc = 0u64
+    let mut_n_units = 0u64
+    let mut_n_dormers = 0u64
+
+    // 2. pavement plinth
+    if sp.plinth {
+        cm.extras[SLOT_TRIM].box_tint(xf, 0.0, 0.06, hd + 1.7, spec.w + 2.6, 0.12, 3.2)
+        cm.extra_tris += 12u64
+    }
+
+    // 3. roof
+    let want_pitched = spec.pitched && sp.pitched
+    if want_pitched {
+        let gable_slot = if style == STYLE_BRICK { SLOT_BRICK_DARK } else if style == STYLE_CIVIC { SLOT_CREAM } else { SLOT_TRIM }
+        let (units, dormers) = add_pitched_roof(mut cm, xf, hw, hd, h, style, sp.roof_extra, gable_slot, sp.dormers)
+        mut_n_units += units
+        mut_n_dormers += dormers
+    } else {
+        let uv0: [f32; 2] = [0.0f32, 0.0f32]
+        let uv1: [f32; 2] = [(spec.w / 8.0).to_f32(), (spec.d / 8.0).to_f32()]
+        cm.roofs[style].quad(
+            xf.pt(-hw, h, hd), xf.pt(hw, h, hd), xf.pt(hw, h, -hd), xf.pt(-hw, h, -hd),
+            xf.dir(0.0, 1.0, 0.0), uv0, [uv1[0], 0.0f32], uv1, [0.0f32, uv1[1]]
+        )
+        cm.roof_tris += 2u64
+        if sp.parapet_h > 0.0 { add_parapet(mut cm, xf, hw, hd, h, 0.28, sp.parapet_h) }
+        if sp.cornice_bands > 0u64 {
+            let trim_slot = if style == STYLE_CIVIC { SLOT_CREAM } else { SLOT_TRIM }
+            add_cornice(mut cm, xf, hw, hd, h, sp.cornice_out, sp.cornice_h, sp.cornice_bands, sp.dentils, trim_slot)
+        }
+        if sp.roof_units {
+            mut_n_units += add_roof_units(mut cm, xf, hw, hd, h, spec.seed)
+        }
+    }
+
+    // 4. wall extras: quoins, pilasters, sills, lintels, window surrounds
+    if sp.quoins {
+        let f = 0u64
+        while f < fit.floors {
+            let y = f.to_f64() * fit.floor_h + fit.floor_h * 0.42
+            let long = (f + hash_u(f, 1u64, spec.seed) % 2u64) % 2u64 == 0u64
+            let qw = if long { 0.66 } else { 0.42 }
+            let qw2 = if long { 0.42 } else { 0.66 }
+            let y2 = y + (if long { 0.40 } else { -0.40 })
+            cm.extras[SLOT_BRICK_DARK].box_tint(xf, -(hw - qw * 0.5 + 0.02), y, hd + 0.11, qw, 0.42, 0.22)
+            cm.extras[SLOT_BRICK_DARK].box_tint(xf, hw - qw * 0.5 + 0.02, y, hd + 0.11, qw, 0.42, 0.22)
+            cm.extras[SLOT_BRICK_DARK].box_tint(xf, -(hw - qw2 * 0.5 + 0.02), y2, hd + 0.11, qw2, 0.32, 0.20)
+            cm.extras[SLOT_BRICK_DARK].box_tint(xf, hw - qw2 * 0.5 + 0.02, y2, hd + 0.11, qw2, 0.32, 0.20)
+            cm.extra_tris += 48u64
+            f += 1u64
+        }
+    }
+    if sp.pilasters {
+        cm.extras[SLOT_CREAM].box_tint(xf, -(hw - 0.30), h * 0.5, hd + 0.13, 0.60, h, 0.26)
+        cm.extras[SLOT_CREAM].box_tint(xf, hw - 0.30, h * 0.5, hd + 0.13, 0.60, h, 0.26)
+        cm.extra_tris += 24u64
+        if style == STYLE_CIVIC {
+            let fx = bay_w * 0.5 + 0.45
+            cm.extras[SLOT_CREAM].box_tint(xf, door_x - fx, fit.storefront_h * 0.5, hd + 0.13, 0.46, fit.storefront_h, 0.24)
+            cm.extras[SLOT_CREAM].box_tint(xf, door_x + fx, fit.storefront_h * 0.5, hd + 0.13, 0.46, fit.storefront_h, 0.24)
+            cm.extra_tris += 24u64
+        }
+    }
+    if sp.sills {
+        let slot = if style == STYLE_CIVIC { SLOT_CREAM } else if style == STYLE_RENDER { SLOT_STONE_MID } else { SLOT_TRIM }
+        let k = 0u64
+        while k < fit.upper_floors {
+            let cell_base = fit.storefront_h + k.to_f64() * ufh
+            let y = cell_base + ufh * 0.19
+            let b = 0u64
+            while b < fit.bays {
+                let bx = -hw + (b.to_f64() + 0.5) * bay_w
+                cm.extras[slot].box_tint(xf, bx, y, hd + 0.11, bay_w * 0.74, 0.14, 0.26)
+                b += 1u64
+            }
+            cm.extra_tris += fit.bays * 12u64
+            k += 1u64
+        }
+        if style == STYLE_CIVIC {
+            add_ring_band(mut cm, xf, hw, hd, fit.storefront_h - 0.04, fit.storefront_h + 0.14, 0.14, SLOT_CREAM)
+        }
+    }
+    if sp.lintels {
+        let k = 0u64
+        while k < fit.upper_floors {
+            let cell_base = fit.storefront_h + k.to_f64() * ufh
+            let y = cell_base + ufh * 0.87
+            let b = 0u64
+            while b < fit.bays {
+                let bx = -hw + (b.to_f64() + 0.5) * bay_w
+                cm.extras[SLOT_TRIM].box_tint(xf, bx, y, hd + 0.11, bay_w * 0.78, 0.16, 0.22)
+                b += 1u64
+            }
+            cm.extra_tris += fit.bays * 12u64
+            k += 1u64
+        }
+    }
+    if style == STYLE_RENDER || style == STYLE_CIVIC {
+        let slot = if style == STYLE_CIVIC { SLOT_CREAM } else { SLOT_TRIM }
+        let k = 0u64
+        while k < fit.upper_floors {
+            let cell_base = fit.storefront_h + k.to_f64() * ufh
+            let y = cell_base + ufh * 0.54
+            let b = 0u64
+            while b < fit.bays {
+                let bx = -hw + (b.to_f64() + 0.5) * bay_w
+                let jx = bay_w * 0.30
+                cm.extras[slot].box_tint(xf, bx - jx, y, hd + 0.08, 0.12, ufh * 0.52, 0.10)
+                cm.extras[slot].box_tint(xf, bx + jx, y, hd + 0.08, 0.12, ufh * 0.52, 0.10)
+                b += 1u64
+            }
+            cm.extra_tris += fit.bays * 24u64
+            k += 1u64
+        }
+    }
+    if style == STYLE_CIVIC {
+        // stone base course + parapet balustrade blocks on the front
+        add_ring_band(mut cm, xf, hw, hd, 0.0, 0.55, 0.16, SLOT_CREAM)
+        if sp.parapet_h > 0.0 {
+            let n = fit.bays + 1u64
+            let k = 0u64
+            while k < n {
+                let bx = -hw + (k.to_f64() / (n - 1u64).to_f64()) * spec.w
+                cm.extras[SLOT_CREAM].box_tint(xf, bx, h + sp.parapet_h + 0.24, hd + 0.36, 0.26, 0.40, 0.26)
+                k += 1u64
+            }
+            cm.extra_tris += n * 12u64
+        }
+    }
+    if style == STYLE_GLASS {
+        // vertical mullion fins at bay boundaries + corner fins
+        let j = 1u64
+        while j < fit.bays {
+            let fx = -hw + j.to_f64() * bay_w
+            cm.extras[SLOT_METAL].box_tint(xf, fx, fit.storefront_h + fit.upper_h * 0.5, hd + 0.08, 0.10, fit.upper_h, 0.16)
+            j += 1u64
+        }
+        cm.extras[SLOT_TRIM].box_tint(xf, -(hw - 0.08), h * 0.5, hd + 0.09, 0.16, h, 0.18)
+        cm.extras[SLOT_TRIM].box_tint(xf, hw - 0.08, h * 0.5, hd + 0.09, 0.16, h, 0.18)
+        cm.extra_tris += (fit.bays - 1u64) * 12u64 + 24u64
+        // floor spandrel bands at each upper floor line + roof edge trim
+        let k = 1u64
+        while k < fit.upper_floors {
+            let y0 = fit.storefront_h + k.to_f64() * ufh - 0.07
+            add_ring_band(mut cm, xf, hw, hd, y0, y0 + 0.13, 0.09, SLOT_METAL)
+            k += 1u64
+        }
+        add_ring_band(mut cm, xf, hw, hd, h - 0.30, h - 0.08, 0.16, SLOT_TRIM)
+        // lobby door frame
+        cm.extras[SLOT_METAL].box_tint(xf, door_x - 1.45, fit.storefront_h * 0.5, hd + 0.12, 0.22, fit.storefront_h, 0.24)
+        cm.extras[SLOT_METAL].box_tint(xf, door_x + 1.45, fit.storefront_h * 0.5, hd + 0.12, 0.22, fit.storefront_h, 0.24)
+        cm.extra_tris += 24u64
+    }
+    if style == STYLE_GRID {
+        // precast vertical fins at bay boundaries + floor reveal bands
+        let j = 1u64
+        while j < fit.bays {
+            let fx = -hw + j.to_f64() * bay_w
+            cm.extras[SLOT_TRIM].box_tint(xf, fx, h * 0.5, hd + 0.10, 0.16, h, 0.20)
+            j += 1u64
+        }
+        cm.extra_tris += (fit.bays - 1u64) * 12u64
+        let k = 1u64
+        while k < fit.upper_floors {
+            let y0 = fit.storefront_h + k.to_f64() * ufh - 0.05
+            add_ring_band(mut cm, xf, hw, hd, y0, y0 + 0.10, 0.06, SLOT_TRIM)
+            k += 1u64
+        }
+    }
+    if style == STYLE_WAREHOUSE {
+        // structural columns at bay boundaries + dock canopy on posts
+        let j = 0u64
+        while j <= fit.bays {
+            let fx = -hw + j.to_f64() * bay_w
+            cm.extras[SLOT_METAL].box_tint(xf, fx, h * 0.5, hd + 0.12, 0.24, h, 0.24)
+            j += 1u64
+        }
+        cm.extra_tris += (fit.bays + 1u64) * 12u64
+        let cy = fmax(2.6, fit.storefront_h - 0.9)
+        cm.extras[SLOT_METAL].box_tint(xf, 0.0, cy, hd + 0.95, spec.w * 0.84, 0.14, 1.9)
+        cm.extras[SLOT_METAL].box_tint(xf, -hw + 1.1, cy * 0.5, hd + 1.75, 0.16, cy, 0.16)
+        cm.extras[SLOT_METAL].box_tint(xf, hw - 1.1, cy * 0.5, hd + 1.75, 0.16, cy, 0.16)
+        cm.extra_tris += 36u64
+    }
+    // rain gutter at the eave + two downspouts at the front corners
+    let g_y = if want_pitched { h - 0.30 } else { h - 0.14 }
+    cm.extras[SLOT_METAL].box_tint(xf, 0.0, g_y, hd + 0.22, spec.w - 0.3, 0.13, 0.16)
+    cm.extras[SLOT_METAL].box_tint(xf, -(hw - 0.14), h * 0.5 - 0.1, hd + 0.10, 0.11, h - 0.4, 0.11)
+    cm.extras[SLOT_METAL].box_tint(xf, hw - 0.14, h * 0.5 - 0.1, hd + 0.10, 0.11, h - 0.4, 0.11)
+    cm.extra_tris += 36u64
+
+    // 5. entrance steps
+    if sp.entrance_steps > 0u64 {
+        let n = sp.entrance_steps
+        let slot = if style == STYLE_CIVIC { SLOT_CREAM } else { SLOT_TRIM }
+        let i = 0u64
+        while i < n {
+            let rise = 0.16 * ((n - i).to_f64())
+            let ww = 2.5 + 0.28 * i.to_f64()
+            let cz = hd + 0.20 + i.to_f64() * 0.36
+            cm.extras[slot].box_tint(xf, door_x, rise * 0.5, cz, ww, rise, 0.38)
+            cm.extra_tris += 12u64
+            i += 1u64
+        }
+    }
+
+    // 6. entrance canopy
+    if sp.canopy {
+        let uv: [f32; 2] = [0.0f32, 0.0f32]
+        let cy = fit.storefront_h - 0.44
+        let cw = if style == STYLE_CIVIC { fmin(spec.w - 0.8, 4.8) } else { 2.9 }
+        let slot = if style == STYLE_GLASS || style == STYLE_CIVIC { SLOT_COPPER } else { SLOT_TRIM }
+        cm.extras[slot].box_tint(xf, door_x, cy, hd + 0.72, cw, 0.14, 1.44)
+        cm.extras[slot].box_tint(xf, door_x, cy - 0.07, hd + 1.40, cw, 0.26, 0.10)
+        cm.extra_tris += 24u64
+        if style == STYLE_CIVIC {
+            let px = cw * 0.5 - 0.35
+            let col_h = cy - 0.07
+            cm.extras[SLOT_CREAM].box_tint(xf, door_x - px, col_h * 0.5, hd + 1.18, 0.30, col_h, 0.30)
+            cm.extras[SLOT_CREAM].box_tint(xf, door_x + px, col_h * 0.5, hd + 1.18, 0.30, col_h, 0.30)
+            // portico entablature + triangular pediment over the columns
+            cm.extras[SLOT_CREAM].box_tint(xf, door_x, cy + 0.20, hd + 0.86, cw + 0.5, 0.26, 1.72)
+            cm.extras[SLOT_CREAM].oriented_tri(
+                xf.pt(door_x - cw * 0.5 - 0.1, cy + 0.33, hd + 1.72),
+                xf.pt(door_x + cw * 0.5 + 0.1, cy + 0.33, hd + 1.72),
+                xf.pt(door_x, cy + 0.92, hd + 1.72),
+                xf.dir(0.0, 0.2, 1.0), uv, uv, uv
+            )
+            cm.extra_tris += 24u64 + 12u64 + 1u64
+        }
+    }
+
+    // 7. storefront awning (grid)
+    if spec.awning && sp.awning {
+        add_awning(mut cm, xf, hw, hd, fit.storefront_h, SLOT_AWNING)
+    }
+
+    // 8. loading dock (warehouse)
+    if sp.dock {
+        cm.extras[SLOT_TRIM].box_tint(xf, 0.0, 0.18, hd + 0.95, spec.w * 0.92, 0.36, 1.7)
+        let nb = 4u64
+        let k = 0u64
+        while k < nb {
+            let bx = -spec.w * 0.42 + spec.w * 0.84 * (k.to_f64() / (nb - 1u64).to_f64())
+            cm.extras[SLOT_SAFETY_YELLOW].box_tint(xf, bx, 0.52, hd + 1.9, 0.18, 1.04, 0.18)
+            k += 1u64
+        }
+        cm.extra_tris += 12u64 + nb * 12u64
+    }
+
+    // 9. balconies (residential)
+    if spec.balconies && sp.balconies {
+        let mut_r = rng_new(spec.seed ^ 0xBA1C0A1u64)
+        let f = 0u64
+        while f < fit.upper_floors {
+            let yb = fit.storefront_h + f.to_f64() * ufh + 0.05
+            let nb = if rng_unit(mut mut_r) < 0.55 { 2u64 } else { 1u64 }
+            let bi0 = (rng_unit(mut mut_r) * fit.bays.to_f64()).to_u64() % fit.bays
+            let bx0 = -hw + (bi0.to_f64() + 0.5) * bay_w
+            add_balcony(mut cm, xf, bx0, yb, hd, fmin(1.92, bay_w - 0.35))
+            mut_n_balc += 1u64
+            if nb > 1u64 && fit.bays > 1u64 {
+                let off = 1u64 + ((rng_unit(mut mut_r) * (fit.bays - 1u64).to_f64()).to_u64() % (fit.bays - 1u64))
+                let bi1 = (bi0 + off) % fit.bays
+                let bx1 = -hw + (bi1.to_f64() + 0.5) * bay_w
+                add_balcony(mut cm, xf, bx1, yb, hd, fmin(1.92, bay_w - 0.35))
+                mut_n_balc += 1u64
+            }
+            f += 1u64
+        }
+    }
+
+    cm.n_buildings += 1u64
+    let wt = cm.wall_tris - w0
+    let rt = cm.roof_tris - r0
+    let pt = cm.pitched_tris - p0
+    let et = cm.extra_tris - e0
+    BuildingStats {
+        wall_tris: wt
+        roof_tris: rt
+        pitched_tris: pt
+        extra_tris: et
+        total_tris: wt + rt + pt + et
+        bays: fit.bays
+        floors: fit.floors
+        balconies: mut_n_balc
+        roof_units: mut_n_units
+        dormers: mut_n_dormers
+    }
+}

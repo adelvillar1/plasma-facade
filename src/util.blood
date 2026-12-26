@@ -1,0 +1,494 @@
+/// Shared pure pixel/mesh primitives for `facade` (colour, splitmix64 RNG,
+/// hash/noise, RGBA8 texture buffer drawing, flat-shaded mesh builders with
+/// outward-oriented winding, and local frame transforms).
+namespace facade
+
+// ---------------------------------------------------------------- math
+
+pub const TAU: f64 = 6.283185307179586
+pub const PI: f64 = 3.141592653589793
+
+pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn clamp01(x: f64) -> f64 { clamp(x, 0.0, 1.0) }
+pub fn clampi(x: i64, lo: i64, hi: i64) -> i64 { if x < lo { lo } else if x > hi { hi } else { x } }
+pub fn fmax(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+pub fn fmin(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+pub fn mixf(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+
+pub fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
+    if e1 <= e0 {
+        if x >= e1 { 1.0 } else { 0.0 }
+    } else {
+        let t = clamp01((x - e0) / (e1 - e0))
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+// ---------------------------------------------------------------- colour
+
+/// Display-referred sRGB channel (0..1) -> linear light (IEC 61966-2-1).
+pub fn srgb_to_linear(c: f64) -> f64 {
+    let x = clamp(c, 0.0, 1.0)
+    if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }
+}
+
+/// Linear light -> display-referred sRGB channel (clamped 0..1).
+pub fn linear_to_srgb(v: f64) -> f64 {
+    let c = clamp(v, 0.0, 1.0)
+    if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f64.pow(c, 1.0 / 2.4) - 0.055 }
+}
+
+/// Clamped rounded byte from a 0..1 channel (NaN -> 0).
+pub fn byte_from_unit(v: f64) -> u8 {
+    if v != v { return 0u8 }
+    let s = std.f64.round(v * 255.0)
+    if s <= 0.0 { 0u8 } else if s >= 255.0 { 255u8 } else { s.to_u8() }
+}
+
+priv fn hex_nibble(c: u8) -> f64 {
+    if c >= 48u8 && c <= 57u8 { (c - 48u8).to_f64() }
+    else if c >= 97u8 && c <= 102u8 { (c - 97u8 + 10u8).to_f64() }
+    else if c >= 65u8 && c <= 70u8 { (c - 65u8 + 10u8).to_f64() }
+    else { 0.0 }
+}
+
+/// Parses "#rrggbb" into display sRGB 0..1 channels.
+pub fn hex_rgb(hex: str) -> [f64; 3] {
+    let b = std.bytes.of_str(hex)
+    let r = hex_nibble(b[1]) * 16.0 + hex_nibble(b[2])
+    let g = hex_nibble(b[3]) * 16.0 + hex_nibble(b[4])
+    let bl = hex_nibble(b[5]) * 16.0 + hex_nibble(b[6])
+    [r / 255.0, g / 255.0, bl / 255.0]
+}
+
+/// Parses "#rrggbb" into linear-light 0..1 channels.
+pub fn hex_linear(hex: str) -> [f64; 3] {
+    let c = hex_rgb(hex)
+    [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2])]
+}
+
+/// "#rrggbb" -> linear [f32; 3] tint for a renderer's tint uniform.
+pub fn hex3_f32(hex: str) -> [f32; 3] {
+    let c = hex_linear(hex)
+    [c[0].to_f32(), c[1].to_f32(), c[2].to_f32()]
+}
+
+/// Rounds display sRGB components (0..255 nominal) into bytes.
+pub fn rgb_u8(r: f64, g: f64, b: f64) -> [u8; 3] {
+    [byte_from_unit(r / 255.0), byte_from_unit(g / 255.0), byte_from_unit(b / 255.0)]
+}
+
+// ---------------------------------------------------------------- RNG / hash
+
+/// splitmix64 deterministic generator (state is a plain u64; `mut` receiver
+/// updates the caller's binding).
+@derive(Copy, Eq)
+pub struct Rng {
+    pub state: u64
+}
+
+pub fn rng_new(seed: u64) -> Rng { Rng { state: seed } }
+
+pub fn rng_next(mut r: Rng) -> u64 {
+    r.state = r.state.wrapping_add(0x9E3779B97F4A7C15u64)
+    let z = r.state
+    let z1 = (z ^ (z >> 30u64)).wrapping_mul(0xBF58476D1CE4E5B9u64)
+    let z2 = (z1 ^ (z1 >> 27u64)).wrapping_mul(0x94D049BB133111EBu64)
+    z2 ^ (z2 >> 31u64)
+}
+
+pub fn rng_unit(mut r: Rng) -> f64 {
+    (rng_next(mut r) >> 11u64).to_f64() * (1.0 / 9007199254740992.0)
+}
+
+pub fn rng_range(mut r: Rng, lo: f64, hi: f64) -> f64 {
+    lo + (hi - lo) * rng_unit(mut r)
+}
+
+/// Deterministic integer hash of three u64 lanes (splitmix64).
+pub fn hash_u(a: u64, b: u64, c: u64) -> u64 {
+    let mut_x = a.wrapping_mul(0x9E3779B97F4A7C15u64)
+        ^ b.wrapping_mul(0xC2B2AE3D27D4EB4Fu64)
+        ^ c.wrapping_mul(0x165667B19E3779F9u64)
+    let x1 = (mut_x ^ (mut_x >> 30u64)).wrapping_mul(0xBF58476D1CE4E5B9u64)
+    let x2 = (x1 ^ (x1 >> 27u64)).wrapping_mul(0x94D049BB133111EBu64)
+    x2 ^ (x2 >> 31u64)
+}
+
+/// Hash of three u64 lanes mapped to [0, 1).
+pub fn hash_unit(a: u64, b: u64, c: u64) -> f64 {
+    (hash_u(a, b, c) >> 11u64).to_f64() * (1.0 / 9007199254740992.0)
+}
+
+priv fn hash2i(x: i64, y: i64, seed: u64) -> f64 {
+    let xi = (x.to_u64().wrapping_mul(0x9E3779B97F4A7C15u64))
+    let yi = (y.to_u64().wrapping_mul(0xC2B2AE3D27D4EB4Fu64))
+    hash_unit(xi, yi, seed)
+}
+
+/// 2D value noise on an integer lattice (`[0,1]`), smoothstep interpolated.
+pub fn value_noise2(x: f64, y: f64, seed: u64) -> f64 {
+    let xi = std.f64.floor(x).to_i64()
+    let yi = std.f64.floor(y).to_i64()
+    let xf = x - xi.to_f64()
+    let yf = y - yi.to_f64()
+    let u = xf * xf * (3.0 - 2.0 * xf)
+    let v = yf * yf * (3.0 - 2.0 * yf)
+    let a = hash2i(xi, yi, seed)
+    let b = hash2i(xi + 1i64, yi, seed)
+    let c = hash2i(xi, yi + 1i64, seed)
+    let d = hash2i(xi + 1i64, yi + 1i64, seed)
+    let top = a + (b - a) * u
+    let bot = c + (d - c) * u
+    top + (bot - top) * v
+}
+
+priv fn wrap_i(n: i64, per: i64) -> i64 {
+    (((n % per) + per) % per)
+}
+
+/// Periodic 2D value noise (`[0,1]`): repeats every `per` lattice cells in
+/// both axes, so texture noise wraps seamlessly when `x, y` span `per`.
+pub fn periodic_noise2(x: f64, y: f64, per: i64, seed: u64) -> f64 {
+    let p = if per < 1i64 { 1i64 } else { per }
+    let xi = std.f64.floor(x).to_i64()
+    let yi = std.f64.floor(y).to_i64()
+    let xf = x - xi.to_f64()
+    let yf = y - yi.to_f64()
+    let u = xf * xf * (3.0 - 2.0 * xf)
+    let v = yf * yf * (3.0 - 2.0 * yf)
+    let x0 = wrap_i(xi, p)
+    let x1 = wrap_i(xi + 1i64, p)
+    let y0 = wrap_i(yi, p)
+    let y1 = wrap_i(yi + 1i64, p)
+    let a = hash2i(x0, y0, seed)
+    let b = hash2i(x1, y0, seed)
+    let c = hash2i(x0, y1, seed)
+    let d = hash2i(x1, y1, seed)
+    let top = a + (b - a) * u
+    let bot = c + (d - c) * u
+    top + (bot - top) * v
+}
+
+/// Periodic 2D value noise with independent lattice periods `(fx, fy)` on
+/// normalized coordinates `x, y in [0, 1)`: samples `(x*fx, y*fy)` on a
+/// lattice that wraps modulo `fx` in x and `fy` in y, so it tiles seamlessly.
+pub fn periodic_noise_xy(x: f64, y: f64, fx: i64, fy: i64, seed: u64) -> f64 {
+    let px = if fx < 1i64 { 1i64 } else { fx }
+    let py = if fy < 1i64 { 1i64 } else { fy }
+    let gx = x * px.to_f64()
+    let gy = y * py.to_f64()
+    let xi = std.f64.floor(gx).to_i64()
+    let yi = std.f64.floor(gy).to_i64()
+    let xf = gx - xi.to_f64()
+    let yf = gy - yi.to_f64()
+    let u = xf * xf * (3.0 - 2.0 * xf)
+    let v = yf * yf * (3.0 - 2.0 * yf)
+    let x0 = wrap_i(xi, px)
+    let x1 = wrap_i(xi + 1i64, px)
+    let y0 = wrap_i(yi, py)
+    let y1 = wrap_i(yi + 1i64, py)
+    let a = hash2i(x0, y0, seed)
+    let b = hash2i(x1, y0, seed)
+    let c = hash2i(x0, y1, seed)
+    let d = hash2i(x1, y1, seed)
+    let top = a + (b - a) * u
+    let bot = c + (d - c) * u
+    top + (bot - top) * v
+}
+
+// ---------------------------------------------------------------- textures
+
+/// Raw RGBA8 texture bytes (row-major, top-left origin) + dimensions.
+pub struct TexRgba {
+    pub w: u64
+    pub h: u64
+    pub rgba: Vec<u8>
+}
+
+pub fn tex_new(w: u64, h: u64) -> TexRgba {
+    let rgba = Vec.with_capacity<u8>(w * h * 4u64)
+    let n = w * h
+    let i = 0u64
+    while i < n {
+        rgba.push(0u8)
+        rgba.push(0u8)
+        rgba.push(0u8)
+        rgba.push(255u8)
+        i += 1u64
+    }
+    TexRgba { w: w, h: h, rgba: rgba }
+}
+
+/// Full RGBA byte count of a texture (`w * h * 4`).
+pub fn rgba_len(t: TexRgba) -> u64 { t.rgba.len() }
+
+/// One RGBA pixel; out-of-bounds reads return [0, 0, 0, 255].
+pub fn rgba_at(t: TexRgba, x: u64, y: u64) -> [u8; 4] {
+    if x >= t.w || y >= t.h { return [0u8, 0u8, 0u8, 255u8] }
+    let at = (y * t.w + x) * 4u64
+    [t.rgba[at], t.rgba[at + 1u64], t.rgba[at + 2u64], t.rgba[at + 3u64]]
+}
+
+pub fn tex_set(mut t: TexRgba, x: u64, y: u64, c: [u8; 3]) -> () {
+    if x >= t.w || y >= t.h { return }
+    let at = (y * t.w + x) * 4u64
+    t.rgba[at] = c[0]
+    t.rgba[at + 1u64] = c[1]
+    t.rgba[at + 2u64] = c[2]
+    t.rgba[at + 3u64] = 255u8
+}
+
+pub fn tex_get(t: TexRgba, x: u64, y: u64) -> [u8; 3] {
+    if x >= t.w || y >= t.h { return [0u8, 0u8, 0u8] }
+    let at = (y * t.w + x) * 4u64
+    [t.rgba[at], t.rgba[at + 1u64], t.rgba[at + 2u64]]
+}
+
+/// Clipped half-open pixel rectangle fill `[x0,x1) x [y0,y1)`.
+pub fn fill_rect(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, c: [u8; 3]) -> () {
+    let ci = clampi(x0, 0i64, t.w.to_i64())
+    let cj = clampi(x1, 0i64, t.w.to_i64())
+    let ri = clampi(y0, 0i64, t.h.to_i64())
+    let rj = clampi(y1, 0i64, t.h.to_i64())
+    let y = ri
+    while y < rj {
+        let x = ci
+        while x < cj {
+            let at = ((y.to_u64()) * t.w + x.to_u64()) * 4u64
+            t.rgba[at] = c[0]
+            t.rgba[at + 1u64] = c[1]
+            t.rgba[at + 2u64] = c[2]
+            t.rgba[at + 3u64] = 255u8
+            x += 1i64
+        }
+        y += 1i64
+    }
+}
+
+/// Fill `[x0,x1) x [y0,y1)` with `col` multiplied by scalar `k`.
+pub fn fill_rect_mul(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, col: [u8; 3], k: f64) -> () {
+    fill_rect(mut t, x0, y0, x1, y1, rgb_u8(col[0].to_f64() * k, col[1].to_f64() * k, col[2].to_f64() * k))
+}
+
+/// Vertical gradient fill inside `[x0,x1) x [y0,y1)`: `top` at y0 -> `bot` at y1.
+pub fn fill_glass_v(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, top: [u8; 3], bot: [u8; 3]) -> () {
+    let ci = clampi(x0, 0i64, t.w.to_i64())
+    let cj = clampi(x1, 0i64, t.w.to_i64())
+    let ri = clampi(y0, 0i64, t.h.to_i64())
+    let rj = clampi(y1, 0i64, t.h.to_i64())
+    let span = (y1 - y0).to_f64()
+    let y = ri
+    while y < rj {
+        let k = if span > 0.0 { (y - y0).to_f64() / span } else { 0.0 }
+        let c = [
+            byte_from_unit(mixf(top[0].to_f64(), bot[0].to_f64(), k) / 255.0),
+            byte_from_unit(mixf(top[1].to_f64(), bot[1].to_f64(), k) / 255.0),
+            byte_from_unit(mixf(top[2].to_f64(), bot[2].to_f64(), k) / 255.0)
+        ]
+        let x = ci
+        while x < cj {
+            let at = ((y.to_u64()) * t.w + x.to_u64()) * 4u64
+            t.rgba[at] = c[0]
+            t.rgba[at + 1u64] = c[1]
+            t.rgba[at + 2u64] = c[2]
+            t.rgba[at + 3u64] = 255u8
+            x += 1i64
+        }
+        y += 1i64
+    }
+}
+
+/// Alpha-blend a colour over `[x0,x1) x [y0,y1)` (`a` in 0..1).
+pub fn blend_rect(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, c: [u8; 3], a: f64) -> () {
+    let ci = clampi(x0, 0i64, t.w.to_i64())
+    let cj = clampi(x1, 0i64, t.w.to_i64())
+    let ri = clampi(y0, 0i64, t.h.to_i64())
+    let rj = clampi(y1, 0i64, t.h.to_i64())
+    let y = ri
+    while y < rj {
+        let x = ci
+        while x < cj {
+            let at = ((y.to_u64()) * t.w + x.to_u64()) * 4u64
+            let r = t.rgba[at].to_f64() + (c[0].to_f64() - t.rgba[at].to_f64()) * a
+            let g = t.rgba[at + 1u64].to_f64() + (c[1].to_f64() - t.rgba[at + 1u64].to_f64()) * a
+            let b = t.rgba[at + 2u64].to_f64() + (c[2].to_f64() - t.rgba[at + 2u64].to_f64()) * a
+            t.rgba[at] = byte_from_unit(r / 255.0)
+            t.rgba[at + 1u64] = byte_from_unit(g / 255.0)
+            t.rgba[at + 2u64] = byte_from_unit(b / 255.0)
+            t.rgba[at + 3u64] = 255u8
+            x += 1i64
+        }
+        y += 1i64
+    }
+}
+
+// ---------------------------------------------------------------- meshes
+
+/// Packed triangle mesh buffers (positions/normals/uvs float triples/pairs,
+/// u32 indices) for a flat-shaded opaque mesh.
+pub struct MeshBuf {
+    pub positions: Vec<f32>
+    pub normals: Vec<f32>
+    pub uvs: Vec<f32>
+    pub indices: Vec<u32>
+}
+
+pub fn mesh_new() -> MeshBuf {
+    MeshBuf {
+        positions: Vec.with_capacity<f32>(0u64)
+        normals: Vec.with_capacity<f32>(0u64)
+        uvs: Vec.with_capacity<f32>(0u64)
+        indices: Vec.with_capacity<u32>(0u64)
+    }
+}
+
+/// Triangle count of a mesh buffer.
+pub fn mesh_tris(m: MeshBuf) -> u64 { m.indices.len() / 3u64 }
+
+pub fn MeshBuf.vertex(
+    mut m: MeshBuf,
+    x: f32, y: f32, z: f32,
+    nx: f32, ny: f32, nz: f32,
+    u: f32, v: f32
+) -> u32 {
+    let i = (m.positions.len() / 3u64).to_u32()
+    m.positions.push(x)
+    m.positions.push(y)
+    m.positions.push(z)
+    m.normals.push(nx)
+    m.normals.push(ny)
+    m.normals.push(nz)
+    m.uvs.push(u)
+    m.uvs.push(v)
+    i
+}
+
+pub fn MeshBuf.flat_tri(
+    mut m: MeshBuf,
+    a: geom.Vec3, b: geom.Vec3, c: geom.Vec3,
+    n: geom.Vec3,
+    ua: [f32; 2], ub: [f32; 2], uc: [f32; 2]
+) -> () {
+    let ia = m.vertex(a.x.to_f32(), a.y.to_f32(), a.z.to_f32(), n.x.to_f32(), n.y.to_f32(), n.z.to_f32(), ua[0], ua[1])
+    let ib = m.vertex(b.x.to_f32(), b.y.to_f32(), b.z.to_f32(), n.x.to_f32(), n.y.to_f32(), n.z.to_f32(), ub[0], ub[1])
+    let ic = m.vertex(c.x.to_f32(), c.y.to_f32(), c.z.to_f32(), n.x.to_f32(), n.y.to_f32(), n.z.to_f32(), uc[0], uc[1])
+    m.indices.push(ia)
+    m.indices.push(ib)
+    m.indices.push(ic)
+}
+
+/// Flat triangle with winding and geometric normal forced to agree with
+/// `desired` (the unit normal comes from the winding's cross product).
+pub fn MeshBuf.oriented_tri(
+    mut m: MeshBuf,
+    a: geom.Vec3, b: geom.Vec3, c: geom.Vec3,
+    desired: geom.Vec3,
+    ua: [f32; 2], ub: [f32; 2], uc: [f32; 2]
+) -> () {
+    let n0 = b.sub(a).cross(c.sub(a))
+    let mut_b = b
+    let mut_c = c
+    let mut_ub = ub
+    let mut_uc = uc
+    let mut_n = n0
+    if n0.dot(desired) < 0.0 {
+        mut_b = c
+        mut_c = b
+        mut_ub = uc
+        mut_uc = ub
+        mut_n = n0.scale(-1.0)
+    }
+    let len = std.f64.sqrt(mut_n.x * mut_n.x + mut_n.y * mut_n.y + mut_n.z * mut_n.z)
+    let n = if len > 1.0e-12 { mut_n.scale(1.0 / len) } else { desired }
+    m.flat_tri(a, mut_b, mut_c, n, ua, mut_ub, mut_uc)
+}
+
+/// Quad `p0,p1,p2,p3` around the perimeter as two triangles with per-corner
+/// UVs, oriented toward `desired`.
+pub fn MeshBuf.quad(
+    mut m: MeshBuf,
+    p0: geom.Vec3, p1: geom.Vec3, p2: geom.Vec3, p3: geom.Vec3,
+    desired: geom.Vec3,
+    u0: [f32; 2], u1: [f32; 2], u2: [f32; 2], u3: [f32; 2]
+) -> () {
+    m.oriented_tri(p0, p1, p2, desired, u0, u1, u2)
+    m.oriented_tri(p0, p2, p3, desired, u0, u2, u3)
+}
+
+pub fn MeshBuf.quad_uv0(
+    mut m: MeshBuf,
+    p0: geom.Vec3, p1: geom.Vec3, p2: geom.Vec3, p3: geom.Vec3,
+    desired: geom.Vec3
+) -> () {
+    let uv: [f32; 2] = [0.0f32, 0.0f32]
+    m.quad(p0, p1, p2, p3, desired, uv, uv, uv, uv)
+}
+
+/// Local frame: yaw rotation + translation (+ uniform scale) used to place
+/// building geometry.
+@derive(Copy)
+pub struct Xf {
+    pub c: f64
+    pub s: f64
+    pub tx: f64
+    pub ty: f64
+    pub tz: f64
+    pub scale: f64
+}
+
+pub fn xf_new(x: f64, y: f64, z: f64, yaw: f64, scale: f64) -> Xf {
+    Xf { c: std.f64.cos(yaw), s: std.f64.sin(yaw), tx: x, ty: y, tz: z, scale: scale }
+}
+
+pub fn Xf.pt(x: Xf, lx: f64, ly: f64, lz: f64) -> geom.Vec3 {
+    let sx = lx * x.scale
+    let sy = ly * x.scale
+    let sz = lz * x.scale
+    geom.Vec3.new(x.c * sx + x.s * sz + x.tx, sy + x.ty, -x.s * sx + x.c * sz + x.tz)
+}
+
+pub fn Xf.dir(x: Xf, lx: f64, ly: f64, lz: f64) -> geom.Vec3 {
+    geom.Vec3.new(x.c * lx + x.s * lz, ly, -x.s * lx + x.c * lz)
+}
+
+/// Adds an axis-aligned box (local frame, centre + full extents) as 12 flat
+/// tris with UV [0,0] into tint-only mesh `m`.
+pub fn MeshBuf.box_tint(
+    mut m: MeshBuf,
+    xf: Xf,
+    cx: f64, cy: f64, cz: f64,
+    sx: f64, sy: f64, sz: f64
+) -> () {
+    let hx = sx * 0.5
+    let hy = sy * 0.5
+    let hz = sz * 0.5
+    let x0 = cx - hx
+    let x1 = cx + hx
+    let y0 = cy - hy
+    let y1 = cy + hy
+    let z0 = cz - hz
+    let z1 = cz + hz
+    let uv: [f32; 2] = [0.0f32, 0.0f32]
+    let c000 = xf.pt(x0, y0, z0)
+    let c100 = xf.pt(x1, y0, z0)
+    let c110 = xf.pt(x1, y1, z0)
+    let c010 = xf.pt(x0, y1, z0)
+    let c001 = xf.pt(x0, y0, z1)
+    let c101 = xf.pt(x1, y0, z1)
+    let c111 = xf.pt(x1, y1, z1)
+    let c011 = xf.pt(x0, y1, z1)
+    let ex = xf.dir(1.0, 0.0, 0.0)
+    let ey = xf.dir(0.0, 1.0, 0.0)
+    let ez = xf.dir(0.0, 0.0, 1.0)
+    // +Z, -Z, +X, -X, +Y, -Y
+    m.quad(c001, c101, c111, c011, ez, uv, uv, uv, uv)
+    m.quad(c000, c010, c110, c100, ez.scale(-1.0), uv, uv, uv, uv)
+    m.quad(c100, c110, c111, c101, ex, uv, uv, uv, uv)
+    m.quad(c000, c001, c011, c010, ex.scale(-1.0), uv, uv, uv, uv)
+    m.quad(c011, c111, c110, c010, ey, uv, uv, uv, uv)
+    m.quad(c000, c100, c101, c001, ey.scale(-1.0), uv, uv, uv, uv)
+}

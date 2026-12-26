@@ -1,0 +1,399 @@
+/// Style table, tint-slot palette and building input records for `facade`.
+namespace facade
+
+// ---------------------------------------------------------------- style ids
+
+pub const STYLE_BRICK: u64 = 0
+pub const STYLE_RENDER: u64 = 1
+pub const STYLE_GLASS: u64 = 2
+pub const STYLE_GRID: u64 = 3
+pub const STYLE_WAREHOUSE: u64 = 4
+pub const STYLE_CIVIC: u64 = 5
+pub const STYLE_COUNT: u64 = 6
+
+/// Recommended number of albedo variants per style (0..VARIANTS-1).
+pub const VARIANTS: u64 = 4
+
+// ---------------------------------------------------------------- tile layout
+
+/// Wall albedo / emissive tile edge (4 bays x 4 upper floors, 128 px cells).
+pub const TILE_W: u64 = 512
+pub const TILE_H: u64 = 512
+pub const TILE_COLS: u64 = 4
+pub const TILE_ROWS: u64 = 4
+pub const CELL: u64 = 128
+
+/// Storefront strip (4 bays x 1 ground floor, 64 px bays).
+pub const STRIP_W: u64 = 256
+pub const STRIP_H: u64 = 128
+pub const STRIP_BAYS: u64 = 4
+
+/// Roof material tiles (flat gravel and pitched shingle/slate).
+pub const ROOF_W: u64 = 256
+pub const ROOF_H: u64 = 256
+
+// ---------------------------------------------------------------- tint slots
+
+/// Extras tint-slot count (documented slot table in README).
+pub const EXTRA_SLOTS: u64 = 12
+pub const SLOT_TRIM: u64 = 0
+pub const SLOT_METAL: u64 = 1
+pub const SLOT_TERRACOTTA: u64 = 2
+pub const SLOT_SLATE: u64 = 3
+pub const SLOT_AWNING: u64 = 4
+pub const SLOT_CREAM: u64 = 5
+pub const SLOT_BRICK_DARK: u64 = 6
+pub const SLOT_WOOD: u64 = 7
+pub const SLOT_GLASS_DARK: u64 = 8
+pub const SLOT_COPPER: u64 = 9
+pub const SLOT_STONE_MID: u64 = 10
+pub const SLOT_SAFETY_YELLOW: u64 = 11
+
+/// Maps a style name ("brick", "render", "glass", "grid", "warehouse",
+/// "civic"; case-sensitive) to its style id; unknown names map to `STYLE_BRICK`.
+pub fn style_id(name: str) -> u64 {
+    if name == "brick" { STYLE_BRICK }
+    else if name == "render" { STYLE_RENDER }
+    else if name == "glass" { STYLE_GLASS }
+    else if name == "grid" { STYLE_GRID }
+    else if name == "warehouse" { STYLE_WAREHOUSE }
+    else if name == "civic" { STYLE_CIVIC }
+    else { STYLE_BRICK }
+}
+
+/// Canonical lowercase style name; out-of-range ids clamp to "civic".
+pub fn style_name(style: u64) -> str {
+    if style == STYLE_BRICK { "brick" }
+    else if style == STYLE_RENDER { "render" }
+    else if style == STYLE_GLASS { "glass" }
+    else if style == STYLE_GRID { "grid" }
+    else if style == STYLE_WAREHOUSE { "warehouse" }
+    else { "civic" }
+}
+
+/// Per-style layout metrics, palette, window proportions, emissive density
+/// and 3D-extras policy.
+pub struct StyleSpec {
+    pub id: u64
+    /// Target bay width in metres (wall_fit rounds bays to whole bays).
+    pub bay_m: f64
+    /// Target floor-to-floor height in metres (wall_fit rounds floors).
+    pub floor_m: f64
+    /// Ground-floor storefront band height as a multiple of the upper floor
+    /// height (capped at 72% of total height).
+    pub ground_scale: f64
+    /// Parapet height above the roof plane (0 = no parapet).
+    pub parapet_h: f64
+    /// Stepped cornice band count (0 none, 1 single, 3 stepped).
+    pub cornice_bands: u64
+    /// Cornice protrusion of the widest band (m).
+    pub cornice_out: f64
+    /// Cornice total height (m).
+    pub cornice_h: f64
+    /// Dentil row under the cornice.
+    pub dentils: bool
+    /// Alternating corner quoin blocks on the front corners (brick).
+    pub quoins: bool
+    /// Full-height front corner pilasters (civic).
+    pub pilasters: bool
+    /// Ring sill bands at every upper floor line.
+    pub sills: bool
+    /// Ring lintel bands over every window row.
+    pub lintels: bool
+    /// Balcony slabs + open railings on the front face.
+    pub balconies: bool
+    /// Pitched gabled roof on top of the box (ridge along the long side).
+    pub pitched: bool
+    /// Dormers on the pitched roof front slope.
+    pub dormers: bool
+    /// Sloped awning over the storefront.
+    pub awning: bool
+    /// Ground-floor storefront strip instead of continuing the wall tile.
+    pub storefront: bool
+    /// Pavement plinth in front of the facade.
+    pub plinth: bool
+    /// Roof units (bulkhead, AC boxes, louvers, vents, chimneys).
+    pub roof_units: bool
+    /// Entrance step boxes in front of the door bay.
+    pub entrance_steps: u64
+    /// Canopy slab over the entrance (columns for civic).
+    pub canopy: bool
+    /// Loading dock platform + bollards (warehouse).
+    pub dock: bool
+    /// Glazing width as a fraction of one bay cell.
+    pub win_w: f64
+    /// Glazing height as a fraction of one floor cell.
+    pub win_h: f64
+    /// Base fraction of upper-floor windows lit (room-grouped, row-weighted).
+    pub lit_fraction: f64
+    /// Extra tint slot for ridge caps / roof trim.
+    pub roof_extra: u64
+    /// Approximate average wall albedo in linear light.
+    pub wall_tone: [f32; 3]
+    /// Roof tint in linear light.
+    pub roof_tone: [f32; 3]
+    /// Sign / awning accent tint in linear light.
+    pub accent_tone: [f32; 3]
+}
+
+pub fn style_spec(style: u64) -> StyleSpec {
+    if style == STYLE_BRICK {
+        StyleSpec {
+            id: STYLE_BRICK
+            bay_m: 3.6
+            floor_m: 3.0
+            ground_scale: 1.05
+            parapet_h: 0.0
+            cornice_bands: 0u64
+            cornice_out: 0.0
+            cornice_h: 0.0
+            dentils: false
+            quoins: true
+            pilasters: false
+            sills: true
+            lintels: true
+            balconies: true
+            pitched: true
+            dormers: true
+            awning: false
+            storefront: true
+            plinth: true
+            roof_units: true
+            entrance_steps: 2u64
+            canopy: false
+            dock: false
+            win_w: 0.50
+            win_h: 0.516
+            lit_fraction: 0.46
+            roof_extra: SLOT_TERRACOTTA
+            wall_tone: [0.26f32, 0.08f32, 0.045f32]
+            roof_tone: [0.42f32, 0.25f32, 0.20f32]
+            accent_tone: [0.24f32, 0.05f32, 0.035f32]
+        }
+    } else if style == STYLE_RENDER {
+        StyleSpec {
+            id: STYLE_RENDER
+            bay_m: 3.4
+            floor_m: 3.0
+            ground_scale: 1.05
+            parapet_h: 0.90
+            cornice_bands: 0u64
+            cornice_out: 0.0
+            cornice_h: 0.0
+            dentils: false
+            quoins: false
+            pilasters: false
+            sills: true
+            lintels: false
+            balconies: true
+            pitched: false
+            dormers: false
+            awning: false
+            storefront: true
+            plinth: true
+            roof_units: true
+            entrance_steps: 2u64
+            canopy: true
+            dock: false
+            win_w: 0.438
+            win_h: 0.50
+            lit_fraction: 0.48
+            roof_extra: SLOT_SLATE
+            wall_tone: [0.60f32, 0.55f32, 0.47f32]
+            roof_tone: [0.40f32, 0.40f32, 0.42f32]
+            accent_tone: [0.08f32, 0.10f32, 0.08f32]
+        }
+    } else if style == STYLE_GLASS {
+        StyleSpec {
+            id: STYLE_GLASS
+            bay_m: 2.4
+            floor_m: 3.6
+            ground_scale: 1.55
+            parapet_h: 1.00
+            cornice_bands: 0u64
+            cornice_out: 0.0
+            cornice_h: 0.0
+            dentils: false
+            quoins: false
+            pilasters: false
+            sills: false
+            lintels: false
+            balconies: false
+            pitched: false
+            dormers: false
+            awning: false
+            storefront: true
+            plinth: true
+            roof_units: true
+            entrance_steps: 0u64
+            canopy: true
+            dock: false
+            win_w: 0.938
+            win_h: 0.656
+            lit_fraction: 0.58
+            roof_extra: SLOT_SLATE
+            wall_tone: [0.06f32, 0.10f32, 0.15f32]
+            roof_tone: [0.34f32, 0.36f32, 0.40f32]
+            accent_tone: [0.12f32, 0.11f32, 0.07f32]
+        }
+    } else if style == STYLE_GRID {
+        StyleSpec {
+            id: STYLE_GRID
+            bay_m: 3.2
+            floor_m: 3.4
+            ground_scale: 1.30
+            parapet_h: 0.95
+            cornice_bands: 1u64
+            cornice_out: 0.32
+            cornice_h: 0.38
+            dentils: true
+            quoins: false
+            pilasters: false
+            sills: false
+            lintels: false
+            balconies: false
+            pitched: false
+            dormers: false
+            awning: true
+            storefront: true
+            plinth: true
+            roof_units: true
+            entrance_steps: 1u64
+            canopy: false
+            dock: false
+            win_w: 0.563
+            win_h: 0.469
+            lit_fraction: 0.42
+            roof_extra: SLOT_SLATE
+            wall_tone: [0.33f32, 0.30f32, 0.25f32]
+            roof_tone: [0.44f32, 0.42f32, 0.40f32]
+            accent_tone: [0.32f32, 0.27f32, 0.10f32]
+        }
+    } else if style == STYLE_WAREHOUSE {
+        StyleSpec {
+            id: STYLE_WAREHOUSE
+            bay_m: 4.6
+            floor_m: 5.0
+            ground_scale: 1.25
+            parapet_h: 0.0
+            cornice_bands: 0u64
+            cornice_out: 0.0
+            cornice_h: 0.0
+            dentils: false
+            quoins: false
+            pilasters: false
+            sills: false
+            lintels: false
+            balconies: false
+            pitched: true
+            dormers: false
+            awning: false
+            storefront: true
+            plinth: true
+            roof_units: true
+            entrance_steps: 0u64
+            canopy: false
+            dock: true
+            win_w: 0.531
+            win_h: 0.281
+            lit_fraction: 0.16
+            roof_extra: SLOT_SLATE
+            wall_tone: [0.30f32, 0.33f32, 0.36f32]
+            roof_tone: [0.36f32, 0.38f32, 0.40f32]
+            accent_tone: [0.55f32, 0.40f32, 0.05f32]
+        }
+    } else {
+        StyleSpec {
+            id: STYLE_CIVIC
+            bay_m: 3.8
+            floor_m: 4.4
+            ground_scale: 1.35
+            parapet_h: 1.10
+            cornice_bands: 3u64
+            cornice_out: 0.58
+            cornice_h: 0.62
+            dentils: true
+            quoins: false
+            pilasters: true
+            sills: true
+            lintels: false
+            balconies: false
+            pitched: false
+            dormers: false
+            awning: false
+            storefront: true
+            plinth: true
+            roof_units: true
+            entrance_steps: 4u64
+            canopy: true
+            dock: false
+            win_w: 0.438
+            win_h: 0.50
+            lit_fraction: 0.38
+            roof_extra: SLOT_SLATE
+            wall_tone: [0.56f32, 0.49f32, 0.35f32]
+            roof_tone: [0.38f32, 0.38f32, 0.38f32]
+            accent_tone: [0.55f32, 0.50f32, 0.38f32]
+        }
+    }
+}
+
+/// Linear tint for an extras slot (see the slot table in the README). Out of
+/// range slots wrap modulo `EXTRA_SLOTS`.
+pub fn extra_tint(slot: u64) -> [f32; 3] {
+    let s = slot % EXTRA_SLOTS
+    if s == SLOT_TRIM { hex3_f32("#b4ada0") }
+    else if s == SLOT_METAL { hex3_f32("#3e434a") }
+    else if s == SLOT_TERRACOTTA { hex3_f32("#94482f") }
+    else if s == SLOT_SLATE { hex3_f32("#434a54") }
+    else if s == SLOT_AWNING { hex3_f32("#8a2a22") }
+    else if s == SLOT_CREAM { hex3_f32("#d6cbb4") }
+    else if s == SLOT_BRICK_DARK { hex3_f32("#7c4536") }
+    else if s == SLOT_WOOD { hex3_f32("#5c4630") }
+    else if s == SLOT_GLASS_DARK { hex3_f32("#1a2026") }
+    else if s == SLOT_COPPER { hex3_f32("#3f6b5e") }
+    else if s == SLOT_STONE_MID { hex3_f32("#8f8672") }
+    else { hex3_f32("#c9a227") }
+}
+
+/// Input record for one building placed into a `CityMesh`.
+pub struct BuildingSpec {
+    /// Footprint width along local X (front face is +Z, width `w`).
+    pub x: f64
+    pub z: f64
+    pub w: f64
+    pub d: f64
+    pub h: f64
+    /// Yaw rotation about +Y in radians.
+    pub yaw: f64
+    pub style: u64
+    pub variant: u64
+    pub seed: u64
+    /// Request a pitched roof (applies only where the style allows it).
+    pub pitched: bool
+    /// Request balconies (applies only where the style allows it).
+    pub balconies: bool
+    /// Request the storefront awning (applies only where the style allows it).
+    pub awning: bool
+}
+
+/// Convenience constructor: glazing/flag requests default to true (the style
+/// spec gates each one), yaw defaults to 0.
+pub fn building_spec(
+    x: f64, z: f64, w: f64, d: f64, h: f64, style: u64, variant: u64, seed: u64
+) -> BuildingSpec {
+    BuildingSpec {
+        x: x
+        z: z
+        w: w
+        d: d
+        h: h
+        yaw: 0.0
+        style: style
+        variant: variant
+        seed: seed
+        pitched: true
+        balconies: true
+        awning: true
+    }
+}
