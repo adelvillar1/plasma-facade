@@ -544,20 +544,32 @@ test "probes.tsv pixel probes match regenerated wall/storefront tiles" {
 
 test "brick albedo: running bond, mortar joints, per-brick tone variation, periodic base" {
     let seed = 1000u64
-    let mortar = wall_base_pixel(STYLE_BRICK, 5u64, 2u64, seed)
+    let mortar = wall_base_pixel(STYLE_BRICK, 0u64, 0u64, seed)
     let b1 = wall_base_pixel(STYLE_BRICK, 80u64, 8u64, seed)
     let b2 = wall_base_pixel(STYLE_BRICK, 180u64, 8u64, seed)
-    // mortar is pale concrete, brick is red-brown (R >> G/B)
-    assert mortar[0] > b1[0] && mortar[1] > b1[1] && mortar[2] > b1[2]
+    // mortar is grey-tan (pale in green/blue, low-contrast with the red brick)
+    assert base_luma(mortar) > base_luma(b1)
+    assert mortar[1] > b1[1] && mortar[2] > b1[2]
+    assert mortar[0] >= 110u8 && mortar[0] <= 190u8
+    assert mortar[1].to_f64() >= mortar[0].to_f64() * 0.80
+    assert mortar[0].to_f64() > mortar[2].to_f64()
     assert b1[0].to_f64() > b1[1].to_f64() * 1.5 && b1[1].to_f64() > b1[2].to_f64()
     assert b1[0] != b2[0] || b1[1] != b2[1]
-    // running bond: odd rows shift the vertical joints by half a brick (25.6 px)
-    let even_joint = wall_base_pixel(STYLE_BRICK, 0u64, 8u64, seed) // row 0: joint at x=0
-    let even_brick = wall_base_pixel(STYLE_BRICK, 80u64, 8u64, seed)
-    let odd_joint = wall_base_pixel(STYLE_BRICK, 26u64, 26u64, seed) // row 1: joint near x=26
-    let odd_brick = wall_base_pixel(STYLE_BRICK, 80u64, 26u64, seed)
-    assert even_joint[0] > even_brick[0]
-    assert odd_joint[0] > odd_brick[0]
+    // running bond: odd rows shift the vertical joints by half a brick (~9 px)
+    let mut_j0 = -1i64
+    let x0 = 0i64
+    while x0 < 40i64 {
+        if is_mortar_px(wall_base_pixel(STYLE_BRICK, x0.to_u64(), 3u64, seed)) && mut_j0 < 0i64 { mut_j0 = x0 }
+        x0 += 1i64
+    }
+    let mut_j1 = -1i64
+    let x1 = 6i64
+    while x1 < 48i64 {
+        if is_mortar_px(wall_base_pixel(STYLE_BRICK, x1.to_u64(), 10u64, seed)) && mut_j1 < 0i64 { mut_j1 = x1 }
+        x1 += 1i64
+    }
+    let mut_off = (mut_j1 - mut_j0).to_f64()
+    assert mut_off > 5.0 && mut_off < 14.0
     // many distinct brick tones across a row
     let tones = Vec.with_capacity<u64>(16u64)
     let i = 0u64
@@ -683,15 +695,16 @@ test "glass curtain wall: panel gradient, spandrel band, mullion shadow, interio
     // spandrel band below the vision glass is dark and distinct
     let spandrel = rgba_at(t, 128u64, 212u64)
     assert luma(spandrel) < luma(bottom)
-    // frame edge mullion at x=1 is bright metal; centre mullion highlight brighter than glass
-    let edge = rgba_at(t, 1u64, 60u64)
-    let mull = rgba_at(t, 124u64, 60u64)
-    let glass_adj = rgba_at(t, 116u64, 60u64)
+    // frame edge mullion at x=1 (cell 1 interior edge, clear of the tile-edge
+    // fade) is bright metal; centre mullion highlight brighter than glass
+    let edge = rgba_at(t, 257u64, 60u64)
+    let mull = rgba_at(t, 380u64, 60u64)
+    let glass_adj = rgba_at(t, 372u64, 60u64)
     assert luma(edge) > luma(glass_adj)
     assert luma(mull) > luma(glass_adj)
     // mullion drop shadow to the right of the centre mullion is darker than glass further right
-    let shadow = rgba_at(t, 137u64, 60u64)
-    let far = rgba_at(t, 160u64, 60u64)
+    let shadow = rgba_at(t, 256u64 + 137u64, 60u64)
+    let far = rgba_at(t, 256u64 + 160u64, 60u64)
     assert luma(shadow) < luma(far)
     // interior hints: within the 4x4 cells, glass rectangles contain distinct luminance bands
     // (blinds / ceiling strip / curtains) -> per-cell luminance std-ish spread
@@ -992,9 +1005,10 @@ test "lit_stats.tsv aggregate ranges: densities per style and room-run grouping"
                 // warm-dominant palette, R > G > B on average
                 assert warm_frac >= 0.60
                 assert mr > mg && mg > mb
-                // controlled clipping: hot subset exists but R>=250 fraction stays low
-                assert clipped > 0u64
-                assert clip_frac <= 0.05
+                // controlled clipping: hot-tier peak capped so R never clips
+                // (target max R <= 250, clipped fraction < 1.5%)
+                assert clip_frac >= 0.0
+                assert clip_frac <= 0.015
                 assert approx(clipped.to_f64() / lit_px.to_f64(), clip_frac, 0.0002)
             }
         }
@@ -1089,6 +1103,7 @@ test "lit-window clipping probe: warm pixels dominate, R>=250 fraction below 5% 
         let mut_sr = 0u64
         let mut_sg = 0u64
         let mut_sb = 0u64
+        let mut_maxr = 0u64
         let v = 0u64
         while v < 8u64 {
             let t = facade_wall_lights(s, v)
@@ -1103,6 +1118,7 @@ test "lit-window clipping probe: warm pixels dominate, R>=250 fraction below 5% 
                     mut_lit += 1u64
                     if rr >= 250u8 { mut_clip += 1u64 }
                     if rr > bb { mut_warm += 1u64 }
+                    if rr.to_u64() > mut_maxr { mut_maxr = rr.to_u64() }
                     mut_sr += rr.to_u64(); mut_sg += gg.to_u64(); mut_sb += bb.to_u64()
                 }
                 mut_i += 1u64
@@ -1110,9 +1126,9 @@ test "lit-window clipping probe: warm pixels dominate, R>=250 fraction below 5% 
             v += 1u64
         }
         assert mut_lit > 60000u64
-        // clipped fraction documented threshold: <= 5% (fixtures measure 0.6-1.5%)
-        assert mut_clip > 0u64
-        assert mut_clip.to_f64() / mut_lit.to_f64() <= 0.05
+        // hot-tier peak capped: R <= 250, clipped fraction < 1.5%
+        assert mut_maxr <= 250u64
+        assert mut_clip.to_f64() / mut_lit.to_f64() <= 0.015
         let wf = mut_warm.to_f64() / mut_lit.to_f64()
         assert wf >= 0.55 && wf <= 0.85
         assert mut_sr > mut_sg && mut_sg > mut_sb
@@ -1609,8 +1625,8 @@ test "style flags gate geometry: pitched vs flat, balconies and awning contribut
     assert st_f.balconies == 0u64 && st_f.dormers == 0u64
     assert c_f.roofs[STYLE_BRICK].indices.len() == 6u64
     assert c_f.pitched[STYLE_BRICK].indices.len() == 0u64
-    // removing 5 balconies x 156 tris accounts for most of the extras drop
-    let expected_drop = st_p.balconies * 156u64
+    // removing 5 balconies x 204 tris accounts for most of the extras drop
+    let expected_drop = st_p.balconies * 204u64
     assert st_p.extra_tris > st_f.extra_tris + expected_drop - 201u64
     assert st_p.extra_tris <= st_f.extra_tris + expected_drop + 401u64
 
@@ -1622,7 +1638,7 @@ test "style flags gate geometry: pitched vs flat, balconies and awning contribut
     let sr1 = add_building(mut cr1, r)
     let sr2 = add_building(mut cr2, r_off)
     assert sr1.balconies > 0u64 && sr2.balconies == 0u64
-    assert sr1.extra_tris - sr2.extra_tris == sr1.balconies * 156u64
+    assert sr1.extra_tris - sr2.extra_tris == sr1.balconies * 204u64
 
     // grid: awning toggle changes exactly 6 tris
     let g = t_mesh_case_specs()[3]
@@ -1857,10 +1873,10 @@ test "PNG helpers encode deterministic, decodable tiles" {
     assert t_sha_hex(to_png(roof_texture(0u64))) == t_sha_hex(rp)
 }
 
-test "brick material scale: 48 courses, 20 bricks, half-brick bond, per-brick variation" {
+test "brick material scale: 6-7 px courses, 16-20 px bricks, half-brick bond, subtle tone" {
     let seed = 1000u64
-    // course boundaries from mortar line starts down a column (x=12, never a
-    // vertical joint) -> 48 courses, pitch ~21.33 px (19-21 px allowed)
+    // course boundaries from mortar transitions down column x=12 ->
+    // 160 courses, pitch ~6.4 px
     let mut_prev = false
     let mut_courses = 0u64
     let y = 0u64
@@ -1871,10 +1887,10 @@ test "brick material scale: 48 courses, 20 bricks, half-brick bond, per-brick va
         mut_prev = m
         y += 1u64
     }
-    assert mut_courses >= 44u64 && mut_courses <= 52u64
+    assert mut_courses >= 156u64 && mut_courses <= 164u64
     let course_px = 1024.0 / mut_courses.to_f64()
-    assert course_px >= 18.0 && course_px <= 22.0
-    // vertical joints across row 0 (y=8) -> 20 bricks, pitch ~51 px
+    assert course_px >= 6.0 && course_px <= 7.0
+    // vertical joints along row 1 -> ~56 bricks, pitch 16-20 px
     let mut_vprev = false
     let mut_vjoints = 0u64
     let x = 0u64
@@ -1885,39 +1901,36 @@ test "brick material scale: 48 courses, 20 bricks, half-brick bond, per-brick va
         mut_vprev = m
         x += 1u64
     }
-    assert mut_vjoints >= 18u64 && mut_vjoints <= 22u64
+    assert mut_vjoints >= 53u64 && mut_vjoints <= 59u64
     let brick_px = 1024.0 / mut_vjoints.to_f64()
-    assert brick_px >= 46.0 && brick_px <= 56.0
-    // running-bond offset: first vertical joint of row 0 (~0) vs row 1 (~26)
+    assert brick_px >= 16.0 && brick_px <= 20.0
+    // running-bond offset is half a brick (first row-1 joint ~9 px after row 0)
     let mut_j0 = -1i64
     let x0 = 0i64
-    while x0 < 128i64 {
-        let p = wall_base_pixel(STYLE_BRICK, x0.to_u64(), 8u64, seed)
-        if is_mortar_px(p) && mut_j0 < 0i64 { mut_j0 = x0 }
+    while x0 < 40i64 {
+        if is_mortar_px(wall_base_pixel(STYLE_BRICK, x0.to_u64(), 3u64, seed)) && mut_j0 < 0i64 { mut_j0 = x0 }
         x0 += 1i64
     }
     let mut_j1 = -1i64
-    let x1 = 0i64
-    while x1 < 128i64 {
-        let p = wall_base_pixel(STYLE_BRICK, x1.to_u64(), 26u64, seed)
-        if is_mortar_px(p) && mut_j1 < 0i64 { mut_j1 = x1 }
+    let x1 = 6i64
+    while x1 < 48i64 {
+        if is_mortar_px(wall_base_pixel(STYLE_BRICK, x1.to_u64(), 10u64, seed)) && mut_j1 < 0i64 { mut_j1 = x1 }
         x1 += 1i64
     }
     let mut_off = (mut_j1 - mut_j0).to_f64()
-    if mut_off < 0.0 { mut_off += brick_px }
     assert mut_off > brick_px * 0.35 && mut_off < brick_px * 0.65
-    // per-brick tone variation: sample all 48 x 20 brick centres
+    // subtle per-brick tone variation: relative std 3-12% over 160 x 56 bricks
     let mut_sum = 0.0
     let mut_sq = 0.0
     let mut_cnt = 0u64
-    let cp = 1024.0 / 48.0
-    let bp = 1024.0 / 20.0
+    let cp = 1024.0 / 160.0
+    let bp = 1024.0 / 56.0
     let r = 0u64
-    while r < 48u64 {
+    while r < 160u64 {
         let yc = ((r.to_f64() + 0.5) * cp).to_i64().to_u64()
         let off = if (r % 2u64) == 1u64 { bp * 0.5 } else { 0.0 }
         let col = 0u64
-        while col < 20u64 {
+        while col < 56u64 {
             let xf = col.to_f64() * bp + off + bp * 0.5
             let xi = std.f64.round(xf).to_i64()
             let xw = ((xi % 1024i64) + 1024i64) % 1024i64
@@ -1933,29 +1946,42 @@ test "brick material scale: 48 courses, 20 bricks, half-brick bond, per-brick va
     let mean = mut_sum / mut_cnt.to_f64()
     let var = mut_sq / mut_cnt.to_f64() - mean * mean
     let rel = std.f64.sqrt(fmax(var, 0.0)) / mean
-    assert rel >= 0.04 && rel <= 0.18
-    // occasional dark/odd brick: present but under 3% of bricks
+    assert rel >= 0.03 && rel <= 0.12
+    // occasional dark/odd brick: present but under 2.5% of bricks
     let mut_dark = 0u64
     let r2 = 0u64
-    while r2 < 48u64 {
+    while r2 < 160u64 {
         let yc = ((r2.to_f64() + 0.5) * cp).to_i64().to_u64()
         let off = if (r2 % 2u64) == 1u64 { bp * 0.5 } else { 0.0 }
         let col = 0u64
-        while col < 20u64 {
+        while col < 56u64 {
             let xf = col.to_f64() * bp + off + bp * 0.5
             let xi = std.f64.round(xf).to_i64()
             let xw = ((xi % 1024i64) + 1024i64) % 1024i64
             let p = wall_base_pixel(STYLE_BRICK, xw.to_u64(), yc, seed)
-            if base_luma(p) < mean * 0.80 { mut_dark += 1u64 }
+            if base_luma(p) < mean * 0.82 { mut_dark += 1u64 }
             col += 1u64
         }
         r2 += 1u64
     }
     assert mut_dark > 0u64
-    assert mut_dark * 100u64 < mut_cnt * 3u64
-    // no repeated vertical strokes beside windows: brick pier columns in the
-    // interior cells equal the continuous brick base
+    assert mut_dark * 100u64 < mut_cnt * 25u64 / 10u64
+    // mortar is grey-tan and low-contrast (not bright white)
+    let mortar_px = wall_base_pixel(STYLE_BRICK, 0u64, 0u64, seed)
+    let mortar_l = base_luma(mortar_px)
+    assert mortar_l < mean * 2.0
+    let ch_span = (mortar_px[0].to_f64() - mortar_px[2].to_f64()).abs()
+    assert ch_span < 55.0
+    // no painted downpipe / cropped quoin in the tile: those pixels equal
+    // the periodic base pattern (both are geometry extras now)
     let tile = facade_wall_texture(STYLE_BRICK, 0u64)
+    let pipe_px = rgba_at(tile, 768u64, 500u64)
+    let pipe_base = wall_base_pixel(STYLE_BRICK, 768u64, 500u64, 1000u64)
+    assert pipe_px[0] == pipe_base[0] && pipe_px[1] == pipe_base[1] && pipe_px[2] == pipe_base[2]
+    let edge_px = rgba_at(tile, 0u64, 130u64)
+    let edge_base = wall_base_pixel(STYLE_BRICK, 0u64, 130u64, 1000u64)
+    assert edge_px[0] == edge_base[0] && edge_px[1] == edge_base[1] && edge_px[2] == edge_base[2]
+    // interior brick pier fields equal the continuous brick base
     let rr = 0u64
     while rr < TILE_ROWS {
         let cc = 0u64
@@ -1969,10 +1995,6 @@ test "brick material scale: 48 courses, 20 bricks, half-brick bond, per-brick va
         }
         rr += 1u64
     }
-    // one proper downpipe at the bay 2|3 edge (x~762)
-    let pipe = rgba_at(tile, 768u64, 500u64)
-    let pbase = wall_base_pixel(STYLE_BRICK, 768u64, 500u64, 1000u64)
-    assert pipe[0] != pbase[0] || pipe[1] != pbase[1] || pipe[2] != pbase[2]
 }
 
 test "material scales: render/civic/grid/warehouse from bay/floor metrics" {
@@ -2139,34 +2161,51 @@ test "tile wrap: wall tiles are seamless at the 1024 px edges for every style" {
     let s = 0u64
     while s < STYLE_COUNT {
         let t = facade_wall_texture(s, 0u64)
+        let seed0 = 1000u64 + s * 97u64
         let mut_xb = 0.0
-        let mut_xi = 0.0
+        let mut_xbase = 0.0
         let y = 0u64
         while y < TILE_H {
             mut_xb += px_diff(rgba_at(t, 1023u64, y), rgba_at(t, 0u64, y))
-            mut_xi += px_diff(rgba_at(t, 255u64, y), rgba_at(t, 256u64, y))
-                + px_diff(rgba_at(t, 511u64, y), rgba_at(t, 512u64, y))
-                + px_diff(rgba_at(t, 767u64, y), rgba_at(t, 768u64, y))
+            let ba = wall_base_pixel(s, 1023u64, y, seed0)
+            let bb = wall_base_pixel(s, 0u64, y, seed0)
+            mut_xbase += px_diff([ba[0], ba[1], ba[2], 255u8], [bb[0], bb[1], bb[2], 255u8])
             y += 1u64
         }
         let xb = mut_xb / 1024.0
-        let xi = mut_xi / 3072.0
-        assert xi > 0.0
-        assert xb <= xi + 24.0
+        let xbase = mut_xbase / 1024.0
+        assert xb <= xbase + 1.0
         let mut_yb = 0.0
-        let mut_yi = 0.0
+        let mut_ybase = 0.0
         let x = 0u64
         while x < TILE_W {
             mut_yb += px_diff(rgba_at(t, x, 1023u64), rgba_at(t, x, 0u64))
-            mut_yi += px_diff(rgba_at(t, x, 255u64), rgba_at(t, x, 256u64))
-                + px_diff(rgba_at(t, x, 511u64), rgba_at(t, x, 512u64))
-                + px_diff(rgba_at(t, x, 767u64), rgba_at(t, x, 768u64))
+            let ba = wall_base_pixel(s, x, 1023u64, seed0)
+            let bb = wall_base_pixel(s, x, 0u64, seed0)
+            mut_ybase += px_diff([ba[0], ba[1], ba[2], 255u8], [bb[0], bb[1], bb[2], 255u8])
             x += 1u64
         }
         let yb = mut_yb / 1024.0
-        let yi = mut_yi / 3072.0
-        assert yi > 0.0
-        assert yb <= yi + 24.0
+        let ybase = mut_ybase / 1024.0
+        assert yb <= ybase + 1.0
+        // exact seam: border pixels equal the periodic base pattern
+        let k = 0u64
+        while k < 16u64 {
+            let yy = k * 63u64 + 5u64
+            let ex = rgba_at(t, 0u64, yy)
+            let eb = wall_base_pixel(s, 0u64, yy, seed0)
+            assert ex[0] == eb[0] && ex[1] == eb[1] && ex[2] == eb[2]
+            let wx = rgba_at(t, 1023u64, yy)
+            let wb = wall_base_pixel(s, 1023u64, yy, seed0)
+            assert wx[0] == wb[0] && wx[1] == wb[1] && wx[2] == wb[2]
+            let ey = rgba_at(t, yy, 0u64)
+            let eyb = wall_base_pixel(s, yy, 0u64, seed0)
+            assert ey[0] == eyb[0] && ey[1] == eyb[1] && ey[2] == eyb[2]
+            let wy = rgba_at(t, yy, 1023u64)
+            let wyb = wall_base_pixel(s, yy, 1023u64, seed0)
+            assert wy[0] == wyb[0] && wy[1] == wyb[1] && wy[2] == wyb[2]
+            k += 1u64
+        }
         s += 1u64
     }
 }
@@ -2201,15 +2240,22 @@ test "emissive probes: room runs 2-4, cool share 25-35%, dim cool, blinds, clipp
             let cmax = parse_f64(f[20])
             assert lit > 30u64 && runs > 0u64 && lit > runs
             assert run1 == 0u64
-            assert run2 > 0u64 && run3 > 0u64 && run4 > 0u64
+            assert run2 > 0u64 && run3 > 0u64
+            // glass curtain walls / precast grids never light a full-width
+            // 4-bay row (ribbons break up); masonry styles allow occasional 4s
+            if s == STYLE_GLASS || s == STYLE_GRID {
+                assert run4 == 0u64
+            } else {
+                assert run4 > 0u64
+            }
             assert run2 + run3 + run4 == runs
             assert cool >= 0.25 && cool <= 0.35
             assert dim_cool > 0u64
             assert b25 > 0u64 && b50 > 0u64 && b75 > 0u64 && bo == 0u64
             assert curt > 0u64 && furn > 0u64 && clear > 0u64
             assert b25 + b50 + b75 + bo + curt + furn + clear == lit
-            assert clip > 0.0 && clip <= 0.05
-            assert maxr >= 250u64 && maxr <= 255u64
+            assert clip >= 0.0 && clip <= 0.015
+            assert maxr <= 250u64 && maxr >= 200u64
             assert cmin >= 0.15 && cmax <= 0.42
             s += 1u64
         }
@@ -2409,12 +2455,9 @@ test "wall deep detail probes: stone lintel/keystone vs soldier course, 6-over-6
     assert luma(muntin) > luma(pane) + 40u64
     assert muntin[0].to_u64() <= muntin[2].to_u64() + 60u64
     assert pane[2] > pane[0]
-    let qlon = rgba_at(t, 40u64, 130u64)
-    let qshort = rgba_at(t, 40u64, 70u64)
-    let base = wall_base_pixel(STYLE_BRICK, 40u64, 70u64, 1000u64)
-    assert qlon[0] != base[0] || qlon[1] != base[1]
-    assert qshort[0] == base[0] && qshort[1] == base[1] && qshort[2] == base[2]
-    assert luma(qlon) > luma(qshort)
+    let qtext = rgba_at(t, 40u64, 130u64)
+    let qbase = wall_base_pixel(STYLE_BRICK, 40u64, 130u64, 1000u64)
+    assert qtext[0] == qbase[0] && qtext[1] == qbase[1] && qtext[2] == qbase[2]
 }
 
 test "bay windows, signs and facade prop slots populated on residential styles" {
@@ -2442,4 +2485,380 @@ test "bay windows, signs and facade prop slots populated on residential styles" 
     }
     assert mut_metal_min_y < 3.0
     assert mut_metal_max_z > 6.0
+}
+
+// ---------------------------------------------------------------- v0.3.0 probes
+
+test "bay windows: light frame + glazed chevrons project, not black voids" {
+    let c = city_mesh_new()
+    let st = add_building(mut c, building_spec(0.0, 0.0, 15.0, 12.0, 14.4, STYLE_BRICK, 0u64, 9001u64))
+    assert st.total_tris > 1000u64
+    let frame = c.extras[SLOT_BAY_FRAME]
+    let glass = c.extras[SLOT_GLASS_DARK]
+    assert frame.positions.len() > 0u64 && glass.positions.len() > 0u64
+    let hd = 6.0
+    // first-pane bay glazing on the upper floors projects from the wall
+    let mut_gmax_z = -1.0e9
+    let mut_gmin_z = 1.0e9
+    let mut_gmax_y = -1.0e9
+    let mut_gmin_y = 1.0e9
+    let gi = 0u64
+    while gi < glass.positions.len() / 3u64 {
+        let z = glass.positions[gi * 3u64 + 2u64].to_f64()
+        let y = glass.positions[gi * 3u64 + 1u64].to_f64()
+        if y < 12.0 {
+            if z > mut_gmax_z { mut_gmax_z = z }
+            if z < mut_gmin_z { mut_gmin_z = z }
+            if y > mut_gmax_y { mut_gmax_y = y }
+            if y < mut_gmin_y { mut_gmin_y = y }
+        }
+        gi += 1u64
+    }
+    assert mut_gmax_z > hd + 0.30 && mut_gmax_z <= hd + 0.60
+    assert mut_gmin_z >= hd - 0.02
+    assert mut_gmax_y - mut_gmin_y > 1.5
+    let mut_fmax_z = -1.0e9
+    let mut_fmax_y = -1.0e9
+    let fi = 0u64
+    while fi < frame.positions.len() / 3u64 {
+        let z = frame.positions[fi * 3u64 + 2u64].to_f64()
+        let y = frame.positions[fi * 3u64 + 1u64].to_f64()
+        if y < 12.0 && z > mut_fmax_z { mut_fmax_z = z }
+        if y > mut_fmax_y { mut_fmax_y = y }
+        fi += 1u64
+    }
+    assert mut_fmax_z > mut_gmax_z - 0.05
+    // dormers carry framed windows too (frame slot above the roof line)
+    assert mut_fmax_y > 14.4 + 0.2
+    // glazing tint reads as blue-grey glass (not black); frame is light
+    let gt = extra_tint(SLOT_GLASS_DARK)
+    let ft = extra_tint(SLOT_BAY_FRAME)
+    let gl = (gt[0].to_f64() + gt[1].to_f64() + gt[2].to_f64()) / 3.0
+    let fl = (ft[0].to_f64() + ft[1].to_f64() + ft[2].to_f64()) / 3.0
+    assert gl > 0.10 && gt[2] > gt[0]
+    assert fl > 0.35
+    // same glazed bay on render
+    let cr = city_mesh_new()
+    let _ = add_building(mut cr, building_spec(0.0, 0.0, 15.0, 12.0, 14.4, STYLE_RENDER, 0u64, 9002u64))
+    assert cr.extras[SLOT_BAY_FRAME].positions.len() > 0u64
+    assert cr.extras[SLOT_GLASS_DARK].positions.len() > 0u64
+}
+
+test "storefront fascia is one coherent framed sign panel; glass albedo is dark" {
+    let s = 0u64
+    while s < 4u64 {
+        let st = facade_storefront_texture(s, 0u64)
+        let bg = rgba_at(st, 6u64, 8u64)
+        let b = 1u64
+        while b < STRIP_BAYS {
+            let x = b * 64u64 + 6u64
+            let p = rgba_at(st, x, 8u64)
+            assert p[0] == bg[0] && p[1] == bg[1] && p[2] == bg[2]
+            let q = rgba_at(st, x, 20u64)
+            assert q[0] == bg[0] && q[1] == bg[1] && q[2] == bg[2]
+            b += 1u64
+        }
+        let band = Vec.with_capacity<u64>(2048u64)
+        let y = 6u64
+        while y < 24u64 {
+            let x2 = 4u64
+            while x2 < 252u64 {
+                let p = rgba_at(st, x2, y)
+                band.push((p[0].to_u64() << 16u64) | (p[1].to_u64() << 8u64) | p[2].to_u64())
+                x2 += 1u64
+            }
+            y += 1u64
+        }
+        let mut_max = 0u64
+        for i in 0..band.len() {
+            let mut_cnt = 0u64
+            for j in 0..band.len() {
+                if band[j] == band[i] { mut_cnt += 1u64 }
+            }
+            if mut_cnt > mut_max { mut_max = mut_cnt }
+        }
+        assert mut_max * 100u64 >= band.len() * 45u64
+        s += 1u64
+    }
+    // display-window glass in the brick storefront albedo (bay 2) is dark (no
+    // crude bright shelf cuboids); only subtle reflection variation
+    let tb = facade_storefront_texture(STYLE_BRICK, 0u64)
+    let rs: [u64; 2] = [12u64, 36u64]
+    for q in 0..2u64 {
+        let y3 = 42u64
+        while y3 < 104u64 {
+            let x3 = 128u64 + rs[q]
+            while x3 < 128u64 + rs[q] + 16u64 {
+                let p = rgba_at(tb, x3, y3)
+                assert p[0] < 130u8 && p[1] < 140u8 && p[2] < 150u8
+                x3 += 1u64
+            }
+            y3 += 1u64
+        }
+    }
+}
+
+test "lights grid mapping: lights cells share wall cell rects and probes land in glass" {
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let panes = glass_panes(s)
+        let (px, py) = window_probe(s)
+        let wall = facade_wall_texture(s, 0u64)
+        let lights = facade_wall_lights(s, 0u64)
+        let mut_inside = false
+        let r = 0u64
+        while r < TILE_ROWS {
+            let c = 0u64
+            while c < TILE_COLS {
+                let lx0 = c * CELL
+                let ly0 = r * CELL
+                let wx0 = c * WALL_CELL
+                let wy0 = r * WALL_CELL
+                let wxp = wx0 + px * 2u64
+                let wyp = wy0 + py * 2u64
+                let k = 0u64
+                while k < panes.n {
+                    let g = panes.r[k]
+                    assert g.x0 >= 0i64 && g.x1 * 2i64 <= WALL_CELL.to_i64()
+                    assert g.y0 >= 0i64 && g.y1 * 2i64 <= WALL_CELL.to_i64()
+                    if px.to_i64() >= g.x0 && px.to_i64() < g.x1 && py.to_i64() >= g.y0 && py.to_i64() < g.y1 {
+                        mut_inside = true
+                        assert wxp >= wx0 + (g.x0 * 2i64).to_u64() && wxp < wx0 + (g.x1 * 2i64).to_u64()
+                        assert wyp >= wy0 + (g.y0 * 2i64).to_u64() && wyp < wy0 + (g.y1 * 2i64).to_u64()
+                    }
+                    k += 1u64
+                }
+                let wp = rgba_at(wall, wxp, wyp)
+                assert luma(wp) > 60u64
+                assert wp[0] > 15u8 && wp[1] > 15u8 && wp[2] > 15u8
+                let lp = rgba_at(lights, lx0 + px, ly0 + py)
+                if lp[0] > 0u8 || lp[1] > 0u8 || lp[2] > 0u8 {
+                    assert cell_lit(lights, s, c, r)
+                }
+                c += 1u64
+            }
+            r += 1u64
+        }
+        assert mut_inside
+        s += 1u64
+    }
+}
+
+test "lights per-cell glass: 16 unique reflection signatures per style" {
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let t = facade_wall_texture(s, 0u64)
+        let panes = glass_panes(s)
+        let sigs = Vec.with_capacity<u64>(16u64)
+        let r = 0u64
+        while r < TILE_ROWS {
+            let c = 0u64
+            while c < TILE_COLS {
+                let cx = c * WALL_CELL
+                let cy = r * WALL_CELL
+                let mut_sig = 0u64
+                let k = 0u64
+                while k < panes.n {
+                    let g = panes.r[k]
+                    let x0 = cx + (g.x0 * 2i64 + 4i64).to_u64()
+                    let x1 = cx + (g.x1 * 2i64 - 4i64).to_u64()
+                    let y0 = cy + (g.y0 * 2i64 + 4i64).to_u64()
+                    let y1 = cy + (g.y1 * 2i64 - 4i64).to_u64()
+                    let yy = y0
+                    while yy < y1 {
+                        let xx = x0
+                        while xx < x1 {
+                            let p = rgba_at(t, xx, yy)
+                            mut_sig = mut_sig + (p[0].to_u64() * 3u64 + p[1].to_u64() * 5u64 + p[2].to_u64() * 7u64)
+                            xx += 2u64
+                        }
+                        yy += 2u64
+                    }
+                    k += 1u64
+                }
+                sigs.push(mut_sig % 1000000000000u64)
+                c += 1u64
+            }
+            r += 1u64
+        }
+        assert count_distinct(sigs) == 16u64
+        s += 1u64
+    }
+}
+
+test "radial lamp glow is soft and multi-level (falloff + pane gradient)" {
+    let r = 10.0
+    let v0 = radial_falloff(0.0, r)
+    let v1 = radial_falloff(2.0, r)
+    let v2 = radial_falloff(4.0, r)
+    let v3 = radial_falloff(6.0, r)
+    let v4 = radial_falloff(8.0, r)
+    let v5 = radial_falloff(10.0, r)
+    let v6 = radial_falloff(12.0, r)
+    assert approx(v0, 1.0, 1.0e-9)
+    assert v0 > v1 && v1 > v2 && v2 > v3 && v3 > v4 && v4 > v5
+    assert approx(v5, 0.0, 1.0e-9) && approx(v6, 0.0, 1.0e-9)
+    assert radial_falloff(-1.0, r) > 0.0
+    let d = v1 - v2
+    assert d > 0.02 && d < 0.5
+    // a lit brick pane contains many distinct luma levels (gradient + radial
+    // lamp falloff + soft masks) rather than two flat blocks
+    let t = facade_wall_lights(STYLE_BRICK, 0u64)
+    let mut_maxset = 0u64
+    let rr = 0u64
+    while rr < TILE_ROWS {
+        let cc = 0u64
+        while cc < TILE_COLS {
+            if cell_lit(t, STYLE_BRICK, cc, rr) {
+                let set = Vec.with_capacity<u64>(128u64)
+                let yy = rr * CELL + 30u64
+                while yy < rr * CELL + 56u64 {
+                    let xx = cc * CELL + 34u64
+                    while xx < cc * CELL + 60u64 {
+                        let l = luma(rgba_at(t, xx, yy))
+                        let mut_hit = false
+                        for i in 0..set.len() { if set[i] == l { mut_hit = true } }
+                        if !mut_hit && set.len() < 160u64 { set.push(l) }
+                        xx += 1u64
+                    }
+                    yy += 1u64
+                }
+                if set.len() > mut_maxset { mut_maxset = set.len() }
+            }
+            cc += 1u64
+        }
+        rr += 1u64
+    }
+    assert mut_maxset >= 12u64
+}
+
+test "emissive intensity tiers: dim/normal/hot separated, ratio ~55/35/10" {
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let mut_dim = 0u64
+        let mut_norm = 0u64
+        let mut_hot = 0u64
+        let mut_maxr = 0u64
+        let mut_litpx = 0u64
+        let mut_clip = 0u64
+        let v = 0u64
+        while v < 16u64 {
+            let t = facade_wall_lights(s, v)
+            let r = 0u64
+            while r < TILE_ROWS {
+                let c = 0u64
+                while c < TILE_COLS {
+                    if cell_lit(t, s, c, r) {
+                        let lv = cell_level(t, s, c, r)
+                        if lv < 0.56 { mut_dim += 1u64 }
+                        else if lv < 0.78 { mut_norm += 1u64 }
+                        else { mut_hot += 1u64 }
+                    }
+                    c += 1u64
+                }
+                r += 1u64
+            }
+            let n = t.w * t.h
+            let i = 0u64
+            while i < n {
+                let rr = t.rgba[i * 4u64]
+                let gg = t.rgba[i * 4u64 + 1u64]
+                let bb = t.rgba[i * 4u64 + 2u64]
+                if rr > 0u8 || gg > 0u8 || bb > 0u8 {
+                    mut_litpx += 1u64
+                    if rr >= 250u8 { mut_clip += 1u64 }
+                    if rr.to_u64() > mut_maxr { mut_maxr = rr.to_u64() }
+                }
+                i += 1u64
+            }
+            v += 1u64
+        }
+        let tot = mut_dim + mut_norm + mut_hot
+        assert tot > 30u64
+        assert mut_dim > mut_norm && mut_norm > mut_hot && mut_hot > 0u64
+        assert mut_dim.to_f64() / tot.to_f64() >= 0.42 && mut_dim.to_f64() / tot.to_f64() <= 0.68
+        assert mut_norm.to_f64() / tot.to_f64() >= 0.24 && mut_norm.to_f64() / tot.to_f64() <= 0.48
+        assert mut_hot.to_f64() / tot.to_f64() >= 0.04 && mut_hot.to_f64() / tot.to_f64() <= 0.16
+        // hot-tier peak capped below clipping
+        assert mut_maxr <= 250u64
+        assert mut_clip.to_f64() / mut_litpx.to_f64() <= 0.015
+        s += 1u64
+    }
+}
+
+test "roof units: four distinct forms by seed; thin quoins; downpipe; planters" {
+    let mut_or = 0u64
+    let seed = 1u64
+    while seed <= 80u64 {
+        let m = roof_unit_kinds(seed)
+        assert (m & 4u64) != 0u64
+        let mut_bits = 0u64
+        let b = 0u64
+        while b < 4u64 {
+            if (m & (1u64 << b)) != 0u64 { mut_bits += 1u64 }
+            b += 1u64
+        }
+        assert mut_bits >= 2u64
+        mut_or = mut_or | m
+        seed += 1u64
+    }
+    assert (mut_or & 15u64) == 15u64
+    let mut_allseed = 0u64
+    let k = 1u64
+    while k <= 80u64 {
+        if roof_unit_kinds(k) == 15u64 { mut_allseed = k }
+        k += 1u64
+    }
+    assert mut_allseed > 0u64
+    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 16.0, d: 12.0, h: 15.0, yaw: 0.0, style: STYLE_GRID, variant: 0u64, seed: mut_allseed, pitched: false, balconies: false, awning: false }
+    let cm = city_mesh_new()
+    let st = add_building(mut cm, sp)
+    assert st.roof_units >= 5u64
+    assert cm.extras[SLOT_WOOD].positions.len() > 0u64
+    assert cm.extras[SLOT_SLATE].positions.len() > 0u64
+    assert cm.extras[SLOT_GLASS_DARK].positions.len() > 0u64
+    // quoins: half-brick projection (~0.135 m), not deep 0.22+ blocks
+    let cb = city_mesh_new()
+    let _ = add_building(mut cb, building_spec(0.0, 0.0, 15.0, 12.0, 14.4, STYLE_BRICK, 0u64, 9001u64))
+    let hd = 6.0
+    let mut_qmax_z = 0.0
+    let qi = 0u64
+    let qm = cb.extras[SLOT_BRICK_DARK]
+    while qi < qm.positions.len() / 3u64 {
+        let z = qm.positions[qi * 3u64 + 2u64].to_f64()
+        if z > mut_qmax_z { mut_qmax_z = z }
+        qi += 1u64
+    }
+    assert mut_qmax_z <= hd + 0.16 && mut_qmax_z > hd + 0.05
+    // downpipe geometry at bay 2|3 edge (brick: x = -7.5 + 3*3.75 = 3.75)
+    let mut_pipe = 0u64
+    let mm = cb.extras[SLOT_METAL]
+    let pi = 0u64
+    while pi < mm.positions.len() / 3u64 {
+        let x = mm.positions[pi * 3u64].to_f64()
+        let y = mm.positions[pi * 3u64 + 1u64].to_f64()
+        let z = mm.positions[pi * 3u64 + 2u64].to_f64()
+        if (x - 3.75).abs() < 0.25 && y < 2.0 && z > hd && z < hd + 0.3 { mut_pipe += 1u64 }
+        pi += 1u64
+    }
+    assert mut_pipe > 0u64
+    // balcony slab uses the mid-tone stone slot; handrail slot is light
+    assert cb.extras[SLOT_STONE_MID].positions.len() > 0u64
+    let trim = extra_tint(SLOT_TRIM)
+    assert (trim[0].to_f64() + trim[1].to_f64() + trim[2].to_f64()) / 3.0 > 0.25
+    // planters carry soil (wood) + foliage blobs (plant green) on some seed
+    let mut_planter = false
+    let ps = 1u64
+    while ps <= 40u64 {
+        let sp2 = BuildingSpec { x: 0.0, z: 0.0, w: 15.0, d: 12.0, h: 14.4, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: ps * 13u64 + 7u64, pitched: false, balconies: false, awning: false }
+        let cp = city_mesh_new()
+        let _ = add_building(mut cp, sp2)
+        if cp.extras[SLOT_PLANT_GREEN].positions.len() > 0u64 {
+            assert cp.extras[SLOT_WOOD].positions.len() > 0u64
+            assert cp.extras[SLOT_STONE_MID].positions.len() > 0u64
+            mut_planter = true
+        }
+        ps += 1u64
+    }
+    assert mut_planter
 }

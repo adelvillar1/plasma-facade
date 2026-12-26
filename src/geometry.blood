@@ -310,36 +310,43 @@ priv fn add_cornice(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64, out: f64
     }
 }
 
-/// Balcony on the +Z front: slab, open railing with posts + balusters, and a
-/// framed balcony door panel above the slab.
+/// Balcony on the +Z front: mid-tone slab with trim lip, readable top
+/// handrail, posts + balusters + side rails with depth, and a shallow framed
+/// wood balcony door.
 priv fn add_balcony(mut cm: CityMesh, xf: Xf, bx: f64, yb: f64, hd: f64, bw: f64) -> () {
-    let depth = 0.86
-    let slab_t = 0.16
+    let depth = 0.62
+    let slab_t = 0.18
     let cy = yb
-    cm.extras[SLOT_TRIM].box_tint(xf, bx, cy, hd + depth * 0.5, bw, slab_t, depth)
+    cm.extras[SLOT_STONE_MID].box_tint(xf, bx, cy, hd + depth * 0.5, bw, slab_t, depth)
+    cm.extras[SLOT_TRIM].box_tint(xf, bx, cy + slab_t * 0.5 - 0.02, hd + depth - 0.02, bw + 0.04, 0.10, 0.08)
     let top = cy + slab_t * 0.5
-    // balcony door: frame + inset panel (slot wood) on the wall face
-    cm.extras[SLOT_TRIM].box_tint(xf, bx, top + 1.06, hd + 0.03, 1.08, 2.12, 0.08)
-    cm.extras[SLOT_WOOD].box_tint(xf, bx, top + 1.04, hd + 0.07, 0.94, 1.98, 0.06)
-    // open railing: posts, top + mid rails, balusters, side rails
-    let rz = hd + depth - 0.06
+    // shallow balcony door: frame + inset wood panel
+    cm.extras[SLOT_TRIM].box_tint(xf, bx, top + 1.06, hd + 0.035, 1.08, 2.12, 0.07)
+    cm.extras[SLOT_WOOD].box_tint(xf, bx, top + 1.04, hd + 0.075, 0.94, 1.98, 0.04)
+    // glazed upper panel in the balcony door (reads as a door, not a board)
+    cm.extras[SLOT_GLASS_DARK].box_tint(xf, bx, top + 1.36, hd + 0.10, 0.70, 0.86, 0.03)
+    // open railing: posts, light top handrail, mid rail, balusters, side rails
+    let rz = hd + depth - 0.07
     let ry0 = top
     let ry1 = top + 1.04
     let xl = bx - bw * 0.5 + 0.07
     let xr = bx + bw * 0.5 - 0.07
-    cm.extras[SLOT_METAL].box_tint(xf, xl, ry1 - 0.03, rz, 0.07, 1.02, 0.07)
-    cm.extras[SLOT_METAL].box_tint(xf, xr, ry1 - 0.03, rz, 0.07, 1.02, 0.07)
-    cm.extras[SLOT_METAL].box_tint(xf, bx, ry1, rz, bw - 0.12, 0.07, 0.07)
-    cm.extras[SLOT_METAL].box_tint(xf, bx, ry0 + 0.48, rz, bw - 0.12, 0.04, 0.04)
-    let bal_i = 0u64
-    while bal_i < 4u64 {
-        let fx = xl + (xr - xl) * ((bal_i + 1u64).to_f64() / 5.0)
-        cm.extras[SLOT_METAL].box_tint(xf, fx, ry0 + 0.50, rz, 0.045, 0.96, 0.045)
-        bal_i += 1u64
+    cm.extras[SLOT_METAL].box_tint(xf, xl, ry1 - 0.02, rz, 0.08, 1.02, 0.08)
+    cm.extras[SLOT_METAL].box_tint(xf, xr, ry1 - 0.02, rz, 0.08, 1.02, 0.08)
+    cm.extras[SLOT_TRIM].box_tint(xf, bx, ry1, rz, bw - 0.10, 0.10, 0.11)
+    cm.extras[SLOT_METAL].box_tint(xf, bx, ry0 + 0.48, rz, bw - 0.12, 0.05, 0.05)
+    let bic = 0u64
+    while bic < 4u64 {
+        let fx = xl + (xr - xl) * ((bic + 1u64).to_f64() / 5.0)
+        cm.extras[SLOT_METAL].box_tint(xf, fx, ry0 + 0.50, rz, 0.05, 0.94, 0.05)
+        bic += 1u64
     }
-    cm.extras[SLOT_METAL].box_tint(xf, xl, ry0 + 0.50, hd + depth * 0.5, 0.05, 0.96, depth - 0.10)
-    cm.extras[SLOT_METAL].box_tint(xf, xr, ry0 + 0.50, hd + depth * 0.5, 0.05, 0.96, depth - 0.10)
-    cm.extra_tris += 12u64 * 13u64
+    let smid = hd + depth * 0.5
+    cm.extras[SLOT_TRIM].box_tint(xf, xl, ry1, smid, 0.09, 0.09, depth - 0.12)
+    cm.extras[SLOT_TRIM].box_tint(xf, xr, ry1, smid, 0.09, 0.09, depth - 0.12)
+    cm.extras[SLOT_METAL].box_tint(xf, xl, ry0 + 0.48, smid, 0.05, 0.05, depth - 0.14)
+    cm.extras[SLOT_METAL].box_tint(xf, xr, ry0 + 0.48, smid, 0.05, 0.05, depth - 0.14)
+    cm.extra_tris += 12u64 * 17u64
 }
 
 /// Sloped awning + valance + side triangles over the storefront (+Z).
@@ -359,15 +366,111 @@ priv fn add_awning(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, gh: f64, slot: u6
     cm.extra_tris += 6u64
 }
 
-/// Projecting 3D bay window on the +Z front (frame box + dark glazing panel +
-/// cap and sill projections), used on brick/render residential facades.
+/// Projecting glazed bay window on the +Z front: angled side cheeks, a framed
+/// front with three light-framed glass lites (centre pane in the blue glass
+/// slot, side lites slightly darker) + mullions/transom/corner posts, roof cap
+/// with a recessed shadow reveal and sill (frames SLOT_BAY_FRAME), outward
+/// normals. Shallow enough to sit over an existing window bay.
 priv fn add_bay_window(mut cm: CityMesh, xf: Xf, bx: f64, yb: f64, hd: f64, bw: f64, fh: f64) -> () {
-    let depth = 0.52
-    cm.extras[SLOT_BAY_FRAME].box_tint(xf, bx, yb + fh * 0.5, hd + depth * 0.5, bw, fh, depth)
-    cm.extras[SLOT_GLASS_DARK].box_tint(xf, bx, yb + fh * 0.5, hd + depth + 0.015, bw * 0.72, fh * 0.64, 0.05)
-    cm.extras[SLOT_BAY_FRAME].box_tint(xf, bx, yb - 0.10, hd + depth * 0.55, bw + 0.22, 0.16, depth + 0.12)
-    cm.extras[SLOT_BAY_FRAME].box_tint(xf, bx, yb + fh + 0.05, hd + depth * 0.55, bw + 0.22, 0.12, depth + 0.12)
-    cm.extra_tris += 48u64
+    let depth = 0.55
+    let front_w = bw * 0.60
+    let cx = bx
+    let mid_y = yb + fh * 0.5
+    let zf = hd + depth
+    // roof cap + sill slab (projecting, overhanging the front and returning to wall)
+    cm.extras[SLOT_BAY_FRAME].box_tint(xf, cx, yb + fh + 0.05, hd + depth * 0.55, bw + 0.18, 0.10, depth + 0.16)
+    cm.extras[SLOT_BAY_FRAME].box_tint(xf, cx, yb - 0.05, hd + depth * 0.55, bw + 0.18, 0.10, depth + 0.16)
+    // recessed shadow reveal under the cap + over the sill lip
+    cm.extras[SLOT_METAL].box_tint(xf, cx, yb + fh - 0.015, zf + 0.03, front_w + 0.02, 0.045, 0.05)
+    cm.extras[SLOT_METAL].box_tint(xf, cx, yb + 0.015, zf + 0.03, front_w + 0.02, 0.035, 0.05)
+    // supporting corbels under the sill (readable projection supports)
+    let cbz = hd + depth * 0.80
+    cm.extras[SLOT_METAL].box_tint(xf, cx - front_w * 0.32, yb - 0.14, cbz, 0.09, 0.16, 0.16)
+    cm.extras[SLOT_METAL].box_tint(xf, cx + front_w * 0.32, yb - 0.14, cbz, 0.09, 0.16, 0.16)
+    // front frame panel behind the glass lites
+    cm.extras[SLOT_BAY_FRAME].box_tint(xf, cx, mid_y, zf - 0.045, front_w, fh, 0.09)
+    // three glazed lites on the front face, slightly proud of the frame
+    let gm = 0.10
+    let pane_w = (front_w - gm * 4.0) / 3.0
+    let pane_h = fh - 0.18
+    let pi = 0u64
+    while pi < 3u64 {
+        let px = cx - front_w * 0.5 + gm + pane_w * 0.5 + pi.to_f64() * (pane_w + gm)
+        let slot = if pi == 1u64 { SLOT_GLASS_DARK } else { SLOT_SHUTTER_BLUE }
+        cm.extras[slot].box_tint(xf, px, mid_y, zf + 0.005, pane_w, pane_h, 0.035)
+        pi += 1u64
+    }
+    // mullions + transom bar projecting slightly over the glazing
+    let mut_mi = 1u64
+    while mut_mi < 3u64 {
+        let mx = cx - front_w * 0.5 + mut_mi.to_f64() * (pane_w + gm) - gm * 0.5
+        cm.extras[SLOT_BAY_FRAME].box_tint(xf, mx, mid_y, zf + 0.02, gm, pane_h, 0.05)
+        mut_mi += 1u64
+    }
+    cm.extras[SLOT_BAY_FRAME].box_tint(xf, cx, mid_y + fh * 0.14, zf + 0.02, front_w - gm, 0.07, 0.05)
+    // front corner posts: give the bay a continuous framed edge from the front
+    let post_x = front_w * 0.5 - 0.045
+    cm.extras[SLOT_BAY_FRAME].box_tint(xf, cx - post_x, mid_y, zf + 0.015, 0.09, fh, 0.09)
+    cm.extras[SLOT_BAY_FRAME].box_tint(xf, cx + post_x, mid_y, zf + 0.015, 0.09, fh, 0.09)
+    // angled side cheeks: frame quad + inset glass quad (offset outward)
+    let uv: [f32; 2] = [0.0f32, 0.0f32]
+    let dx = (bw - front_w) * 0.5
+    let mut_side = 0u64
+    while mut_side < 2u64 {
+        let sgn = if mut_side == 0u64 { 1.0 } else { -1.0 }
+        let nrm = xf.dir(sgn * depth, 0.0, dx)
+        let wx = cx + sgn * bw * 0.5
+        let fx = cx + sgn * front_w * 0.5
+        let y0 = yb + 0.04
+        let y1 = yb + fh - 0.04
+        cm.extras[SLOT_BAY_FRAME].quad(
+            xf.pt(wx, y0, hd - 0.01), xf.pt(fx, y0, zf), xf.pt(fx, y1, zf), xf.pt(wx, y1, hd - 0.01),
+            nrm, uv, uv, uv, uv
+        )
+        // inset glazing on the cheek (shrunk 22%, pushed 0.03 along normal)
+        let nl = std.f64.sqrt(depth * depth + dx * dx)
+        let ox = sgn * depth / nl * 0.03
+        let oz = dx / nl * 0.03
+        let t0 = 0.22
+        let t1 = 0.78
+        let ax = wx + (fx - wx) * t0 + ox
+        let az = hd - 0.01 + (zf - (hd - 0.01)) * t0 + oz
+        let bx2 = wx + (fx - wx) * t1 + ox
+        let bz2 = hd - 0.01 + (zf - (hd - 0.01)) * t1 + oz
+        let sy0 = y0 + (y1 - y0) * 0.14
+        let sy1 = y1 - (y1 - y0) * 0.14
+        cm.extras[SLOT_GLASS_DARK].quad(
+            xf.pt(ax, sy0, az), xf.pt(bx2, sy0, bz2), xf.pt(bx2, sy1, bz2), xf.pt(ax, sy1, az),
+            nrm, uv, uv, uv, uv
+        )
+        mut_side += 1u64
+    }
+    cm.extra_tris += 12u64 * 15u64 + 8u64
+}
+
+/// Adds an n-gon prism (e.g. cylindrical roof tank) in the local frame centred
+/// at (cx, cz) between y0 and y1 with radius r into tint slot `slot`.
+priv fn add_prism(mut cm: CityMesh, xf: Xf, slot: u64, cx: f64, cz: f64, y0: f64, y1: f64, r: f64, sides: u64) -> () {
+    let n = if sides < 3u64 { 3u64 } else { sides }
+    let uv: [f32; 2] = [0.0f32, 0.0f32]
+    let i = 0u64
+    while i < n {
+        let a0 = TAU * i.to_f64() / n.to_f64()
+        let a1 = TAU * (i + 1u64).to_f64() / n.to_f64()
+        let x0 = cx + r * std.f64.cos(a0)
+        let z0 = cz + r * std.f64.sin(a0)
+        let x1 = cx + r * std.f64.cos(a1)
+        let z1 = cz + r * std.f64.sin(a1)
+        let am = (a0 + a1) * 0.5
+        let nrm = xf.dir(std.f64.cos(am), 0.0, std.f64.sin(am))
+        cm.extras[slot].quad(
+            xf.pt(x0, y0, z0), xf.pt(x1, y0, z1), xf.pt(x1, y1, z1), xf.pt(x0, y1, z0),
+            nrm, uv, uv, uv, uv
+        )
+        cm.extras[slot].oriented_tri(xf.pt(cx, y1, cz), xf.pt(x1, y1, z1), xf.pt(x0, y1, z0), xf.dir(0.0, 1.0, 0.0), uv, uv, uv)
+        i += 1u64
+    }
+    cm.extra_tris += n * 3u64
 }
 
 /// Gabled pitched roof with shingle-textured slopes (`pitched[style]`),
@@ -435,11 +538,16 @@ priv fn add_pitched_roof(
                 let z_slope = t * ez
                 let y_slope = h + rh * (1.0 - t) + 0.25
                 cm.extras[SLOT_TRIM].box_tint(xf, dx, y_slope, z_slope + 0.45, 1.20, 1.20, 1.50)
-                cm.extras[SLOT_GLASS_DARK].box_tint(xf, dx, y_slope + 0.08, z_slope + 1.23, 0.64, 0.74, 0.06)
+                let dzf = z_slope + 1.20
+                cm.extras[SLOT_BAY_FRAME].box_tint(xf, dx, y_slope + 0.04, dzf, 0.86, 0.94, 0.06)
+                cm.extras[SLOT_GLASS_DARK].box_tint(xf, dx, y_slope + 0.06, dzf + 0.05, 0.70, 0.78, 0.04)
+                cm.extras[SLOT_BAY_FRAME].box_tint(xf, dx, y_slope + 0.06, dzf + 0.08, 0.06, 0.78, 0.05)
+                cm.extras[SLOT_BAY_FRAME].box_tint(xf, dx, y_slope + 0.34, dzf + 0.08, 0.70, 0.06, 0.05)
+                cm.extras[SLOT_TRIM].box_tint(xf, dx, y_slope - 0.44, dzf + 0.04, 0.98, 0.10, 0.18)
                 // small gable cap (two slope quads)
                 cm.extras[ridge_slot].oriented_tri(xf.pt(dx - 0.72, y_slope + 0.60, z_slope + 1.32), xf.pt(dx + 0.72, y_slope + 0.60, z_slope + 1.32), xf.pt(dx, y_slope + 1.02, z_slope + 0.95), xf.dir(0.0, 0.7, 0.7), uv, uv, uv)
                 cm.extras[ridge_slot].oriented_tri(xf.pt(dx - 0.72, y_slope + 0.60, z_slope + 0.75), xf.pt(dx + 0.72, y_slope + 0.60, z_slope + 0.75), xf.pt(dx + 0.72, y_slope + 0.60, z_slope + 1.32), xf.dir(0.0, 1.0, 0.0), uv, uv, uv)
-                cm.extra_tris += 24u64 + 2u64
+                cm.extra_tris += 72u64 + 2u64
                 mut_dormers += 1u64
                 di += 1u64
             }
@@ -483,10 +591,15 @@ priv fn add_pitched_roof(
             let x_slope = t * ex
             let y_slope = h + rh * (1.0 - t) + 0.25
             cm.extras[SLOT_TRIM].box_tint(xf, x_slope + 0.45, y_slope, dx, 1.50, 1.20, 1.20)
-            cm.extras[SLOT_GLASS_DARK].box_tint(xf, x_slope + 1.23, y_slope + 0.08, dx, 0.06, 0.74, 0.64)
+            let dxf = x_slope + 1.20
+            cm.extras[SLOT_BAY_FRAME].box_tint(xf, dxf, y_slope + 0.04, dx, 0.06, 0.94, 0.86)
+            cm.extras[SLOT_GLASS_DARK].box_tint(xf, dxf + 0.05, y_slope + 0.06, dx, 0.04, 0.78, 0.70)
+            cm.extras[SLOT_BAY_FRAME].box_tint(xf, dxf + 0.08, y_slope + 0.06, dx, 0.05, 0.78, 0.06)
+            cm.extras[SLOT_BAY_FRAME].box_tint(xf, dxf + 0.08, y_slope + 0.34, dx, 0.05, 0.06, 0.70)
+            cm.extras[SLOT_TRIM].box_tint(xf, dxf + 0.04, y_slope - 0.44, dx, 0.18, 0.10, 0.98)
             cm.extras[ridge_slot].oriented_tri(xf.pt(x_slope + 1.32, y_slope + 0.60, dx - 0.72), xf.pt(x_slope + 1.32, y_slope + 0.60, dx + 0.72), xf.pt(x_slope + 0.95, y_slope + 1.02, dx), xf.dir(0.7, 0.7, 0.0), uv, uv, uv)
             cm.extras[ridge_slot].oriented_tri(xf.pt(x_slope + 0.75, y_slope + 0.60, dx - 0.72), xf.pt(x_slope + 0.75, y_slope + 0.60, dx + 0.72), xf.pt(x_slope + 1.32, y_slope + 0.60, dx + 0.72), xf.dir(0.0, 1.0, 0.0), uv, uv, uv)
-            cm.extra_tris += 24u64 + 2u64
+            cm.extra_tris += 72u64 + 2u64
             mut_dormers += 1u64
         }
         mut_units += 1u64 + 1u64
@@ -494,57 +607,106 @@ priv fn add_pitched_roof(
     (mut_units, mut_dormers)
 }
 
-/// Flat-roof units: stair bulkhead, AC boxes, louver stack with slat stripes,
-/// vent pipes and a secondary box, all spaced inside the roof footprint.
+/// Bitmask of distinct roof-unit forms selected for a building seed:
+/// bit 0 louvered box, bit 1 cylindrical tank on legs, bit 2 stair bulkhead
+/// with door, bit 3 vent pipes + skylight. At least two forms are always set.
+pub fn roof_unit_kinds(seed: u64) -> u64 {
+    let r = rng_new(seed ^ 0x9A1C0FFEEu64)
+    let h0 = rng_unit(mut r)
+    let h1 = rng_unit(mut r)
+    let h2 = rng_unit(mut r)
+    let mut_mask = 4u64 // bulkhead always
+    let mut_m2 = mut_mask
+    if h0 < 0.72 { mut_m2 = mut_m2 | 1u64 }
+    if h1 < 0.58 { mut_m2 = mut_m2 | 2u64 }
+    if h2 < 0.65 { mut_m2 = mut_m2 | 8u64 }
+    if mut_m2 == 4u64 { mut_m2 = mut_m2 | 1u64 }
+    mut_mask = mut_m2
+    mut_mask
+}
+
+/// Flat-roof units selected by seed from four distinct forms: stair bulkhead
+/// with door, louvered box, cylindrical tank on legs, vent pipes + skylight
+/// (plus an occasional secondary slate box), spaced inside the roof footprint.
 priv fn add_roof_units(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64, seed: u64) -> u64 {
+    let mask = roof_unit_kinds(seed)
     let mut_r = rng_new(seed ^ 0x9A1C0FFEEu64)
     let sx = fmax(hw - 1.7, 0.35)
     let sz = fmax(hd - 1.6, 0.35)
     let mut_n = 0u64
-    // bulkhead
+    // stair bulkhead with framed door + overhanging cap
     let bx = rng_range(mut mut_r, -sx, sx)
     let bz = rng_range(mut mut_r, -sz, sz)
     cm.extras[SLOT_TRIM].box_tint(xf, bx, h + 1.25, bz, 2.6, 2.5, 2.3)
-    cm.extras[SLOT_METAL].box_tint(xf, bx, h + 2.56, bz, 2.9, 0.12, 2.6)
-    cm.extra_tris += 24u64
+    cm.extras[SLOT_SLATE].box_tint(xf, bx, h + 2.56, bz, 2.9, 0.12, 2.6)
+    cm.extras[SLOT_WOOD].box_tint(xf, bx, h + 1.05, bz + 1.18, 0.86, 1.92, 0.06)
+    cm.extras[SLOT_METAL].box_tint(xf, bx + 0.30, h + 1.02, bz + 1.23, 0.08, 0.16, 0.05)
+    cm.extra_tris += 12u64 * 4u64
     mut_n += 1u64
-    // AC boxes
-    let nac = 2u64 + (if rng_unit(mut mut_r) < 0.55 { 1u64 } else { 0u64 })
-    let ai = 0u64
-    while ai < nac {
-        let ax = rng_range(mut mut_r, -sx, sx)
-        let az = rng_range(mut mut_r, -sz, sz)
-        let s = 0.85 + 0.40 * rng_unit(mut mut_r)
-        cm.extras[SLOT_METAL].box_tint(xf, ax, h + 0.45 * s, az, 1.5 * s, 0.9 * s, 1.05 * s)
-        cm.extra_tris += 12u64
-        mut_n += 1u64
-        ai += 1u64
-    }
-    // louver stack: box with 3 horizontal slat stripes on the front
-    if rng_unit(mut mut_r) < 0.70 {
+    // louvered box with four horizontal slat blades
+    if (mask & 1u64) != 0u64 {
         let lx = rng_range(mut mut_r, -sx, sx)
         let lz = rng_range(mut mut_r, -sz, sz)
-        cm.extras[SLOT_METAL].box_tint(xf, lx, h + 0.46, lz, 1.9, 0.92, 1.15)
+        cm.extras[SLOT_METAL].box_tint(xf, lx, h + 0.50, lz, 1.9, 1.0, 1.2)
         let li = 0i64
-        while li < 3i64 {
-            let yy = h + 0.46 - 0.28 + li.to_f64() * 0.26
-            cm.extras[SLOT_METAL].box_tint(xf, lx, yy, lz + 0.58, 2.0, 0.10, 0.10)
+        while li < 4i64 {
+            let yy = h + 0.50 - 0.36 + li.to_f64() * 0.24
+            cm.extras[SLOT_METAL].box_tint(xf, lx, yy, lz + 0.62, 1.7, 0.08, 0.07)
             li += 1i64
         }
-        cm.extra_tris += 12u64 + 36u64
+        cm.extra_tris += 12u64 * 5u64
         mut_n += 1u64
     }
-    // roof vent pipes
-    let nv = 1u64 + (if rng_unit(mut mut_r) < 0.5 { 1u64 } else { 0u64 })
-    let vi = 0u64
-    while vi < nv {
-        let vx = rng_range(mut mut_r, -sx, sx)
-        let vz = rng_range(mut mut_r, -sz, sz)
-        cm.extras[SLOT_METAL].box_tint(xf, vx, h + 0.55, vz, 0.24, 1.1, 0.24)
-        cm.extras[SLOT_METAL].box_tint(xf, vx, h + 1.12, vz, 0.38, 0.08, 0.38)
+    // cylindrical tank on legs (8-sided prism + conical cap)
+    if (mask & 2u64) != 0u64 {
+        let tx = rng_range(mut mut_r, -sx, sx)
+        let tz = rng_range(mut mut_r, -sz, sz)
+        let tr = 0.62
+        let li = 0u64
+        while li < 4u64 {
+            let a = TAU * (li.to_f64() * 0.25 + 0.125)
+            let lx = tx + tr * 0.72 * std.f64.cos(a)
+            let lz = tz + tr * 0.72 * std.f64.sin(a)
+            cm.extras[SLOT_METAL].box_tint(xf, lx, h + 0.35, lz, 0.09, 0.70, 0.09)
+            li += 1u64
+        }
+        add_prism(mut cm, xf, SLOT_SLATE, tx, tz, h + 0.70, h + 1.95, tr, 8u64)
+        let uv: [f32; 2] = [0.0f32, 0.0f32]
+        let ci = 0u64
+        while ci < 8u64 {
+            let a0 = TAU * ci.to_f64() / 8.0
+            let a1 = TAU * (ci + 1u64).to_f64() / 8.0
+            let x0 = tx + 0.70 * std.f64.cos(a0)
+            let z0 = tz + 0.70 * std.f64.sin(a0)
+            let x1 = tx + 0.70 * std.f64.cos(a1)
+            let z1 = tz + 0.70 * std.f64.sin(a1)
+            let am = (a0 + a1) * 0.5
+            let nrm = xf.dir(std.f64.cos(am) * 0.6, 0.8, std.f64.sin(am) * 0.6)
+            cm.extras[SLOT_METAL].oriented_tri(xf.pt(tx, h + 2.22, tz), xf.pt(x1, h + 1.95, z1), xf.pt(x0, h + 1.95, z0), nrm, uv, uv, uv)
+            ci += 1u64
+        }
+        cm.extra_tris += 4u64 * 12u64 + 8u64
+        mut_n += 1u64
+    }
+    // vent pipes + low skylight frame/glass
+    if (mask & 8u64) != 0u64 {
+        let nv = 1u64 + (if rng_unit(mut mut_r) < 0.5 { 1u64 } else { 0u64 })
+        let vi = 0u64
+        while vi < nv {
+            let vx = rng_range(mut mut_r, -sx, sx)
+            let vz = rng_range(mut mut_r, -sz, sz)
+            cm.extras[SLOT_METAL].box_tint(xf, vx, h + 0.55, vz, 0.22, 1.10, 0.22)
+            cm.extras[SLOT_METAL].box_tint(xf, vx, h + 1.14, vz, 0.38, 0.08, 0.38)
+            cm.extra_tris += 24u64
+            mut_n += 1u64
+            vi += 1u64
+        }
+        let kx = rng_range(mut mut_r, -(sx * 0.8), sx * 0.8)
+        let kz = rng_range(mut mut_r, -(sz * 0.8), sz * 0.8)
+        cm.extras[SLOT_TRIM].box_tint(xf, kx, h + 0.12, kz, 1.35, 0.24, 1.05)
+        cm.extras[SLOT_GLASS_DARK].box_tint(xf, kx, h + 0.26, kz, 1.05, 0.06, 0.75)
         cm.extra_tris += 24u64
         mut_n += 1u64
-        vi += 1u64
     }
     // secondary slate box
     if rng_unit(mut mut_r) < 0.50 {
@@ -555,6 +717,24 @@ priv fn add_roof_units(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64, seed:
         mut_n += 1u64
     }
     mut_n
+}
+
+/// Slim cast-iron downpipe at local x with hopper head and wall brackets
+/// (geometry extra replacing the old painted tile pipe).
+priv fn add_downpipe(mut cm: CityMesh, xf: Xf, x: f64, hd: f64, h: f64) -> () {
+    let cz = hd + 0.085
+    cm.extras[SLOT_METAL].box_tint(xf, x, h * 0.5, cz, 0.11, h, 0.10)
+    cm.extras[SLOT_METAL].box_tint(xf, x, h - 0.18, cz + 0.02, 0.19, 0.30, 0.16)
+    cm.extra_tris += 24u64
+    let nb = (h / 1.3).to_u64()
+    let n = if nb < 2u64 { 2u64 } else { nb }
+    let bi = 0u64
+    while bi < n {
+        let by = 0.9 + bi.to_f64() * ((h - 1.6) / (n - 1u64).to_f64())
+        cm.extras[SLOT_METAL].box_tint(xf, x, by, hd + 0.055, 0.20, 0.07, 0.13)
+        bi += 1u64
+    }
+    cm.extra_tris += n * 12u64
 }
 
 // ---------------------------------------------------------------- add_building
@@ -621,19 +801,24 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
 
     // 4. wall extras: quoins, pilasters, sills, lintels, window surrounds
     if sp.quoins {
-        let f = 0u64
-        while f < fit.floors {
-            let y = f.to_f64() * fit.floor_h + fit.floor_h * 0.42
-            let long = (f + hash_u(f, 1u64, spec.seed) % 2u64) % 2u64 == 0u64
-            let qw = if long { 0.66 } else { 0.42 }
-            let qw2 = if long { 0.42 } else { 0.66 }
-            let y2 = y + (if long { 0.40 } else { -0.40 })
-            cm.extras[SLOT_BRICK_DARK].box_tint(xf, -(hw - qw * 0.5 + 0.02), y, hd + 0.11, qw, 0.42, 0.22)
-            cm.extras[SLOT_BRICK_DARK].box_tint(xf, hw - qw * 0.5 + 0.02, y, hd + 0.11, qw, 0.42, 0.22)
-            cm.extras[SLOT_BRICK_DARK].box_tint(xf, -(hw - qw2 * 0.5 + 0.02), y2, hd + 0.11, qw2, 0.32, 0.20)
-            cm.extras[SLOT_BRICK_DARK].box_tint(xf, hw - qw2 * 0.5 + 0.02, y2, hd + 0.11, qw2, 0.32, 0.20)
-            cm.extra_tris += 48u64
-            f += 1u64
+        // continuous alternating long/short quoin chain up each front corner:
+        // half-brick-thick blocks (~0.135 m projection) over a thin dark
+        // shadow-gap backing, one course every 0.32 m
+        let qh = 0.30
+        let qn = ((h - 0.9) / 0.32).to_u64() + 1u64
+        let q = 0u64
+        while q < qn {
+            let y = 0.38 + q.to_f64() * 0.32
+            let long = (q % 2u64) == 0u64
+            let qw = if long { 0.58 } else { 0.36 }
+            let xl = -(hw - qw * 0.5 + 0.02)
+            let xr = hw - qw * 0.5 + 0.02
+            cm.extras[SLOT_METAL].box_tint(xf, xl, y, hd + 0.035, qw + 0.035, qh + 0.03, 0.05)
+            cm.extras[SLOT_METAL].box_tint(xf, xr, y, hd + 0.035, qw + 0.035, qh + 0.03, 0.05)
+            cm.extras[SLOT_BRICK_DARK].box_tint(xf, xl, y, hd + 0.09, qw, qh, 0.09)
+            cm.extras[SLOT_BRICK_DARK].box_tint(xf, xr, y, hd + 0.09, qw, qh, 0.09)
+            cm.extra_tris += 12u64 * 4u64
+            q += 1u64
         }
     }
     if sp.pilasters {
@@ -842,9 +1027,22 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
         let nf = if fit.upper_floors < 2u64 { fit.upper_floors } else { 2u64 }
         let fbi = 0u64
         while fbi < nf {
-            let yb = fit.storefront_h + (fbi + 1u64).to_f64() * ufh - 0.95
-            add_bay_window(mut cm, xf, bx, yb, hd, bw, ufh * 0.68)
+            // each bay sits over the first window bay of one upper floor
+            // (matches the window rect in the cell: 0.26..0.78 of floor height)
+            let cell_base = fit.storefront_h + fbi.to_f64() * ufh
+            let yb = cell_base + ufh * 0.26
+            add_bay_window(mut cm, xf, bx, yb, hd, bw, ufh * 0.52)
             fbi += 1u64
+        }
+        // bay-edge downpipe with hopper head + brackets (geometry, not texture)
+        if fit.bays >= 2u64 {
+            let edge_i = if style == STYLE_BRICK {
+                if fit.bays >= 4u64 { 3u64 } else { 1u64 }
+            } else {
+                if fit.bays >= 2u64 { 1u64 } else { 0u64 }
+            }
+            let dxp = -hw + edge_i.to_f64() * bay_w
+            add_downpipe(mut cm, xf, dxp, hd, h)
         }
     }
 
@@ -864,11 +1062,20 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
                     cm.extras[SLOT_METAL].box_tint(xf, bx, cell_base + ufh * 0.12 - 0.20, hd + 0.22, 0.86, 0.06, 0.46)
                     cm.extra_tris += 24u64
                 } else if hb < 0.26 {
-                    // window box planter
-                    cm.extras[SLOT_PLANT_GREEN].box_tint(xf, bx, cell_base + ufh * 0.10, hd + 0.22, bay_w * 0.44, 0.22, 0.28)
-                    cm.extras[SLOT_PLANT_GREEN].box_tint(xf, bx - 0.25 * bay_w, cell_base + ufh * 0.10 + 0.17, hd + 0.22, bay_w * 0.16, 0.18, 0.20)
-                    cm.extras[SLOT_PLANT_GREEN].box_tint(xf, bx + 0.22 * bay_w, cell_base + ufh * 0.10 + 0.14, hd + 0.22, bay_w * 0.12, 0.16, 0.18)
-                    cm.extra_tris += 36u64
+                    // window box planter: stone body + soil + foliage blobs
+                    let pw = bay_w * 0.44
+                    let py = cell_base + ufh * 0.10
+                    cm.extras[SLOT_STONE_MID].box_tint(xf, bx, py, hd + 0.22, pw, 0.22, 0.28)
+                    cm.extras[SLOT_WOOD].box_tint(xf, bx, py + 0.12, hd + 0.22, pw * 0.90, 0.05, 0.22)
+                    let fb = 0u64
+                    while fb < 4u64 {
+                        let fx = bx - pw * 0.36 + fb.to_f64() * pw * 0.24 + (rng_unit(mut mut_r) - 0.5) * 0.06
+                        let fh2 = 0.16 + 0.14 * rng_unit(mut mut_r)
+                        let fw2 = pw * (0.18 + 0.10 * rng_unit(mut mut_r))
+                        cm.extras[SLOT_PLANT_GREEN].box_tint(xf, fx, py + 0.14 + fh2 * 0.5, hd + 0.22, fw2, fh2, 0.20)
+                        fb += 1u64
+                    }
+                    cm.extra_tris += 12u64 * 6u64
                 } else if hb < 0.38 && (style == STYLE_RENDER || style == STYLE_BRICK) {
                     // a pair of open shutters on selected windows
                     let sw = bay_w * 0.14
@@ -881,15 +1088,19 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
             f += 1u64
         }
     }
-    // storefront sign band + hanging sign + door push bars (every style)
+    // clean hanging blade sign at a bay edge (perpendicular to the wall) +
+    // door push bars: no big slab covering the textured fascia band
     {
-        let sign_w = fmin(4.2, spec.w * 0.34)
-        cm.extras[SLOT_SIGN_WARM].box_tint(xf, door_x - hw * 0.35, fit.storefront_h - 0.36, hd + 0.26, sign_w, 0.52, 0.22)
-        cm.extras[SLOT_SIGN_WARM].box_tint(xf, door_x + hw * 0.36, fit.storefront_h - 0.30, hd + 0.40, 0.72, 0.72, 0.14)
+        let hx = -hw + bay_w * (if fit.bays > 1u64 { (fit.bays - 1u64).to_f64() } else { 0.0 }) - 0.25
+        let hy = fit.storefront_h - 1.22
+        cm.extras[SLOT_METAL].box_tint(xf, hx, hy + 0.46, hd + 0.30, 0.07, 0.07, 0.60)
+        cm.extras[SLOT_METAL].box_tint(xf, hx - 0.22, hy + 0.34, hd + 0.42, 0.04, 0.24, 0.04)
+        cm.extras[SLOT_METAL].box_tint(xf, hx + 0.22, hy + 0.34, hd + 0.42, 0.04, 0.24, 0.04)
+        cm.extras[SLOT_SIGN_WARM].box_tint(xf, hx, hy, hd + 0.44, 0.62, 0.46, 0.06)
         let pb0 = fit.storefront_h * 0.46
         cm.extras[SLOT_METAL].box_tint(xf, door_x - 0.22, pb0, hd + 0.18, 0.06, 0.86, 0.08)
         cm.extras[SLOT_METAL].box_tint(xf, door_x + 0.22, pb0, hd + 0.18, 0.06, 0.86, 0.08)
-        cm.extra_tris += 12u64 + 12u64 + 24u64
+        cm.extra_tris += 12u64 * 4u64 + 24u64
     }
 
     // 9. balconies (residential)

@@ -6,7 +6,7 @@ lit-window emissive tiles, and batched geometry extras (cornice, parapet,
 balconies, entrance steps/canopy, roof units, pitched roofs) — without any
 model files or textures shipped with the app.
 
-Status: **v0.2.0** (Blood 0.0.19). Pure library: no services (`grep -n
+Status: **v0.3.0** (Blood 0.0.19). Pure library: no services (`grep -n
 "needs\s*{" src/` is empty), deterministic, no rendering/GPU types, no sky or
 app vocabulary. Depends on `geom` (`Vec3`) and `png` (`png.encode` /
 `png.Image` for PNG helpers and fixtures).
@@ -55,8 +55,8 @@ Style table as implemented (`style_spec`):
 
 | Style | bay_m | floor_m | ground_scale | parapet_h | cornice | extras |
 | --- | --- | --- | --- | --- | --- | --- |
-| brick | 3.6 | 3.0 | 1.05 | 0 | — | quoins, sills, lintels, balconies, pitched, dormers, 2 steps |
-| render | 3.4 | 3.0 | 1.05 | 0.90 | — | sills, balconies, 2 steps, canopy |
+| brick | 3.6 | 3.0 | 1.05 | 0 | — | quoins, sills, lintels, balconies, bay windows, pitched, dormers, 2 steps |
+| render | 3.4 | 3.0 | 1.05 | 0.90 | — | sills, balconies, bay windows, 2 steps, canopy |
 | glass | 2.4 | 3.6 | 1.55 | 1.00 | roof trim | copper canopy (podium band 1.55x floor) |
 | grid | 3.2 | 3.4 | 1.30 | 0.95 | 1 band + dentils | awning, 1 step |
 | warehouse | 4.6 | 5.0 | 1.25 | 0 | — | pitched, dock + bollards |
@@ -76,22 +76,22 @@ and `extra_tint(slot)` as the tint multiplier.
 
 | Slot | Constant | Hex (sRGB) | Used for |
 | --- | --- | --- | --- |
-| 0 | `SLOT_TRIM` | `#b4ada0` | parapet + cap, cornice bands/dentils, plinth, bulkhead, canopy slab, steps, sills/lintels (brick), sills/jambs (civic is cream), eave fascia, roof vent caps, dormer body |
-| 1 | `SLOT_METAL` | `#3e434a` | balcony railings/posts, AC boxes, louver stack + slats, vent pipes, gutters/downspouts, downspout, floor bands + mullion fins (glass), structural columns + dock canopy (warehouse) |
+| 0 | `SLOT_TRIM` | `#b4ada0` | parapet + cap, cornice bands/dentils, plinth, bulkhead, canopy slab, steps, sills/lintels (brick), eave fascia, roof vent caps, dormer body, balcony top/side rails |
+| 1 | `SLOT_METAL` | `#505762` | balcony railings/posts/balusters, AC boxes, louver stack + slats, vent pipes, gutters/downspouts, bay-edge downpipe + brackets + hopper, bay shadow reveals/corbels, quoin shadow backing, hanging-sign arm/hangers, floor bands + mullion fins (glass), structural columns + dock canopy (warehouse) |
 | 2 | `SLOT_TERRACOTTA` | `#94482f` | ridge caps + chimney caps on brick pitched roofs |
-| 3 | `SLOT_SLATE` | `#434a54` | ridge caps (warehouse), secondary roof boxes |
+| 3 | `SLOT_SLATE` | `#434a54` | ridge caps (warehouse), cylindrical roof tanks, secondary roof boxes, skylight frame glass base |
 | 4 | `SLOT_AWNING` | `#8a2a22` | storefront awning (grid) |
 | 5 | `SLOT_CREAM` | `#d6cbb4` | civic pilasters, sills, base course, steps, canopy columns, entablature, pediment, parapet balustrade blocks |
-| 6 | `SLOT_BRICK_DARK` | `#7c4536` | brick quoins, gable ends, chimney stacks |
-| 7 | `SLOT_WOOD` | `#5c4630` | balcony door panels |
-| 8 | `SLOT_GLASS_DARK` | `#1a2026` | dormer window insets |
+| 6 | `SLOT_BRICK_DARK` | `#7c4536` | continuous alternate long/short brick quoins, gable ends, chimney stacks |
+| 7 | `SLOT_WOOD` | `#5c4630` | balcony door panels, planter soil, entrance doors |
+| 8 | `SLOT_GLASS_DARK` | `#435d72` | bay-window centre lite + cheek glazing, balcony-door upper pane, dormer glass, skylight glazing |
 | 9 | `SLOT_COPPER` | `#3f6b5e` | glass + civic entrance canopy / fascia |
-| 10 | `SLOT_STONE_MID` | `#8f8672` | render window sills |
+| 10 | `SLOT_STONE_MID` | `#8f8672` | balcony slabs, planter bodies, render window sills, bay sill/cap base |
 | 11 | `SLOT_SAFETY_YELLOW` | `#c9a227` | warehouse dock bollards |
-| 12 | `SLOT_SIGN_WARM` | `#f1d9a8` | storefront sign band + hanging sign |
-| 13 | `SLOT_PLANT_GREEN` | `#4e6b3a` | window-box planters + foliage |
-| 14 | `SLOT_BAY_FRAME` | `#5b5145` | 3D bay-window frames/caps (brick/render) |
-| 15 | `SLOT_SHUTTER_BLUE` | `#3c5568` | open shutters on selected brick/render windows |
+| 12 | `SLOT_SIGN_WARM` | `#f1d9a8` | hanging blade sign board (perpendicular + parallel read under bracket) |
+| 13 | `SLOT_PLANT_GREEN` | `#4a6038` | window-box foliage blobs |
+| 14 | `SLOT_BAY_FRAME` | `#cbc0aa` | projecting bay-window frames/caps/sills/mullions/corner posts, dormer framed windows |
+| 15 | `SLOT_SHUTTER_BLUE` | `#35495a` | bay-window side-lite glazing, open shutters on selected brick/render windows |
 
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
@@ -109,41 +109,56 @@ Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
 - `facade_wall_texture(style, variant)` / `facade_wall_texture_wear(style, variant, wear)` -> `TexRgba` —
   1024² wall albedo (4×4 cells of 256 px): hi-res base (variant palette) restored
   in wall fields over a 2x upscaled logical stage plus crisp 1024² overlays.
-  Brick 48 courses × 20 bricks (21.33/51.2 px), running bond, ~3 px mortar,
-  per-brick tone/bevel/grain, odd bricks, stone lintel+keystone or soldier
-  course, 6-over-6 sash, alternate-size quoins, single downpipe; render
-  shutters, dressed lintel, 1-over-1/casement sash, quoins, downpipe; glass
-  variant-tinted panes with reflections/spandrel/transom/blinds/curtains;
-  grid 256 px precast panels with bevels/pores/tie holes/2x2 muntins; warehouse
-  16 px corrugation/seams/bolts/rust; civic ashlar, pilasters, entablature,
-  keystone, stone muntins, quoins. `wear` (`WEAR_CLEAN`/`WEAR_WEATHERED`)
-  scales rain/soot/efflorescence/bottom-row grime.
-- `facade_wall_lights(style, variant) -> TexRgba` — 512² emissive tile aligned
-  to the glass panes of the wall albedo. Lit windows are grouped into
-  horizontal room runs per floor row, upper rows are sparser, brightness is
-  drawn from dim/normal/hot tiers with blinds at 1/4, 1/2, 3/4 cover
-  (gradient slats), curtains/sheer, furniture/ceiling/plant silhouettes, radial
-  lamp glow, ceiling-light line and rare TV-flicker tint; warm/pale/cool mix
-  with a dim cool tier; clipping is controlled (fixtures 0.74–1.47% of lit
-  pixels R ≥ 250, documented threshold 5%). Helpers: `glass_panes(style) -> Panes`
-  (glass sub-pane rectangles in cell coordinates), `window_probe(style) ->
-  (u64, u64)` (pixel offset sampled by `cell_lit`), `lit_base(kind)`,
+  Brick 160 courses × 56 bricks (6.4/18.29 px = ~0.075/0.21 m at 3.0/3.6 m per
+  256 px), running bond with half-brick (9.14 px) offset, ~1 px grey-tan mortar
+  (`(130,123,110)`, low-contrast, periodic variation), per-brick tone ±6% and
+  occasional dark brick (<1.1%; total dark <2.5%), fine grain/mottle, dressed
+  stone lintel+keystone or soldier course, 6-over-6 sash, weathering overlay
+  (short rain streaks under some sills, corner soot, occasional efflorescence,
+  bottom-row grime) faded back to the periodic base at the tile border. Quoins
+  and downpipes are **geometry extras** (not painted). Render shutters, dressed
+  lintel, 1-over-1/casement sash; glass variant-tinted panes with
+  reflections/spandrel/transom/blinds/curtains; grid 256 px precast panels with
+  bevels/pores/tie holes/2x2 muntins; warehouse 16 px corrugation/seams/bolts/
+  rust; civic ashlar, pilasters, entablature, keystone, stone muntins, plus
+  per-cell tinted reflective glazing in the window frame. `wear` (`WEAR_CLEAN`/
+  `WEAR_WEATHERED`) scales rain/soot/efflorescence/bottom-row grime. Tile edges
+  are strictly seamless: the outer 12 px fade to `wall_base_pixel` so border
+  columns/rows equal the periodic base (edge-diff <= base edge-diff + 1).
+- `facade_wall_lights(style, variant) -> TexRgba` — 512² emissive tile on a
+  strict 4×4 logical grid sharing the wall cells' UVs (`CELL = 128`, wall cell
+  = 256). Lit windows are grouped into horizontal room runs (2–3 bays; masonry
+  styles may reach 4; glass/grid never light a full 4-bay row), upper rows are
+  sparser, room kind/tier follow cumulative cyclic schedules balanced across
+  all 16 variants (cool ~30%, dim/normal/hot 55/35/10), blinds at 1/4, 1/2,
+  3/4 cover (gradient slats; hem), side curtains with width fractions + sheer,
+  lowered louvre blades, varied furniture silhouettes (desk+chair, plant,
+  picture frame, sofa), clear glass ceiling line; double radial lamp glow (soft
+  core + wide dim halo), mullion/frame dark cuts matching wall panes. Hot tier
+  caps R ≤ 250 (fixtures max 226–232, clipped fraction 0.0000 for every style).
+  Helpers: `glass_panes(style) -> Panes` (glass sub-pane rectangles in cell
+  coordinates), `window_probe(style) -> (u64, u64)` (upper-left sub-lite pixel
+  inside the first pane, clear of cuts), `radial_falloff(d, r)`, `lit_base(kind)`,
   `lit_colour(kind, level)`, `cell_lit(lights, style, col, row)`,
-  `cell_level(lights, style, col, row)`.
+  `cell_level(lights, style, col, row)` (peak over top/mid/bottom centre samples).
 - `facade_storefront_texture(style, variant) -> TexRgba` — 256×128 albedo
-  strip, 4 bays × 1 ground floor: clean sign fascia with flat motif blocks
-  (logo square + 1–2 word bars, palette per style), doors (brick panel door,
-  render teal panel door, grid glass door, warehouse roller shutters + slatted
-  personnel door + strip window, glass lobby door + sidelights, civic portal
-  with columns/fanlight/double doors), display windows with shelves and
-  product blocks, plinth/stone base. Component helper: `draw_storefront_bay(mut
-  t, style, bay, seed)`.
+  strip, 4 bays × 1 ground floor: one continuous framed fascia band (single
+  background colour per style, full 64 px per bay, light top reveal, dark
+  underside, slim 2 px bay dividers; one repeated abstract logo/word-bar motif
+  per style; palette: glass graphite/cyan, grid charcoal/amber, warehouse
+  ochre/black, civic stone/brown, render teal/cream, brick forest green/cream),
+  doors (brick panel door, render teal panel door, grid glass door, warehouse
+  roller shutters + slatted personnel door + strip window, glass lobby door +
+  sidelights, civic portal with columns/fanlight/double doors), display windows
+  as dark glass with subtle reflection bands (no painted shelves/product
+  blocks; interior content lives in emissive), plinth/stone base. Component
+  helper: `draw_storefront_bay(mut t, style, bay, seed)`.
 - `facade_storefront_lights(style, variant) -> TexRgba` — 256×128 emissive
   strip (moderate glow: shop-window panes with silhouette, door/fanlight,
-  sign motif glow, warehouse wall lamps); no channel reaches 250 (max 245), so
-  storefront glow stays below the bloom threshold while wall lights supply the
-  halos. Component helper: `draw_storefront_lights_bay(mut t, style, bay,
-  seed)`.
+  sign motif glow, warehouse wall lamps), pair-correlated lit gate so lit runs
+  vary bay to bay; no channel reaches 250 (fixtures max 183–239), so storefront
+  glow stays below the bloom threshold while wall lights supply the halos.
+  Component helper: `draw_storefront_lights_bay(mut t, style, bay, seed)`.
 - `roof_texture(variant) -> TexRgba` — 256² flat-roof gravel/tar luminance map
   (seamless 128 px seams, patches, pebbles); multiply by `StyleSpec.roof_tone`.
 - `roof_pitched_texture(style, variant) -> TexRgba` — 256² pitched-roof
@@ -214,10 +229,17 @@ CityMesh { upper: Vec<MeshBuf>, front: Vec<MeshBuf>, roofs: Vec<MeshBuf>,
   gabled roof (shingle/slate slopes into `pitched[style]` with meter-scaled
   UVs, gables/ridge cap into extras), and style-gated extras:
   - pavement plinth, rain gutter + two downspouts (all styles);
-  - brick: toothed corner quoins (2 blocks per corner per floor), per-window
-    sills + lintels, chimney stacks, dormers with dark windows, eave fascia;
-  - render: per-window sills (stone-mid) + stone jamb strips, entrance
-    canopy, parapet + cap band, roof units;
+  - brick: continuous alternating long/short quoin chain up both front
+    corners (half-brick projection over a thin dark shadow-gap backing),
+    per-window sills + lintels, two projecting glazed bay windows on one
+    upper bay (angled side cheeks + three framed glass lites/mullions/transom
+    + corner posts + cap/sill + shadow reveals + corbel brackets, aligned to
+    the first two floors' window rects), bay-edge downpipe with hopper head
+    and wall brackets, chimney stacks, dormers with framed glazing, eave
+    fascia;
+  - render: per-window sills (stone-mid) + stone jamb strips, same glazed bay
+    windows + bay-edge downpipe, entrance canopy, parapet + cap band, roof
+    units;
   - glass: full-height corner fins, mullion fins at bay boundaries, floor
     spandrel ring bands, roof edge trim, lobby door frame, copper canopy;
   - grid: bay-boundary precast fins, floor reveal bands, single-band cornice
@@ -229,11 +251,17 @@ CityMesh { upper: Vec<MeshBuf>, front: Vec<MeshBuf>, roofs: Vec<MeshBuf>,
     3-band stepped cornice + dentil row, per-window sills + jamb surrounds,
     string course, 4 entrance steps, copper canopy on columns with
     entablature + pediment, parapet balustrade blocks, roof units;
-  - all flat-roof styles: stair bulkhead, 2–3 AC boxes, louver stack with 3
-    slat stripes, 1–2 vent pipes with caps, secondary slate box;
-  - residential: balconies on the +Z front face (slab, framed balcony door
-    with wood panel, 2 posts, top + mid rails, 4 balusters, 2 side rails =
-    13 boxes = 156 tris each) placed deterministically per upper floor.
+  - all flat-roof styles: roof units chosen by seed from four distinct forms
+    (`roof_unit_kinds(seed)` bitmask, at least two per building): stair
+    bulkhead with framed door (always), louvered box with slat blades,
+    cylindrical tank on four legs + conical cap (8-sided prism), vent pipes +
+    low skylight frame/glass, plus an occasional secondary slate box;
+  - residential: balconies on the +Z front face (mid-tone stone slab + trim
+    lip, glazed balcony door over wood panel, 2 posts, top + mid rails,
+    4 balusters, 2 side rails = 17 boxes = 204 tris each) placed
+    deterministically per upper floor;
+  - every style: clean hanging blade sign at a bay edge (metal arm + two
+    hangers + warm sign board, no slab over the fascia) + door push bars;
   Extras attach to the +Z face (front) only; the box is four plain walls.
   `spec.pitched` / `.balconies` / `.awning` are ANDed with the style flags.
 - `door_bay(style) -> u64` — storefront strip bay holding the entrance (1
@@ -261,9 +289,10 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
 - Deterministic: texture bytes, mesh buffers, tri/vertex counts, bounds and
   stats depend only on the arguments (pinned by SHA-256 fixture tables and
   mesh-case tables).
-- Wall base patterns are periodic over 1024 px in both axes; tile edges are
-  near-seamless (hi-res overlays fade before edges; wrap probe allows edge <= internal + 24); and the
-  storefront/roof tiles are designed to wrap.
+- Wall base patterns are periodic over 1024 px in both axes; wall tile edges
+  fade to the periodic base (exact wrap: border pixels equal
+  `wall_base_pixel`, edge-diff ≤ base edge-diff + 1); storefront/roof tiles
+  are designed to wrap.
 - Every emitted triangle has finite positions/UVs and a unit normal; no
   degenerate triangles; indices stay in range (`mesh validity` test).
 - `add_building` clamps `w`, `d` to ≥ 1 m and `h` to ≥ 2 m so degenerate
@@ -280,8 +309,9 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   steps, quoins, pilasters, roof units). There are no recessed window reveals
   or interior rooms.
 - Lit-window density is stylistic and seeded per (style, variant); it is not
-  an occupancy simulation. Clipped fraction (R ≥ 250) stays ≤ 0.5% of lit
-  pixels in the fixtures; the documented threshold is 5%.
+  an occupancy simulation. Hot-tier peak caps R at ~226–232 (< 250): measured
+  clipped fraction (R ≥ 250) is 0.0000 for every style; documented threshold
+  ≤ 1.5%.
 - Extras are front-face (+Z) features; side and back walls are plain fitted
   walls (roofs/parapets/cornice wrap all four faces).
 - Sign motifs are non-readable block shapes (logo square + word bars); no
@@ -326,7 +356,7 @@ Minimal consumer sketch (pseudo-host):
 // build a 3D batch for one building
 let mut_cm = facade.city_mesh_new()
 let st = facade.add_building(mut mut_cm, facade.building_spec(-6.0, 0.0, 12.0, 10.0, 15.0, facade.STYLE_BRICK, 0u64, 1001u64))
-// st.total_tris == 1548; st.pitched_tris == 4 (slopes into cm.pitched[0]); st.balconies == 5
+// st.total_tris == 4480; st.pitched_tris == 4 (slopes into cm.pitched[0]); st.balconies == 5
 
 // upload tiles once per style/variant
 let set = facade.facade_texture_set(facade.STYLE_BRICK, 0u64)
@@ -352,7 +382,7 @@ tiers stay below).
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-46 tests in `tests/facade_tests.blood` (v0.2.0):
+53 tests in `tests/facade_tests.blood` (v0.3.0):
 
 - style table: metrics/palette sanity, pairwise distinctness, flag policy,
   name/id mapping, 16 tint slots, `style_table.tsv` agreement;
@@ -363,29 +393,36 @@ blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
   `hashes.tsv` for all 24 style×variant sets (6 components each), committed
   PNG fixtures (file SHA-256 + `png.decode` RGBA vs `hashes.tsv`),
   `probes.tsv` pixel probes;
-- albedo details: 1024 brick bond/mortar/tone/bevel/stone-lintel vs soldier
-  course/6-over-6 muntins/quoins/downpipe, glass gradient/spandrel/mullion
-  shadow/interior hints/per-cell variation, render shutters/lintel/meeting-rail,
-  civic pilaster/keystone/sill/ashlar joints, grid joints/bevel/spandrel,
-  warehouse ribs 16 px/seams/fasteners/rust/roller slats/hazard strip/lamp,
-  storefront clean sign blocks, style distinctness, 4-variant palettes,
-  clean/weathered wear, deep-detail presence probes, tile wrap edge probe;
+- albedo details: brick bond/mortar/tone/stone-lintel vs soldier course,
+  6-over-6 muntins/no painted quoins or downpipe (geometry extras instead),
+  glass gradient/spandrel/mullion shadow/interior hints, render
+  shutters/lintel/meeting-rail, civic pilaster/keystone/tinted glass/sill/
+  ashlar joints, grid joints/bevel/spandrel, warehouse ribs 16 px/seams/
+  fasteners/rust/roller slats/hazard strip/lamp, storefront coherent fascia
+  (same bg across bays) + dark shop glass, style distinctness, 4-variant
+  palettes, clean/weathered wear, deep-detail presence probes, strict tile
+  wrap probe (border pixels equal periodic base, edge diff ≤ base + 1);
 - roof tiles: shingle course shadow, half-tab stagger, per-tab tone, slate/
   tar/gravel differences, seams, periodic noise;
-- lit windows: aggregate density ranges per style, room-run contiguity, upper
-  rows sparser than lower, dim/hot spread, warm palette, `clip_frac ≤ 0.05`
-  and clipped > 0, fresh-tile clipping probe (≤ 5%, warm-dominant), emission
-  confined to glass panes, `cell_lit`/`cell_level` agreement, partial masks
-  present; storefront emissive stats (no clipping, warm, max channel ≤ 245,
-  recomputed totals);
+- lit-window / emissive probes: aggregate density bands, room runs (2–3
+  bays; glass/grid never full-width 4), cool share 25–35% (28.5–32.2%),
+  per-column spread, dim cool > 0, blind 1/4 1/2 3/4, curtains/furniture/
+  clear present, clip_frac ≤ 1.5% and max R ≤ 250 (measured 0.0000 / 226–232),
+  lights-grid 4×4 mapping test (lights cells share wall cell rects; wall
+  probe inside glass/not black; lit probe implies `cell_lit`), per-cell glass
+  uniqueness (16 distinct reflection signatures per style), radial lamp
+  glow softness (monotonic multi-level falloff + many luma levels in a pane),
+  dim/normal/hot tier ratio test (~55/35/10, clear separation), storefront
+  emissive stats (no clipping, max channel ≤ 245, recomputed totals);
 - geometry: `mesh_cases.tsv` (tri/vertex counts, bounds, slot usage,
   balconies/units/dormers) for 10 cases, full mesh validity (finite buffers,
   unit normals, winding/normal agreement, no degenerate tris, index range,
   counter agreement), 25-building city totals vs `city_totals.tsv` + budget
-  (29,330 tris ≤ 120,000; all 16 extras slots used; bay windows/signs/props tested), determinism + seed
-  sensitivity, flag gating (pitched vs flat, balcony 156-tri delta, awning
-  6-tri delta, style overrides), yaw rotation bounds, pane layout vs
-  `win_w`/`win_h`, PNG helper round-trip, tiny/degenerate specs.
+  (46,714 tris ≤ 120,000; all 16 extras slots used; bay-window glazing/
+  projection, roof-unit forms, thin quoins/downpipe, planters tested),
+  determinism + seed sensitivity, flag gating (pitched vs flat, balcony
+  204-tri delta, awning 6-tri delta, style overrides), yaw rotation bounds,
+  pane layout vs `win_w`/`win_h`, PNG helper round-trip, tiny/degenerate specs.
 
 Fixture provenance: everything under `tests/fixtures/` is produced by running
 `blood run --release facade.main` (see `tests/fixtures/NOTES.md` for the file
@@ -393,17 +430,19 @@ list, SHA-256 digests, memory and lit-window tables). `lit_stats.tsv` /
 `storefront_stats.tsv` / `mesh_cases.tsv` / `city_totals.tsv` record actual
 generated values; tests regenerate and compare.
 
-Measured fixture numbers (v0.2.0): 25-building test city **29,330 tris**
-(walls 400, flat roofs 32, pitched 36, extras 28,862; scratch dusk layout
-34,895 with ground; below 80–120k ceiling). Wall lighting aggregate over 16
-variants per style (256 cells): lit fractions brick 33.2%, render 39.5%,
-glass 48.4%, grid 44.5%, warehouse 19.9%, civic 30.5%; runs 2–4 with no
-singletons; cool pixel share 27.1–29.0% (per-column 17.4–37.5%); dim cool
-12–23 cells/style; blind 1/4, 1/2, 3/4 classes all present; clipped (R ≥ 250)
-fraction 0.74–1.47% (<5%). Texture memory 5.75 MiB/style, 34.5 MiB for six
-styles at one variant each (<= 48 MB). Scratch render verdicts: closeups
-remain stylized low-to-moderate (flat shading, repeated modules, diorama
-context); dusk city grouping strong (7.5/10), warm/cool good (7/10),
-interiors limited (4–5/10), facade variety strong (8/10) — see KI-16.
+Measured fixture numbers (v0.3.0): 25-building test city **46,714 tris**
+(walls 400, flat roofs 32, pitched 36, extras 46,246; scratch dusk layout
+49,011 with ground; below the 120k ceiling). Wall lighting aggregate over 16
+variants per style (256 cells): lit fractions brick 32.8%, render 39.1%,
+glass 44.9%, grid 40.6%, warehouse 19.9%, civic 30.1%; runs 2–3 for glass and
+grid (no full-width 4-bay rows), occasional 4 for masonry/warehouse; cool
+pixel share 28.5–32.2% (per-column 19.9–38.5%); dim cool 9–27 cells/style;
+blind 1/4, 1/2, 3/4 classes all present; clipped (R ≥ 250) fraction 0.0000
+(max R 226–232). Texture memory 5.75 MiB/style, 34.5 MiB for six styles at
+one variant each (<= 48 MB). Scratch render verdicts: bays now read as
+projecting glazed oriels (6.5–7/10), brick realism 6/10 (stylized, noisy at
+close range), storefront fascia coherent single-bg band (5–5.5/10, dark glass
+still flat at day), extras 5–6/10; dusk city lit-window variety 7–8/10,
+emissive softness 6–6.5/10, dusk realism 6/10 — see KI-16.
 
 Known limits and accepted issues are tracked in `docs/known-issues.md`.

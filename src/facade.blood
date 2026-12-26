@@ -14,7 +14,7 @@
 namespace facade
 
 /// Library version string.
-pub fn version() -> str { "0.2.0" }
+pub fn version() -> str { "0.3.0" }
 
 // ---------------------------------------------------------------- texture set
 

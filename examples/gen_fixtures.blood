@@ -651,7 +651,7 @@ priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
 
 priv fn build_notes() -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("# Fixture provenance (`facade` v0.2.0)\n\n")
+    b.push_str("# Fixture provenance (`facade` v0.3.0)\n\n")
     b.push_str("Everything in this directory is produced by running the library itself through\n")
     b.push_str("`examples/gen_fixtures.blood` (namespace `facade`, root `facade.main`):\n\n")
     b.push_str("```sh\nblood run --release facade.main\n```\n\n")
@@ -694,7 +694,7 @@ priv fn build_notes() -> str {
     let rb = roof_png(0u64)
     b.push_str("| `roof_v0.png` | ${rb.len()} | `${sha_hex(rb)}` |\n")
     b.push_str("\n## Lit-window aggregate statistics (variants 0..15 summed, from `lit_stats.tsv`)\n\n")
-    b.push_str("| style | lit cells / 128 | runs | max run | top row | bottom row | clip frac (R>=250) | warm frac (R>B) | mean RGB |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+    b.push_str("| style | lit cells / 256 | runs | max run | top row | bottom row | clip frac (R>=250) | warm frac (R>B) | mean RGB |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
     let s2 = 0u64
     while s2 < STYLE_COUNT {
         let mut_lit = 0u64
@@ -731,21 +731,21 @@ priv fn build_notes() -> str {
         let mr = if mut_tot > 0u64 { mut_sr.to_f64() / mut_tot.to_f64() } else { 0.0 }
         let mg = if mut_tot > 0u64 { mut_sg.to_f64() / mut_tot.to_f64() } else { 0.0 }
         let mb = if mut_tot > 0u64 { mut_sb.to_f64() / mut_tot.to_f64() } else { 0.0 }
-        b.push_str("| ${style_name(s2)} | ${mut_lit} / 128 | ${mut_runs} | ${mut_max} | ${mut_top} | ${mut_bot} | ${fmt_dec(cf, 4)} | ${fmt_dec(wf, 4)} | ${fmt_dec(mr, 1)}, ${fmt_dec(mg, 1)}, ${fmt_dec(mb, 1)} |\n")
+        b.push_str("| ${style_name(s2)} | ${mut_lit} / 256 | ${mut_runs} | ${mut_max} | ${mut_top} | ${mut_bot} | ${fmt_dec(cf, 4)} | ${fmt_dec(wf, 4)} | ${fmt_dec(mr, 1)}, ${fmt_dec(mg, 1)}, ${fmt_dec(mb, 1)} |\n")
         s2 += 1u64
     }
     b.push_str("\n## 25-building test city totals (`city_totals.tsv`)\n\n")
     b.push_str("```\n${gen_city_totals()}```\n")
     b.push_str("\n## Emissive probe aggregates (`emissive_probes.tsv`)\n\n")
-    b.push_str("Room runs are 2–4 bays with no singleton rooms; cool (blue) pixel share 25–35% spread across all four columns; dim cool cells present; blind cover fractions measured from the pixel luminance transition on each lit pane.\n\n```\n")
+    b.push_str("Room runs are 2–3 bays for glass and grid (no full-width 4-bay rows), 2–4 with occasional 4 on masonry/warehouse; cool (blue) pixel share 28.5–32.2% spread across all four columns; dim cool cells present; blind cover fractions measured from the pixel luminance transition on each lit pane; clipping 0.\n\n```\n")
     b.push_str(gen_emissive_probes())
     b.push_str("```\n")
     b.push_str("\n## Material scale (1024² wall albedo, 256 px cells, derived from bay/floor metrics)\n\n")
-    b.push_str("- brick: 48 courses / tile (21.33 px = ~0.25 m at 3.0 m / 256 px), 20 bricks per row (51.2 px = ~0.72 m at 3.6 m / 256 px), half-brick (25.6 px) running-bond offset; mortar ~3 px. Seamless in both axes (48 and 20 divide the tile). Lintels: dressed stone + keystone on ~42% of cells, otherwise header/soldier course of vertical bricks; alternate-size quoins on tile edges; 6-over-6 sash with meeting rail and muntins; single downpipe at bay 2|3 edge.\n")
-    b.push_str("- civic: 32 ashlar courses (32 px = ~0.55 m at 4.4 m / 256 px), 14 blocks per course (73.14 px = ~1.1 m), half-block stagger; joints ~3 px; pilasters, entablature + keystone, stone muntins; alternate-size quoins.\n")
+    b.push_str("- brick: 160 courses / tile (6.4 px = ~0.075 m at 3.0 m / 256 px), 56 bricks per row (18.29 px = ~0.21 m at 3.6 m / 256 px), half-brick (9.14 px) running-bond offset; mortar ~1 px grey-tan low-contrast. Seamless in both axes (160 and 56 divide the tile). Lintels: dressed stone + keystone or header/soldier course; 6-over-6 sash; quoins and bay-edge downpipe are geometry extras (not painted); weathering fades to the periodic base at the tile border.\n")
+    b.push_str("- civic: 32 ashlar courses (32 px = ~0.55 m at 4.4 m / 256 px), 14 blocks per course (73.14 px = ~1.1 m), half-block stagger; joints ~3 px; pilasters, entablature + keystone, stone muntins; per-cell tinted reflective glass + reflection band; quoins as geometry extras.\n")
     b.push_str("- warehouse: 16 px corrugation rib period at 1024 (64 ribs across the tile; ~0.19 m at 4.6 m / 256 px), horizontal panel seam + fasteners every 128 px, vertical lap every 512 px, rust streaks; crisp clerestory frame + 3 lites.\n")
     b.push_str("- grid: 256 px precast modules (3.2 m bay x 3.4 m floor), 4 px sealant joint + 12 px chamfer bevel; pores, runoff stains, tie holes, 2x2 lite cross muntins.\n")
-    b.push_str("- render: fine stucco grain + trowel/damp noise; 256 px floor band groove; louvered shutters on some cells, dressed lintel, 1-over-1/casement sash, alternate-size quoins, single downpipe at bay 0|1 edge.\n")
+    b.push_str("- render: fine stucco grain + trowel/damp noise; 256 px floor band groove; louvered shutters on some cells, dressed lintel, 1-over-1/casement sash; bay windows + bay-edge downpipe are geometry extras.\n")
     b.push_str("- glass: 256 px curtain-wall bay, 2 vision panes + spandrel + slab band, mullions/transom depth shadows, variant-tinted reflections per pane, blinds/curtains per cell (blue/green/bronze/slate variants).\n")
     b.push_str("\n## Variants & wear\n\n")
     b.push_str("- 4 variants per style select distinct colour schemes: brick red/brown/buff/dark-red; render cream/grey/pale-green/sand; glass blue/green/bronze/slate; grid light/dark/warm/cool concrete; warehouse grey/blue-grey/rust/olive; civic cream/stone/grey/sandstone.\n")

@@ -375,21 +375,21 @@ pub fn pick_variant_wear(style: u64, seed: u64) -> (u64, u64) {
 pub fn extra_tint(slot: u64) -> [f32; 3] {
     let s = slot % EXTRA_SLOTS
     if s == SLOT_TRIM { hex3_f32("#b4ada0") }
-    else if s == SLOT_METAL { hex3_f32("#3e434a") }
+    else if s == SLOT_METAL { hex3_f32("#505762") }
     else if s == SLOT_TERRACOTTA { hex3_f32("#94482f") }
     else if s == SLOT_SLATE { hex3_f32("#434a54") }
     else if s == SLOT_AWNING { hex3_f32("#8a2a22") }
     else if s == SLOT_CREAM { hex3_f32("#d6cbb4") }
     else if s == SLOT_BRICK_DARK { hex3_f32("#7c4536") }
     else if s == SLOT_WOOD { hex3_f32("#5c4630") }
-    else if s == SLOT_GLASS_DARK { hex3_f32("#1a2026") }
+    else if s == SLOT_GLASS_DARK { hex3_f32("#435d72") }
     else if s == SLOT_COPPER { hex3_f32("#3f6b5e") }
     else if s == SLOT_STONE_MID { hex3_f32("#8f8672") }
     else if s == SLOT_SAFETY_YELLOW { hex3_f32("#c9a227") }
     else if s == SLOT_SIGN_WARM { hex3_f32("#f1d9a8") }
-    else if s == SLOT_PLANT_GREEN { hex3_f32("#4e6b3a") }
-    else if s == SLOT_BAY_FRAME { hex3_f32("#5b5145") }
-    else { hex3_f32("#3c5568") }
+    else if s == SLOT_PLANT_GREEN { hex3_f32("#4a6038") }
+    else if s == SLOT_BAY_FRAME { hex3_f32("#cbc0aa") }
+    else { hex3_f32("#35495a") }
 }
 
 /// Input record for one building placed into a `CityMesh`.
