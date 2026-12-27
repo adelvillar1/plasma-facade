@@ -406,9 +406,11 @@ priv fn add_balcony(mut cm: CityMesh, xf: Xf, bx: f64, yb: f64, hd: f64, bw: f64
     cm.extras[SLOT_STONE_MID].box_tint(xf, bx, cy, hd + depth * 0.5, bw, slab_t, depth)
     cm.extras[SLOT_TRIM].box_tint(xf, bx, cy + slab_t * 0.5 - 0.02, hd + depth - 0.02, bw + 0.04, 0.10, 0.08)
     let top = cy + slab_t * 0.5
-    // shaped tapered corbels under the slab (0.16 m, supported, not floating)
-    add_corbel(mut cm, xf, SLOT_METAL, bx - (bw * 0.5 - 0.22), cy - slab_t * 0.5, hd, 0.30, 0.16, 0.16)
-    add_corbel(mut cm, xf, SLOT_METAL, bx + (bw * 0.5 - 0.22), cy - slab_t * 0.5, hd, 0.30, 0.16, 0.16)
+    // shaped tapered corbels under the slab (0.16 m, supported, not floating;
+    // top embedded 0.01 m into the slab so the coplanar top face cannot
+    // z-fight with the slab underside)
+    add_corbel(mut cm, xf, SLOT_METAL, bx - (bw * 0.5 - 0.22), cy - slab_t * 0.5 + 0.01, hd, 0.30, 0.16, 0.16)
+    add_corbel(mut cm, xf, SLOT_METAL, bx + (bw * 0.5 - 0.22), cy - slab_t * 0.5 + 0.01, hd, 0.30, 0.16, 0.16)
     // balcony door: frame + wood panel + glazed upper pane + threshold
     cm.extras[SLOT_TRIM].box_tint(xf, bx, top + 1.08, hd + 0.035, 1.08, 2.16, 0.07)
     cm.extras[SLOT_WOOD].box_tint(xf, bx, top + 1.06, hd + 0.075, 0.94, 2.00, 0.04)
@@ -483,9 +485,10 @@ priv fn add_bay_window(mut cm: CityMesh, xf: Xf, bx: f64, yb: f64, hd: f64, bw: 
     // recessed shadow reveal under the cap + over the sill lip
     cm.extras[SLOT_METAL].box_tint(xf, cx, yb + fh - 0.02, zf + 0.03, front_w + 0.02, 0.05, 0.06)
     cm.extras[SLOT_METAL].box_tint(xf, cx, yb + 0.02, zf + 0.03, front_w + 0.02, 0.04, 0.06)
-    // supporting tapered corbels under the sill (0.15 m, wall to bay front)
-    add_corbel(mut cm, xf, SLOT_METAL, cx - front_w * 0.32, yb - 0.10, hd, 0.34, 0.15, 0.15)
-    add_corbel(mut cm, xf, SLOT_METAL, cx + front_w * 0.32, yb - 0.10, hd, 0.34, 0.15, 0.15)
+    // supporting tapered corbels under the sill (0.15 m, wall to bay front;
+    // top embedded 0.01 m into the sill slab so faces do not z-fight)
+    add_corbel(mut cm, xf, SLOT_METAL, cx - front_w * 0.32, yb - 0.10 + 0.01, hd, 0.34, 0.15, 0.15)
+    add_corbel(mut cm, xf, SLOT_METAL, cx + front_w * 0.32, yb - 0.10 + 0.01, hd, 0.34, 0.15, 0.15)
     // front frame panel behind the glass lites
     cm.extras[SLOT_BAY_FRAME].box_tint(xf, cx, mid_y, zf - 0.045, front_w, fh, 0.09)
     // three glazed lites on the front face, slightly proud of the frame
@@ -776,21 +779,22 @@ priv fn add_roof_units(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64, seed:
     cm.extras[SLOT_METAL].box_tint(xf, bx + 0.30, h + 1.02, bz + 1.23, 0.08, 0.16, 0.05)
     cm.extra_tris += 12u64 * 4u64
     mut_n += 1u64
-    // louvered box with four horizontal slat blades
+    // louvered box with four horizontal slat blades + overhanging lid
     if (mask & 1u64) != 0u64 {
         let lx = rng_range(mut mut_r, -sx, sx)
         let lz = rng_range(mut mut_r, -sz, sz)
         cm.extras[SLOT_METAL].box_tint(xf, lx, h + 0.50, lz, 1.9, 1.0, 1.2)
+        cm.extras[SLOT_SLATE].box_tint(xf, lx, h + 1.04, lz, 2.04, 0.08, 1.34)
         let li = 0i64
         while li < 4i64 {
             let yy = h + 0.50 - 0.36 + li.to_f64() * 0.24
             cm.extras[SLOT_METAL].box_tint(xf, lx, yy, lz + 0.62, 1.7, 0.08, 0.07)
             li += 1i64
         }
-        cm.extra_tris += 12u64 * 5u64
+        cm.extra_tris += 12u64 * 6u64
         mut_n += 1u64
     }
-    // cylindrical tank on legs (8-sided prism + conical cap)
+    // cylindrical tank on legs (8-sided prism + rim collar + low conical lid)
     if (mask & 2u64) != 0u64 {
         let tx = rng_range(mut mut_r, -sx, sx)
         let tz = rng_range(mut mut_r, -sz, sz)
@@ -800,25 +804,29 @@ priv fn add_roof_units(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64, seed:
             let a = TAU * (li.to_f64() * 0.25 + 0.125)
             let lx = tx + tr * 0.72 * std.f64.cos(a)
             let lz = tz + tr * 0.72 * std.f64.sin(a)
-            cm.extras[SLOT_METAL].box_tint(xf, lx, h + 0.35, lz, 0.09, 0.70, 0.09)
+            cm.extras[SLOT_METAL].box_tint(xf, lx, h + 0.32, lz, 0.09, 0.64, 0.09)
+            // foot pad on the roof membrane
+            cm.extras[SLOT_METAL].box_tint(xf, lx, h + 0.025, lz, 0.18, 0.05, 0.18)
             li += 1u64
         }
-        add_prism(mut cm, xf, SLOT_SLATE, tx, tz, h + 0.70, h + 1.95, tr, 8u64)
+        add_prism(mut cm, xf, SLOT_SLATE, tx, tz, h + 0.64, h + 1.92, tr, 8u64)
+        // rim collar lip + conical lid sitting on the collar
+        add_prism(mut cm, xf, SLOT_SLATE, tx, tz, h + 1.92, h + 2.00, tr + 0.07, 8u64)
         let uv: [f32; 2] = [0.0f32, 0.0f32]
         let ci = 0u64
         while ci < 8u64 {
             let a0 = TAU * ci.to_f64() / 8.0
             let a1 = TAU * (ci + 1u64).to_f64() / 8.0
-            let x0 = tx + 0.70 * std.f64.cos(a0)
-            let z0 = tz + 0.70 * std.f64.sin(a0)
-            let x1 = tx + 0.70 * std.f64.cos(a1)
-            let z1 = tz + 0.70 * std.f64.sin(a1)
+            let x0 = tx + 0.66 * std.f64.cos(a0)
+            let z0 = tz + 0.66 * std.f64.sin(a0)
+            let x1 = tx + 0.66 * std.f64.cos(a1)
+            let z1 = tz + 0.66 * std.f64.sin(a1)
             let am = (a0 + a1) * 0.5
             let nrm = xf.dir(std.f64.cos(am) * 0.6, 0.8, std.f64.sin(am) * 0.6)
-            cm.extras[SLOT_METAL].oriented_tri(xf.pt(tx, h + 2.22, tz), xf.pt(x1, h + 1.95, z1), xf.pt(x0, h + 1.95, z0), nrm, uv, uv, uv)
+            cm.extras[SLOT_METAL].oriented_tri(xf.pt(tx, h + 2.26, tz), xf.pt(x1, h + 2.00, z1), xf.pt(x0, h + 2.00, z0), nrm, uv, uv, uv)
             ci += 1u64
         }
-        cm.extra_tris += 4u64 * 12u64 + 8u64
+        cm.extra_tris += 8u64 * 12u64 + 8u64
         mut_n += 1u64
     }
     // vent pipes + low skylight frame/glass
@@ -855,9 +863,11 @@ priv fn add_roof_units(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64, seed:
             cm.extras[SLOT_SLATE].box_tint(xf, fx, h + 1.23, vz, 0.50, 0.04, 0.50)
             fi += 1u64
         }
-        // refrigerant pipe run back to the roof
-        cm.extras[SLOT_METAL].box_tint(xf, vx + 1.30, h + 0.14, vz, 0.14, 0.14, 0.9)
-        cm.extra_tris += 12u64 * 7u64
+        // refrigerant pipe run back to the roof, grounded + elbow into the unit
+        cm.extras[SLOT_METAL].box_tint(xf, vx + 1.30, h + 0.07, vz, 0.14, 0.14, 0.9)
+        cm.extras[SLOT_METAL].box_tint(xf, vx + 1.22, h + 0.16, vz, 0.18, 0.10, 0.14)
+        cm.extras[SLOT_METAL].box_tint(xf, vx + 0.60, h + 0.05, vz, 0.90, 0.10, 0.14)
+        cm.extra_tris += 12u64 * 9u64
         mut_n += 1u64
     }
     // secondary slate box

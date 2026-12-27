@@ -1,0 +1,635 @@
+/// ORM (occlusion / roughness / metalness) maps for `facade` (v0.5.0): linear
+/// RGBA8 textures for gpu3d v0.13 `MeshOpts.orm_texture` (slot 5) — R ambient
+/// occlusion, G roughness, B metalness, A spare 255.
+///
+/// Three maps per style x variant cover the three UV spaces of a facade:
+/// - `orm_texture(style, variant)`: 512² wall ORM sharing the 1024² wall
+///   albedo / 512² normal UV layout (4x4 cells, 128 px cells): masonry AO in
+///   mortar joints / reveals, per-style roughness with wear streaks and
+///   under-window grime, metal 0; window panes glossy dielectric-to-metal
+///   glass (glass style upper: roughness 0.06–0.16 clean/dirty per pane,
+///   metalness 0.50–0.70, AO 1; other styles: panes roughness 0.05–0.12,
+///   metalness 0.35–0.50, frames/spandrels rougher).
+/// - `storefront_orm_texture(style, variant)`: 256x128 ORM matching the
+///   storefront strip UVs — shop / door glass roughness 0.05–0.12,
+///   metalness 0.40–0.60; frames, sign fascia, walls, wood doors and metal
+///   kickplates/push bars / roller shutters their own bands.
+/// - `roof_orm_texture(style, variant)`: 256² ORM matching the pitched-roof
+///   tile UVs (flat roofs may share it): roughness 0.80–0.92, AO in laps /
+///   seams, metal 0 except warehouse standing-seam galvanised steel.
+/// Gables reuse the wall masonry bands / `StyleMaterial` scalars.
+namespace facade
+
+/// Wall ORM tile side (matches the 512² wall normal map / 4x4 wall cells).
+pub const ORM_W: u64 = 512
+pub const ORM_H: u64 = 512
+/// Storefront strip ORM dimensions (256x128, same UVs as the strip).
+pub const STORE_ORM_W: u64 = 256
+pub const STORE_ORM_H: u64 = 128
+/// Roof / pitched-roof ORM tile side.
+pub const ROOF_ORM_W: u64 = 256
+pub const ROOF_ORM_H: u64 = 256
+
+priv fn orm_wrap(v: f64, per: f64) -> f64 {
+    let r = v - std.f64.floor(v / per) * per
+    if r < 0.0 { r + per } else { r }
+}
+
+// ---------------------------------------------------------------- wall masonry
+
+/// Brick masonry ORM at 512-grid pixel `(x, y)`: AO in the mortar joints
+/// (0.62–0.64) rising to the brick faces (0.95–0.98), roughness 0.75–0.83
+/// per brick plus rougher mortar.
+priv fn orm_brick(x: f64, y: f64, seed: u64) -> (f64, f64) {
+    let cp = 512.0 / 160.0
+    let bp = 512.0 / 56.0
+    let row = std.f64.floor(y / cp)
+    let ly = y - row * cp
+    let row_i = row.to_i64()
+    let odd = (row_i % 2i64) != 0i64
+    let sx = x + (if odd { bp * 0.5 } else { 0.0 })
+    let col = std.f64.floor(sx / bp)
+    let lx = sx - col * bp
+    let dy = fmin(ly, cp - ly)
+    let dx = fmin(lx, bp - lx)
+    let face = smoothstep(0.0, 1.2, dy) * smoothstep(0.0, 1.2, dx)
+    let row_m = ((row_i % 160i64) + 160i64) % 160i64
+    let col_m = ((col.to_i64() % 56i64) + 56i64) % 56i64
+    let bh = hash_unit(row_m.to_u64(), col_m.to_u64(), seed + 3u64)
+    let ao = mixf(0.63, 0.97, face) + 0.025 * (bh - 0.5)
+    let rough = 0.775 + 0.05 * (bh - 0.5) + 0.045 * (1.0 - face)
+    (clamp(ao, 0.60, 1.0), clamp(rough, 0.62, 0.86))
+}
+
+/// Stucco render ORM: trowel/damp noise AO 0.80–1.0, floor-line groove
+/// darker, roughness 0.80–0.86.
+priv fn orm_render(x: f64, y: f64, seed: u64) -> (f64, f64) {
+    let xf = x / 512.0
+    let yf = y / 512.0
+    let n1 = periodic_noise_xy(xf, yf, 24i64, 24i64, seed + 5u64)
+    let n2 = periodic_noise_xy(xf, yf, 96i64, 96i64, seed + 9u64)
+    let sy = y - std.f64.floor(y / 128.0) * 128.0
+    let groove = if sy < 4.0 { 1.0 - sy / 4.0 } else { 0.0 }
+    let ao = clamp(0.88 + 0.10 * n1 + 0.03 * (n2 - 0.5) - 0.10 * groove, 0.66, 0.99)
+    let rough = clamp(0.83 + 0.045 * (n2 - 0.5) + 0.03 * (n1 - 0.5) + 0.02 * groove, 0.68, 0.86)
+    (ao, rough)
+}
+
+/// Precast grid panel ORM: 128 px modules, 2 px recessed sealant joint
+/// (AO 0.63), chamfer bevel, lightly pored face; roughness 0.68–0.80.
+priv fn orm_grid(x: f64, y: f64, seed: u64) -> (f64, f64) {
+    let cx = x - std.f64.floor(x / 128.0) * 128.0
+    let cy = y - std.f64.floor(y / 128.0) * 128.0
+    let dx = fmin(cx, 128.0 - cx)
+    let dy = fmin(cy, 128.0 - cy)
+    let d = fmin(dx, dy)
+    let face = smoothstep(1.2, 5.0, d)
+    let n = periodic_noise_xy(x / 512.0, y / 512.0, 128i64, 128i64, seed + 11u64)
+    let ao = clamp(mixf(0.63, 0.96, face) + 0.03 * (n - 0.5), 0.60, 0.99)
+    let rough = clamp(0.72 - 0.03 * (n - 0.5) + 0.055 * (1.0 - face), 0.62, 0.86)
+    (ao, rough)
+}
+
+/// Corrugated warehouse metal ORM: 8 px ribs (valley AO 0.74 / crest 0.98),
+/// girt seams + vertical laps darker, roughness 0.66–0.80 (no metal here —
+/// wall metalness stays 0 per the masonry band; `StyleMaterial` carries the
+/// sheet scalar).
+priv fn orm_warehouse(x: f64, y: f64, seed: u64) -> (f64, f64) {
+    let rx = x - std.f64.floor(x / 8.0) * 8.0
+    let rib = 0.5 + 0.5 * std.f64.cos(((rx - 4.0) / 8.0) * TAU)
+    let sy = y - std.f64.floor(y / 64.0) * 64.0
+    let girt = if sy < 1.8 { 0.78 } else if sy < 3.2 { 0.90 } else { 1.0 }
+    let sx = x - std.f64.floor(x / 256.0) * 256.0
+    let lap = if sx < 1.6 { 0.86 } else { 1.0 }
+    let n = periodic_noise_xy(x / 512.0, y / 512.0, 32i64, 32i64, seed + 13u64)
+    let ao = clamp((0.76 + 0.22 * rib) * girt * lap * (0.96 + 0.08 * n), 0.60, 1.0)
+    let rough = clamp(0.68 - 0.04 * rib + 0.05 * (n - 0.5), 0.62, 0.82)
+    (ao, rough)
+}
+
+/// Civic ashlar ORM: 32 courses x 14 half-staggered blocks, recessed joints
+/// (AO 0.63), raised block faces (0.94–0.98), roughness 0.75–0.83.
+priv fn orm_civic(x: f64, y: f64, seed: u64) -> (f64, f64) {
+    let cp = 512.0 / 32.0
+    let bp = 512.0 / 14.0
+    let row = std.f64.floor(y / cp)
+    let ly = y - row * cp
+    let row_i = row.to_i64()
+    let odd = (row_i % 2i64) != 0i64
+    let sx = x + (if odd { bp * 0.5 } else { 0.0 })
+    let col = std.f64.floor(sx / bp)
+    let lx = sx - col * bp
+    let dy = fmin(ly, cp - ly)
+    let dx = fmin(lx, bp - lx)
+    let face = smoothstep(0.0, 1.8, dy) * smoothstep(0.0, 1.8, dx)
+    let row_m = ((row_i % 32i64) + 32i64) % 32i64
+    let col_m = ((col.to_i64() % 14i64) + 14i64) % 14i64
+    let bh = hash_unit(row_m.to_u64(), col_m.to_u64(), seed + 7u64)
+    let ao = mixf(0.63, 0.965, face) + 0.025 * (bh - 0.5)
+    let rough = 0.77 + 0.045 * (bh - 0.5) + 0.04 * (1.0 - face)
+    (clamp(ao, 0.60, 1.0), clamp(rough, 0.62, 0.86))
+}
+
+/// Raw masonry ORM for a masonry style (glass style returns a frame value).
+priv fn masonry_orm(style: u64, x: f64, y: f64, seed: u64) -> (f64, f64) {
+    if style == STYLE_BRICK { orm_brick(x, y, seed) }
+    else if style == STYLE_RENDER { orm_render(x, y, seed) }
+    else if style == STYLE_GRID { orm_grid(x, y, seed) }
+    else if style == STYLE_WAREHOUSE { orm_warehouse(x, y, seed) }
+    else { orm_civic(x, y, seed) }
+}
+
+/// Pane index containing the cell-local point `(cx, cy)` in 128 px cell
+/// coordinates, or -1 when outside every glass pane.
+priv fn orm_pane_index(style: u64, cx: f64, cy: f64) -> i64 {
+    let panes = glass_panes(style)
+    let i = 0u64
+    while i < panes.n {
+        let g = panes.r[i]
+        if cx >= g.x0.to_f64() && cx < g.x1.to_f64() && cy >= g.y0.to_f64() && cy < g.y1.to_f64() {
+            return i.to_i64()
+        }
+        i += 1u64
+    }
+    -1i64
+}
+
+/// Distance from `(cx, cy)` (cell-local px) to the nearest pane rectangle and
+/// how far below a pane the point sits (0 when not directly under one).
+priv fn orm_pane_reveal(style: u64, cx: f64, cy: f64) -> (f64, f64) {
+    let panes = glass_panes(style)
+    let mut_d = 1.0e9
+    let mut_below: f64 = 0.0
+    let i = 0u64
+    while i < panes.n {
+        let g = panes.r[i]
+        let x0 = g.x0.to_f64()
+        let x1 = g.x1.to_f64()
+        let y0 = g.y0.to_f64()
+        let y1 = g.y1.to_f64()
+        let dx = fmax(fmax(x0 - cx, cx - x1), 0.0)
+        let dy = fmax(fmax(y0 - cy, cy - y1), 0.0)
+        let d = std.f64.sqrt(dx * dx + dy * dy)
+        if d < mut_d { mut_d = d }
+        if cx >= x0 && cx <= x1 && cy > y1 {
+            let b = cy - y1
+            if mut_below == 0.0 || b < mut_below { mut_below = b }
+        }
+        i += 1u64
+    }
+    (mut_d, mut_below)
+}
+
+// ---------------------------------------------------------------- wall ORM
+
+/// 512² wall ORM tile for `(style, variant)` (linear RGBA8: R AO, G
+/// roughness, B metalness, A 255). Shares the wall albedo / normal UV layout
+/// (4x4 cells). Masonry styles: AO 0.60–1.0 in joints/reveals, roughness
+/// 0.62–0.86 with wear streaks and under-window grime, metal 0; window panes
+/// (all styles) low-roughness glass, frames rougher; glass style upper:
+/// panes roughness 0.06–0.16 (clean/dirty variation), metalness 0.50–0.70,
+/// AO 1; frames/spandrels roughness 0.30–0.50 with mild metalness.
+pub fn orm_texture(style: u64, variant: u64) -> TexRgba {
+    let t = tex_new(ORM_W, ORM_H)
+    let seed = 9300u64 + style * 67u64 + variant * 13u64
+    let y = 0u64
+    while y < ORM_H {
+        let x = 0u64
+        while x < ORM_W {
+            let xf = x.to_f64()
+            let yf = y.to_f64()
+            let c = x / 128u64
+            let r = y / 128u64
+            let cx = (x % 128u64).to_f64()
+            let cy = (y % 128u64).to_f64()
+            let mut_ao: f64 = 1.0
+            let mut_rough: f64 = 0.80
+            let mut_metal: f64 = 0.0
+            let pane = orm_pane_index(style, cx, cy)
+            if pane >= 0i64 {
+                let g = glass_panes(style).r[pane.to_u64()]
+                let ny = clamp01((cy - g.y0.to_f64()) / (g.y1 - g.y0).to_f64())
+                let pu = pane.to_u64()
+                let ph = hash_unit(c + 7u64 + pu * 13u64, r + 3u64 + pu * 5u64, seed + 17u64)
+                if style == STYLE_GLASS {
+                    // clean/dirty variation per pane + dirt gradient at bottom
+                    let dirt = clamp01(0.65 * ph + 0.35 * (1.0 - ny))
+                    mut_rough = clamp(0.06 + 0.10 * dirt, 0.06, 0.16)
+                    let mh = hash_unit(c + 11u64 + pu * 7u64, r + 5u64 + pu * 3u64, seed + 23u64)
+                    mut_metal = clamp(0.50 + 0.20 * mh, 0.50, 0.70)
+                    mut_ao = 1.0
+                } else {
+                    let dirt = clamp01(0.6 * ph + 0.4 * (1.0 - ny))
+                    mut_rough = clamp(0.05 + 0.068 * dirt, 0.05, 0.118)
+                    let mh = hash_unit(c + 11u64 + pu * 7u64, r + 5u64 + pu * 3u64, seed + 23u64)
+                    mut_metal = clamp(0.35 + 0.15 * mh, 0.35, 0.50)
+                    let dxr = fmin(cx - g.x0.to_f64(), g.x1.to_f64() - 1.0 - cx)
+                    let dyr = fmin(cy - g.y0.to_f64(), g.y1.to_f64() - 1.0 - cy)
+                    let e = fmin(dxr, dyr)
+                    mut_ao = mixf(0.86, 1.0, smoothstep(0.0, 2.5, e))
+                }
+            } else if style == STYLE_GLASS {
+                // curtain-wall frame / mullion / transom / spandrel
+                let n = periodic_noise_xy(xf / 512.0, yf / 512.0, 64i64, 64i64, seed + 17u64)
+                if cy >= 88.0 {
+                    // spandrel panel
+                    mut_ao = clamp(0.90 + 0.05 * (n - 0.5), 0.86, 0.96)
+                    mut_rough = clamp(0.32 + 0.06 * (n - 0.5), 0.30, 0.40)
+                    mut_metal = clamp(0.34 + 0.08 * (n - 0.5), 0.30, 0.40)
+                    if cy < 92.0 {
+                        mut_ao = 0.80
+                        mut_rough = 0.56
+                    }
+                } else if cx < 4.0 || cx >= 124.0 || (cx >= 62.0 && cx < 66.0) || (cy >= 44.0 && cy < 50.0) {
+                    // mullions / transom bar
+                    mut_ao = clamp(0.90 + 0.05 * (n - 0.5), 0.86, 0.96)
+                    mut_rough = clamp(0.38 + 0.08 * (n - 0.5), 0.36, 0.46)
+                    mut_metal = clamp(0.32 + 0.08 * (n - 0.5), 0.28, 0.38)
+                } else {
+                    mut_ao = 0.94
+                    mut_rough = 0.46
+                    mut_metal = 0.30
+                }
+            } else {
+                let (ao0, rough0) = masonry_orm(style, xf, yf, seed)
+                mut_ao = ao0
+                mut_rough = rough0
+                mut_metal = 0.0
+                // vertical wear streaks (dirt / efflorescence columns)
+                let streak = periodic_noise_xy(xf / 512.0, yf / 512.0, 40i64, 2i64, seed + 41u64)
+                let sm = smoothstep(0.60, 0.90, streak)
+                mut_rough = clamp(mut_rough + 0.05 * sm, 0.62, 0.86)
+                mut_ao = clamp(mut_ao - 0.035 * sm, 0.60, 1.0)
+                // window reveals + under-sill grime
+                let (rdist, rbelow) = orm_pane_reveal(style, cx, cy)
+                let k = smoothstep(0.0, 3.0, rdist)
+                if rdist < 3.0 {
+                    mut_ao = clamp(mut_ao * mixf(0.80, 1.0, k), 0.60, 1.0)
+                }
+                if rbelow > 0.0 && rbelow < 9.0 {
+                    let gk = 1.0 - rbelow / 9.0
+                    mut_rough = clamp(mut_rough + 0.07 * gk, 0.62, 0.86)
+                    mut_ao = clamp(mut_ao * (1.0 - 0.06 * gk), 0.60, 1.0)
+                }
+                // bottom tile row (ground-level station) grime
+                if r == 3u64 && cy > 108.0 {
+                    mut_rough = clamp(mut_rough + 0.02, 0.62, 0.86)
+                    mut_ao = clamp(mut_ao * 0.97, 0.60, 1.0)
+                }
+            }
+            let at = (y * ORM_W + x) * 4u64
+            t.rgba[at] = byte_from_unit(clamp01(mut_ao))
+            t.rgba[at + 1u64] = byte_from_unit(clamp01(mut_rough))
+            t.rgba[at + 2u64] = byte_from_unit(clamp01(mut_metal))
+            t.rgba[at + 3u64] = 255u8
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+// ---------------------------------------------------------------- storefront ORM
+
+/// Storefront bay ORM category for bay-local pixel `(lx, ly)`:
+/// 0 wall / masonry, 1 glass, 2 frame / masonry trim, 3 sign fascia,
+/// 4 metal (kickplate / push bar), 5 wood door, 6 roller shutter,
+/// 7 painted steel door.
+priv fn store_orm_cat(style: u64, variant: u64, b: u64, door_b: u64, lx: i64, ly: i64) -> u64 {
+    let panel = storefront_sign_panel(style, variant, b)
+    let gx = (b * 64u64).to_i64() + lx
+    if gx >= panel.x0 && gx < panel.x0 + panel.w && ly >= panel.y0 && ly < panel.y0 + panel.h {
+        return 3u64
+    }
+    if style == STYLE_BRICK {
+        if ly >= 26i64 && ly < 30i64 { return 2u64 }
+        if b == door_b {
+            if lx >= 18i64 && lx < 46i64 && ly >= 35i64 && ly < 45i64 { return 1u64 }
+            if lx >= 22i64 && lx < 42i64 && ly >= 52i64 && ly < 78i64 { return 1u64 }
+            if lx >= 12i64 && lx < 52i64 && ly >= 30i64 && ly < 124i64 {
+                if lx >= 15i64 && lx < 49i64 && ly >= 32i64 { return 5u64 }
+                return 2u64
+            }
+            return 0u64
+        }
+        if lx >= 6i64 && lx < 58i64 && ly >= 32i64 && ly < 112i64 {
+            if lx >= 10i64 && lx < 54i64 && ly >= 36i64 && ly < 108i64 {
+                if lx >= 30i64 && lx < 34i64 { return 2u64 }
+                if ly < 39i64 || lx < 13i64 { return 2u64 }
+                if ly >= 100i64 { return 4u64 }
+                if lx >= 22i64 && lx < 44i64 && ly >= 84i64 && ly < 88i64 { return 4u64 }
+                return 1u64
+            }
+            return 2u64
+        }
+        if lx >= 12i64 && lx < 61i64 && ly >= 112i64 && ly < 124i64 { return 2u64 }
+        return 0u64
+    } else if style == STYLE_RENDER {
+        if ly >= 26i64 && ly < 29i64 { return 2u64 }
+        if b == door_b {
+            if lx >= 21i64 && lx < 43i64 && ly >= 38i64 && ly < 66i64 { return 1u64 }
+            if lx >= 18i64 && lx < 46i64 && ly >= 34i64 && ly < 124i64 { return 5u64 }
+            if lx >= 14i64 && lx < 50i64 && ly >= 30i64 && ly < 124i64 { return 2u64 }
+            return 0u64
+        }
+        if lx >= 8i64 && lx < 56i64 && ly >= 32i64 && ly < 110i64 {
+            if lx >= 12i64 && lx < 52i64 && ly >= 36i64 && ly < 106i64 {
+                if lx >= 30i64 && lx < 34i64 { return 2u64 }
+                if ly < 39i64 || lx < 15i64 { return 2u64 }
+                if ly >= 98i64 { return 4u64 }
+                if lx >= 22i64 && lx < 42i64 && ly >= 82i64 && ly < 86i64 { return 4u64 }
+                return 1u64
+            }
+            return 2u64
+        }
+        if lx >= 10i64 && lx < 58i64 && ly >= 110i64 && ly < 124i64 { return 2u64 }
+        return 0u64
+    } else if style == STYLE_GLASS {
+        if ly < 4i64 || (ly >= 24i64 && ly < 28i64) || ly >= 118i64 { return 2u64 }
+        if b == door_b {
+            if lx >= 22i64 && lx < 42i64 && ly >= 32i64 && ly < 118i64 { return 1u64 }
+            if lx >= 6i64 && lx < 18i64 && ly >= 28i64 && ly < 118i64 { return 1u64 }
+            if lx >= 46i64 && lx < 58i64 && ly >= 28i64 && ly < 118i64 { return 1u64 }
+            if lx >= 18i64 && lx < 46i64 && ly >= 28i64 && ly < 122i64 { return 2u64 }
+            return 2u64
+        }
+        if lx >= 4i64 && lx < 30i64 && ly >= 28i64 && ly < 118i64 { return 1u64 }
+        if lx >= 34i64 && lx < 60i64 && ly >= 28i64 && ly < 118i64 { return 1u64 }
+        return 2u64
+    } else if style == STYLE_GRID {
+        if ly >= 26i64 && ly < 30i64 { return 2u64 }
+        if b == door_b {
+            if lx >= 22i64 && lx < 42i64 && ly >= 38i64 && ly < 76i64 { return 1u64 }
+            if lx >= 22i64 && lx < 42i64 && ly >= 80i64 && ly < 114i64 { return 5u64 }
+            if lx >= 16i64 && lx < 48i64 && ly >= 30i64 && ly < 122i64 { return 2u64 }
+            return 0u64
+        }
+        if lx >= 6i64 && lx < 58i64 && ly >= 34i64 && ly < 110i64 {
+            if lx >= 10i64 && lx < 54i64 && ly >= 38i64 && ly < 106i64 {
+                if lx >= 30i64 && lx < 34i64 { return 2u64 }
+                if ly < 41i64 || lx < 13i64 { return 2u64 }
+                if ly >= 98i64 { return 4u64 }
+                if lx >= 22i64 && lx < 42i64 && ly >= 82i64 && ly < 85i64 { return 4u64 }
+                return 1u64
+            }
+            return 2u64
+        }
+        if lx >= 2i64 && lx < 62i64 && ly >= 110i64 && ly < 124i64 { return 2u64 }
+        return 0u64
+    } else if style == STYLE_WAREHOUSE {
+        if ly >= 122i64 { return 0u64 }
+        let form = warehouse_form(variant)
+        let is_roll = if form == 0u64 { b == 0u64 || b == 2u64 }
+            else if form == 1u64 { b == 1u64 || b == 3u64 }
+            else if form == 2u64 { false }
+            else { b == 1u64 }
+        let is_door = if form == 0u64 { b == 1u64 }
+            else if form == 1u64 { false }
+            else if form == 2u64 { b == 0u64 || b == 2u64 }
+            else { false }
+        if is_roll {
+            if lx >= 8i64 && lx < 56i64 && ly >= 12i64 && ly < 118i64 { return 6u64 }
+            if lx >= 4i64 && lx < 60i64 && ly >= 8i64 && ly < 122i64 { return 2u64 }
+            return 0u64
+        } else if is_door {
+            if lx >= 26i64 && lx < 38i64 && ly >= 46i64 && ly < 64i64 { return 1u64 }
+            if lx >= 26i64 && lx < 38i64 && ly >= 44i64 && ly < 46i64 { return 2u64 }
+            if lx >= 23i64 && lx < 41i64 && ly >= 38i64 && ly < 118i64 { return 7u64 }
+            if lx >= 18i64 && lx < 46i64 && ly >= 28i64 && ly < 122i64 { return 2u64 }
+            return 0u64
+        }
+        if lx >= 14i64 && lx < 50i64 && ly >= 44i64 && ly < 72i64 {
+            if lx >= 30i64 && lx < 34i64 { return 2u64 }
+            if ly < 46i64 { return 2u64 }
+            return 1u64
+        }
+        if lx >= 10i64 && lx < 54i64 && ly >= 40i64 && ly < 76i64 { return 2u64 }
+        if lx >= 8i64 && lx < 56i64 && ly >= 76i64 && ly < 82i64 { return 2u64 }
+        return 0u64
+    } else {
+        // civic
+        if lx < 3i64 || lx >= 61i64 { return 2u64 }
+        if b == door_b {
+            if lx >= 16i64 && lx < 48i64 && ly >= 26i64 && ly < 40i64 {
+                if lx >= 31i64 && lx < 33i64 { return 2u64 }
+                return 1u64
+            }
+            if lx >= 14i64 && lx < 50i64 && ly >= 42i64 && ly < 124i64 { return 5u64 }
+            if lx >= 6i64 && lx < 58i64 && ly >= 22i64 && ly < 124i64 { return 2u64 }
+            return 2u64
+        }
+        if lx >= 20i64 && lx < 44i64 && ly >= 36i64 && ly < 104i64 {
+            if lx >= 31i64 && lx < 33i64 { return 2u64 }
+            if ly >= 68i64 && ly < 70i64 { return 2u64 }
+            if ly < 40i64 { return 2u64 }
+            return 1u64
+        }
+        if lx >= 12i64 && lx < 52i64 && ly >= 28i64 && ly < 118i64 { return 2u64 }
+        if lx >= 10i64 && lx < 54i64 && ly >= 112i64 && ly < 118i64 { return 2u64 }
+        return 0u64
+    }
+}
+
+/// 256x128 storefront ORM strip for `(style, variant)` matching the
+/// storefront albedo / lights UVs: shop and door glass roughness 0.05–0.12,
+/// metalness 0.40–0.60, AO 1; frames, sign fascia, masonry, wood/steel doors,
+/// roller shutters and metal kickplates/push bars carry their own rougher
+/// bands (metal never reads as glass).
+pub fn storefront_orm_texture(style: u64, variant: u64) -> TexRgba {
+    let t = tex_new(STORE_ORM_W, STORE_ORM_H)
+    let seed = 9600u64 + style * 71u64 + variant * 19u64
+    let door_b = door_bay_variant(style, variant)
+    let y = 0u64
+    while y < STORE_ORM_H {
+        let x = 0u64
+        while x < STORE_ORM_W {
+            let b = x / 64u64
+            let lx = (x % 64u64).to_i64()
+            let ly = y.to_i64()
+            let cat = store_orm_cat(style, variant, b, door_b, lx, ly)
+            let h = hash_unit(x / 2u64, y / 2u64, seed + 29u64)
+            let h2 = hash_unit(x / 2u64 + 3u64, y / 2u64 + 7u64, seed + 37u64)
+            let mut_ao: f64 = 0.93
+            let mut_rough: f64 = 0.62
+            let mut_metal: f64 = 0.04
+            if cat == 1u64 {
+                // glass: cool, glossy, semi-metallic; dirt rises toward the sill
+                let hb = hash_unit(b + 5u64, 3u64, seed + 11u64)
+                let ny = clamp01(y.to_f64() / 120.0)
+                let dirt = clamp01(0.55 * hb + 0.30 * (1.0 - ny) + 0.15 * h)
+                mut_rough = clamp(0.05 + 0.07 * dirt, 0.05, 0.12)
+                mut_metal = clamp(0.40 + 0.20 * hash_unit(b + 7u64, 5u64, seed + 13u64), 0.40, 0.60)
+                mut_ao = 1.0
+            } else if cat == 2u64 {
+                mut_ao = clamp(0.88 + 0.07 * h, 0.86, 0.97)
+                mut_rough = clamp(0.56 + 0.10 * h2, 0.52, 0.68)
+                mut_metal = clamp(0.04 + 0.08 * h, 0.02, 0.14)
+            } else if cat == 3u64 {
+                // painted sign fascia
+                mut_ao = clamp(0.92 + 0.05 * h, 0.90, 0.98)
+                mut_rough = clamp(0.56 + 0.10 * h2, 0.54, 0.68)
+                mut_metal = 0.03
+            } else if cat == 4u64 {
+                // kickplate / push bar metal
+                mut_ao = clamp(0.91 + 0.06 * h, 0.88, 0.98)
+                mut_rough = clamp(0.26 + 0.10 * h2, 0.22, 0.38)
+                mut_metal = clamp(0.58 + 0.14 * h, 0.55, 0.75)
+            } else if cat == 5u64 {
+                // timber door / panel
+                mut_ao = clamp(0.86 + 0.07 * h, 0.84, 0.94)
+                mut_rough = clamp(0.62 + 0.08 * h2, 0.60, 0.72)
+                mut_metal = 0.0
+            } else if cat == 6u64 {
+                // roller shutter slats: ribbed metal
+                let slat = if (y % 6u64) == 0u64 || (y % 6u64) == 1u64 { 0.86 } else { 0.96 }
+                mut_ao = clamp((0.88 + 0.06 * h) * slat, 0.82, 0.96)
+                mut_rough = clamp(0.44 + 0.10 * h2, 0.42, 0.56)
+                mut_metal = clamp(0.44 + 0.10 * h, 0.40, 0.56)
+            } else if cat == 7u64 {
+                mut_ao = clamp(0.88 + 0.07 * h, 0.86, 0.96)
+                mut_rough = clamp(0.52 + 0.08 * h2, 0.50, 0.60)
+                mut_metal = clamp(0.32 + 0.08 * h, 0.30, 0.40)
+            } else {
+                // wall / surrounding masonry
+                mut_ao = clamp(0.88 + 0.08 * h, 0.86, 0.97)
+                mut_rough = clamp(0.72 + 0.10 * h2, 0.70, 0.84)
+                mut_metal = 0.0
+            }
+            let at = (y * STORE_ORM_W + x) * 4u64
+            t.rgba[at] = byte_from_unit(clamp01(mut_ao))
+            t.rgba[at + 1u64] = byte_from_unit(clamp01(mut_rough))
+            t.rgba[at + 2u64] = byte_from_unit(clamp01(mut_metal))
+            t.rgba[at + 3u64] = 255u8
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+// ---------------------------------------------------------------- roof ORM
+
+/// 256² roof / pitched-roof ORM for `(style, variant)` matching the pitched
+/// tile UVs (flat roofs may share it): roughness 0.80–0.92, AO in laps and
+/// seam shadow lines (0.78–1.0), metal 0 except warehouse galvanised
+/// standing-seam steel (metalness 0.28–0.38).
+pub fn roof_orm_texture(style: u64, variant: u64) -> TexRgba {
+    let t = tex_new(ROOF_ORM_W, ROOF_ORM_H)
+    let seed = 9900u64 + style * 43u64 + variant * 17u64
+    let mode = if style == STYLE_BRICK { 0u64 }
+        else if style == STYLE_RENDER { 1u64 }
+        else if style == STYLE_CIVIC { 2u64 }
+        else if style == STYLE_WAREHOUSE { 4u64 }
+        else { 3u64 }
+    let y = 0u64
+    while y < ROOF_ORM_H {
+        let x = 0u64
+        while x < ROOF_ORM_W {
+            let xf = x.to_f64() / 256.0
+            let yf = y.to_f64() / 256.0
+            let n1 = periodic_noise_xy(xf, yf, 8i64, 8i64, seed + 3u64)
+            let n2 = periodic_noise_xy(xf, yf, 32i64, 32i64, seed + 7u64)
+            let mut_ao: f64 = 0.93
+            let mut_rough: f64 = 0.87
+            let mut_metal: f64 = 0.0
+            if mode == 0u64 || mode == 1u64 || mode == 2u64 {
+                // shingle / slate courses: 16 px rows, 32 px tabs, hem shadow
+                let row = y / 16u64
+                let ly = y % 16u64
+                let off = if row % 2u64 == 0u64 { 0u64 } else { 16u64 }
+                let xo = x + off
+                let tab = (xo / 32u64) % 8u64
+                let lx = xo % 32u64
+                let th = hash_unit(tab, row % 16u64, seed + 5u64)
+                let shadow = if ly < 2u64 { 0.80 } else if ly == 2u64 { 0.90 } else { 1.0 }
+                let gap = if lx < 1u64 { 0.88 } else { 1.0 }
+                let base_r = if mode == 2u64 { 0.83 } else if mode == 0u64 { 0.85 } else { 0.88 }
+                mut_ao = clamp((0.92 + 0.06 * (n1 - 0.5) + 0.02 * (n2 - 0.5)) * shadow * gap, 0.78, 1.0)
+                mut_rough = clamp(base_r + 0.05 * (th - 0.5) + 0.03 * (n2 - 0.5), 0.80, 0.92)
+            } else if mode == 4u64 {
+                // galvanised standing-seam metal: 64 px seams, 128 px laps
+                let seam = if x % 64u64 < 2u64 { 0.88 } else if x % 64u64 == 2u64 { 1.0 } else { 0.95 }
+                let lap = if y % 128u64 < 2u64 { 0.88 } else { 0.96 }
+                let panel = 0.94 + 0.06 * hash_unit(x / 64u64, y / 128u64, seed + 27u64)
+                mut_ao = clamp(seam * lap * panel, 0.80, 1.0)
+                mut_rough = clamp(0.83 + 0.05 * (n2 - 0.5) + 0.02 * (n1 - 0.5), 0.80, 0.90)
+                mut_metal = clamp(0.28 + 0.10 * hash_unit(x / 8u64, y / 8u64, seed + 31u64), 0.28, 0.38)
+            } else {
+                // tar membrane: 64 px panels + seams
+                let seam = if x % 64u64 < 2u64 || y % 64u64 < 2u64 { 0.86 } else { 1.0 }
+                let patch = 0.92 + 0.07 * hash_unit(x / 64u64, y / 64u64, seed + 29u64)
+                mut_ao = clamp((0.92 + 0.07 * (n1 - 0.5)) * seam * patch, 0.80, 1.0)
+                mut_rough = clamp(0.87 + 0.04 * (n2 - 0.5) + 0.02 * (n1 - 0.5), 0.82, 0.92)
+            }
+            let at = (y * ROOF_ORM_W + x) * 4u64
+            t.rgba[at] = byte_from_unit(clamp01(mut_ao))
+            t.rgba[at + 1u64] = byte_from_unit(clamp01(mut_rough))
+            t.rgba[at + 2u64] = byte_from_unit(clamp01(mut_metal))
+            t.rgba[at + 3u64] = 255u8
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+// ---------------------------------------------------------------- reflection probe (v0.5.0)
+
+/// ORM-derived reflection expectation for one style x variant: mean pane
+/// metalness / roughness and the predicted analytic-sky env reflection
+/// strength `pane_metal_mean * (1 - pane_rough_mean)` (0..1), plus the
+/// non-pane wall roughness/metal means. The glass tower's curtain-wall panes
+/// (metallic 0.50–0.70, roughness 0.06–0.16) score highest; masonry walls are
+/// dielectric (wall metal 0) with only their window panes reflecting.
+@derive(Copy, Eq)
+pub struct OrmReflectionProbe {
+    pub pane_metal_mean: f64
+    pub pane_rough_mean: f64
+    pub expected_reflect: f64
+    pub wall_rough_mean: f64
+    pub wall_metal_mean: f64
+    pub glass_tower: bool
+}
+
+/// Computes `OrmReflectionProbe` from `orm_texture(style, variant)`.
+pub fn orm_reflection_probe(style: u64, variant: u64) -> OrmReflectionProbe {
+    let t = orm_texture(style, variant)
+    let mut_pm = 0.0
+    let mut_pr = 0.0
+    let mut_pn = 0u64
+    let mut_wr = 0.0
+    let mut_wm = 0.0
+    let mut_wn = 0u64
+    let y = 0u64
+    while y < ORM_H {
+        let x = 0u64
+        while x < ORM_W {
+            let cx = (x % 128u64).to_f64()
+            let cy = (y % 128u64).to_f64()
+            let at = (y * ORM_W + x) * 4u64
+            let ro = t.rgba[at + 1u64].to_f64() / 255.0
+            let me = t.rgba[at + 2u64].to_f64() / 255.0
+            if orm_pane_index(style, cx, cy) >= 0i64 {
+                mut_pm += me
+                mut_pr += ro
+                mut_pn += 1u64
+            } else {
+                mut_wr += ro
+                mut_wm += me
+                mut_wn += 1u64
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    let pm = if mut_pn > 0u64 { mut_pm / mut_pn.to_f64() } else { 0.0 }
+    let pr = if mut_pn > 0u64 { mut_pr / mut_pn.to_f64() } else { 1.0 }
+    OrmReflectionProbe {
+        pane_metal_mean: pm
+        pane_rough_mean: pr
+        expected_reflect: pm * (1.0 - pr)
+        wall_rough_mean: if mut_wn > 0u64 { mut_wr / mut_wn.to_f64() } else { 0.0 }
+        wall_metal_mean: if mut_wn > 0u64 { mut_wm / mut_wn.to_f64() } else { 0.0 }
+        glass_tower: style == STYLE_GLASS
+    }
+}

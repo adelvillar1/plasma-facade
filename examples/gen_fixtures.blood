@@ -181,6 +181,9 @@ priv fn gen_hashes() -> str {
             out.push_str("${s}\t${v}\tpitched\t${set.roof_pitched.w}\t${set.roof_pitched.h}\t${set.roof_pitched.rgba.len()}\t${sha_hex(set.roof_pitched.rgba)}\n")
             out.push_str("${s}\t${v}\tgable\t${set.gable.w}\t${set.gable.h}\t${set.gable.rgba.len()}\t${sha_hex(set.gable.rgba)}\n")
             out.push_str("${s}\t${v}\twall_normal\t${set.wall_normal.w}\t${set.wall_normal.h}\t${set.wall_normal.rgba.len()}\t${sha_hex(set.wall_normal.rgba)}\n")
+            out.push_str("${s}\t${v}\torm\t${set.orm.w}\t${set.orm.h}\t${set.orm.rgba.len()}\t${sha_hex(set.orm.rgba)}\n")
+            out.push_str("${s}\t${v}\tstorefront_orm\t${set.storefront_orm.w}\t${set.storefront_orm.h}\t${set.storefront_orm.rgba.len()}\t${sha_hex(set.storefront_orm.rgba)}\n")
+            out.push_str("${s}\t${v}\troof_orm\t${set.roof_orm.w}\t${set.roof_orm.h}\t${set.roof_orm.rgba.len()}\t${sha_hex(set.roof_orm.rgba)}\n")
             v += 1u64
         }
         s += 1u64
@@ -453,7 +456,7 @@ priv fn gen_lit_stats() -> str {
 
 priv fn gen_storefront_stats() -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("style\tvariant\tlit_pixels\tclipped_pixels\tclip_frac\twarm_frac\tmean_r\tmean_g\tmean_b\tmax_r\n")
+    out.push_str("style\tvariant\tlit_pixels\tclipped_pixels\tclip_frac\twarm_frac\tmean_r\tmean_g\tmean_b\tmax_r\tpane_std\n")
     let s = 0u64
     while s < STYLE_COUNT {
         let mut_tot = 0u64
@@ -463,10 +466,12 @@ priv fn gen_storefront_stats() -> str {
         let mut_sg = 0u64
         let mut_sb = 0u64
         let mut_maxr = 0u64
+        let mut_ps = 0.0
         let v = 0u64
         while v < VARIANTS {
             let t = facade_storefront_lights(s, v)
             let (nlit, clip, warm, sr, sg, sb) = lit_pixel_sum(t)
+            let ps = storefront_light_std_probe(t)
             let mut_mr = 0u64
             let i = 0u64
             let n = t.w * t.h
@@ -480,13 +485,14 @@ priv fn gen_storefront_stats() -> str {
             let mr = if nlit > 0u64 { sr.to_f64() / nlit.to_f64() } else { 0.0 }
             let mg = if nlit > 0u64 { sg.to_f64() / nlit.to_f64() } else { 0.0 }
             let mb = if nlit > 0u64 { sb.to_f64() / nlit.to_f64() } else { 0.0 }
-            out.push_str("${s}\t${v}\t${nlit}\t${clip}\t${fmt_dec(cf, 4)}\t${fmt_dec(wf, 4)}\t${fmt_dec(mr, 2)}\t${fmt_dec(mg, 2)}\t${fmt_dec(mb, 2)}\t${mut_mr}\n")
+            out.push_str("${s}\t${v}\t${nlit}\t${clip}\t${fmt_dec(cf, 4)}\t${fmt_dec(wf, 4)}\t${fmt_dec(mr, 2)}\t${fmt_dec(mg, 2)}\t${fmt_dec(mb, 2)}\t${mut_mr}\t${fmt_dec(ps, 2)}\n")
             mut_tot += nlit
             mut_clip += clip
             mut_warm += warm
             mut_sr += sr
             mut_sg += sg
             mut_sb += sb
+            mut_ps += ps
             if mut_mr > mut_maxr { mut_maxr = mut_mr }
             v += 1u64
         }
@@ -495,7 +501,7 @@ priv fn gen_storefront_stats() -> str {
         let amr = if mut_tot > 0u64 { mut_sr.to_f64() / mut_tot.to_f64() } else { 0.0 }
         let amg = if mut_tot > 0u64 { mut_sg.to_f64() / mut_tot.to_f64() } else { 0.0 }
         let amb = if mut_tot > 0u64 { mut_sb.to_f64() / mut_tot.to_f64() } else { 0.0 }
-        out.push_str("${s}\t99\t${mut_tot}\t${mut_clip}\t${fmt_dec(acf, 4)}\t${fmt_dec(awf, 4)}\t${fmt_dec(amr, 2)}\t${fmt_dec(amg, 2)}\t${fmt_dec(amb, 2)}\t${mut_maxr}\n")
+        out.push_str("${s}\t99\t${mut_tot}\t${mut_clip}\t${fmt_dec(acf, 4)}\t${fmt_dec(awf, 4)}\t${fmt_dec(amr, 2)}\t${fmt_dec(amg, 2)}\t${fmt_dec(amb, 2)}\t${mut_maxr}\t${fmt_dec(mut_ps / 4.0, 2)}\n")
         s += 1u64
     }
     out.to_str() ?? ""
@@ -510,7 +516,7 @@ priv fn gen_storefront_stats() -> str {
 /// per-column cool share (distribution across the facade).
 priv fn gen_emissive_probes() -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("style\tvariant\tlit_cells\truns\trun1\trun2\trun3\trun4\tcool_frac\tdim_cool\tblind_25\tblind_50\tblind_75\tblind_other\tcurtains\tfurniture\tclear\tclip_frac\tmax_r\tcol_cool_min\tcol_cool_max\n")
+    out.push_str("style\tvariant\tlit_cells\truns\trun1\trun2\trun3\trun4\tcool_frac\tdim_cool\tblind_25\tblind_50\tblind_75\tblind_other\tcurtains\tfurniture\tclear\tclip_frac\tmax_r\tcol_cool_min\tcol_cool_max\troom_luma_std\n")
     let s = 0u64
     while s < STYLE_COUNT {
         let mut_lit = 0u64
@@ -531,6 +537,7 @@ priv fn gen_emissive_probes() -> str {
         let mut_cool = 0u64
         let mut_clip = 0u64
         let mut_maxr = 0u64
+        let mut_rstd = 0.0
         let col_lit = Vec.with_capacity<u64>(4u64)
         let col_cool = Vec.with_capacity<u64>(4u64)
         let ci = 0u64
@@ -542,6 +549,7 @@ priv fn gen_emissive_probes() -> str {
         let v = 0u64
         while v < 16u64 {
             let t = facade_wall_lights(s, v)
+            mut_rstd += room_luma_std_probe(t, s)
             let r = 0u64
             while r < TILE_ROWS {
                 let mut_run = 0u64
@@ -613,7 +621,7 @@ priv fn gen_emissive_probes() -> str {
         }
         if mut_cmin > 1.0 { mut_cmin = 0.0 }
         if mut_cmax < 0.0 { mut_cmax = 0.0 }
-        out.push_str("${s}\t99\t${mut_lit}\t${mut_runs}\t${mut_run1}\t${mut_run2}\t${mut_run3}\t${mut_run4}\t${fmt_dec(cf, 4)}\t${mut_dim_cool}\t${mut_b25}\t${mut_b50}\t${mut_b75}\t${mut_bo}\t${mut_curt}\t${mut_furn}\t${mut_clear}\t${fmt_dec(clipf, 4)}\t${mut_maxr}\t${fmt_dec(mut_cmin, 4)}\t${fmt_dec(mut_cmax, 4)}\n")
+        out.push_str("${s}\t99\t${mut_lit}\t${mut_runs}\t${mut_run1}\t${mut_run2}\t${mut_run3}\t${mut_run4}\t${fmt_dec(cf, 4)}\t${mut_dim_cool}\t${mut_b25}\t${mut_b50}\t${mut_b75}\t${mut_bo}\t${mut_curt}\t${mut_furn}\t${mut_clear}\t${fmt_dec(clipf, 4)}\t${mut_maxr}\t${fmt_dec(mut_cmin, 4)}\t${fmt_dec(mut_cmax, 4)}\t${fmt_dec(mut_rstd / 16.0, 2)}\n")
         s += 1u64
     }
     out.to_str() ?? ""
@@ -813,11 +821,15 @@ priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
         let pp = roof_pitched_png(s, 0u64)
         let gp = gable_png(s, 0u64)
         let wn = wall_normal_png(s, 0u64)
-        let files: [str; 7] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png", "gable_${name}.png", "wall_normal_${name}.png"]
-        let comps: [str; 7] = ["wall", "wall_lights", "storefront", "storefront_lights", "pitched", "gable", "wall_normal"]
-        let datas: [Vec<u8>; 7] = [wb, wl, sb, sl, pp, gp, wn]
+        let om = orm_png(s, 0u64)
+        let so = storefront_orm_png(s, 0u64)
+        let ro = roof_orm_png(s, 0u64)
+        let dn = detail_png(s)
+        let files: [str; 11] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png", "gable_${name}.png", "wall_normal_${name}.png", "orm_${name}.png", "store_orm_${name}.png", "roof_orm_${name}.png", "detail_${name}.png"]
+        let comps: [str; 11] = ["wall", "wall_lights", "storefront", "storefront_lights", "pitched", "gable", "wall_normal", "orm", "storefront_orm", "roof_orm", "detail"]
+        let datas: [Vec<u8>; 11] = [wb, wl, sb, sl, pp, gp, wn, om, so, ro, dn]
         let k = 0u64
-        while k < 7u64 {
+        while k < 11u64 {
             if !save_bytes("tests/fixtures/${files[k]}", datas[k].clone()) { mut_ok = false }
             out.push_str("${files[k]}\t${s}\t0\t${comps[k]}\t${datas[k].len()}\t${sha_hex(datas[k])}\n")
             k += 1u64
@@ -826,6 +838,10 @@ priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
         let sp = sign_panel_png(s, 0u64)
         if !save_bytes("tests/fixtures/sign_${name}.png", sp.clone()) { mut_ok = false }
         out.push_str("sign_${name}.png\t${1000u64 + s}\t0\tsign\t${sp.len()}\t${sha_hex(sp)}\n")
+        // clean NO. N address plaque fixture (72x24) per style, seed 0
+        let ap = address_plaque_png(s, 0u64)
+        if !save_bytes("tests/fixtures/plaque_${name}.png", ap.clone()) { mut_ok = false }
+        out.push_str("plaque_${name}.png\t${1000u64 + s}\t0\tplaque\t${ap.len()}\t${sha_hex(ap)}\n")
         s += 1u64
     }
     let rb = roof_png(0u64)
@@ -835,9 +851,241 @@ priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
     mut_ok
 }
 
+// ---------------------------------------------------------------- ORM / detail / glass probes (v0.5.0)
+
+/// ORM statistics per style x variant: channel means/ranges of the wall ORM,
+/// storefront ORM and roof ORM maps (probe table).
+priv fn gen_orm_stats() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tvariant\twall_ao_mean\twall_ao_min\twall_rough_mean\twall_rough_min\twall_rough_max\twall_metal_max\tpane_rough_min\tpane_rough_max\tpane_metal_min\tpane_metal_max\tpane_ao_min\tstore_glass_rough_min\tstore_glass_rough_max\tstore_glass_metal_min\tstore_glass_metal_max\tstore_glass_ao_min\troof_rough_min\troof_rough_max\troof_ao_mean\troof_metal_max\tdetail_sha\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let panes = glass_panes(s)
+        let dv = VARIANTS
+        let v = 0u64
+        while v < dv {
+            let t = orm_texture(s, v)
+            let mut_ao_s = 0.0
+            let mut_ao_n = 0u64
+            let mut_ao_min = 1.0
+            let mut_r_s = 0.0
+            let mut_r_n = 0u64
+            let mut_r_min = 1.0
+            let mut_r_max = 0.0
+            let mut_m_max = 0.0
+            let mut_pr_min = 1.0
+            let mut_pr_max = 0.0
+            let mut_pm_min = 1.0
+            let mut_pm_max = 0.0
+            let mut_pao_min = 1.0
+            let y = 0u64
+            while y < ORM_H {
+                let x = 0u64
+                while x < ORM_W {
+                    let at = (y * ORM_W + x) * 4u64
+                    let ao = t.rgba[at].to_f64() / 255.0
+                    let ro = t.rgba[at + 1u64].to_f64() / 255.0
+                    let me = t.rgba[at + 2u64].to_f64() / 255.0
+                    let cx = (x % 128u64).to_i64()
+                    let cy = (y % 128u64).to_i64()
+                    let mut_inside = false
+                    let k = 0u64
+                    while k < panes.n {
+                        let g = panes.r[k]
+                        if cx >= g.x0 && cx < g.x1 && cy >= g.y0 && cy < g.y1 { mut_inside = true }
+                        k += 1u64
+                    }
+                    if mut_inside {
+                        if ro < mut_pr_min { mut_pr_min = ro }
+                        if ro > mut_pr_max { mut_pr_max = ro }
+                        if me < mut_pm_min { mut_pm_min = me }
+                        if me > mut_pm_max { mut_pm_max = me }
+                        if ao < mut_pao_min { mut_pao_min = ao }
+                    } else if s != STYLE_GLASS {
+                        mut_ao_s += ao
+                        mut_ao_n += 1u64
+                        if ao < mut_ao_min { mut_ao_min = ao }
+                        mut_r_s += ro
+                        mut_r_n += 1u64
+                        if ro < mut_r_min { mut_r_min = ro }
+                        if ro > mut_r_max { mut_r_max = ro }
+                        if me > mut_m_max { mut_m_max = me }
+                    }
+                    x += 1u64
+                }
+                y += 1u64
+            }
+            let st = storefront_orm_texture(s, v)
+            let mut_sgr_min = 1.0
+            let mut_sgr_max = 0.0
+            let mut_sgm_min = 1.0
+            let mut_sgm_max = 0.0
+            let mut_sao_min = 1.0
+            let s2 = 0u64
+            let ns = st.w * st.h
+            while s2 < ns {
+                let at2 = s2 * 4u64
+                let ao = st.rgba[at2].to_f64() / 255.0
+                let ro = st.rgba[at2 + 1u64].to_f64() / 255.0
+                let me = st.rgba[at2 + 2u64].to_f64() / 255.0
+                if ao > 0.99 && ro <= 0.125 {
+                    if ro < mut_sgr_min { mut_sgr_min = ro }
+                    if ro > mut_sgr_max { mut_sgr_max = ro }
+                    if me < mut_sgm_min { mut_sgm_min = me }
+                    if me > mut_sgm_max { mut_sgm_max = me }
+                    if ao < mut_sao_min { mut_sao_min = ao }
+                }
+                s2 += 1u64
+            }
+            let rt = roof_orm_texture(s, v)
+            let mut_rr_min = 1.0
+            let mut_rr_max = 0.0
+            let mut_rao_s = 0.0
+            let mut_rm_max = 0.0
+            let nr = rt.w * rt.h
+            let k3 = 0u64
+            while k3 < nr {
+                let at3 = k3 * 4u64
+                let ao = rt.rgba[at3].to_f64() / 255.0
+                let ro = rt.rgba[at3 + 1u64].to_f64() / 255.0
+                let me = rt.rgba[at3 + 2u64].to_f64() / 255.0
+                if ro < mut_rr_min { mut_rr_min = ro }
+                if ro > mut_rr_max { mut_rr_max = ro }
+                mut_rao_s += ao
+                if me > mut_rm_max { mut_rm_max = me }
+                k3 += 1u64
+            }
+            let dsha = sha_hex(detail_normal_texture(s).rgba)
+            out.push_str("${s}\t${v}\t${fmt_dec(if mut_ao_n > 0u64 { mut_ao_s / mut_ao_n.to_f64() } else { 0.0 }, 4)}\t${fmt_dec(mut_ao_min, 4)}\t${fmt_dec(if mut_r_n > 0u64 { mut_r_s / mut_r_n.to_f64() } else { 0.0 }, 4)}\t${fmt_dec(mut_r_min, 4)}\t${fmt_dec(mut_r_max, 4)}\t${fmt_dec(mut_m_max, 4)}\t${fmt_dec(mut_pr_min, 4)}\t${fmt_dec(mut_pr_max, 4)}\t${fmt_dec(mut_pm_min, 4)}\t${fmt_dec(mut_pm_max, 4)}\t${fmt_dec(mut_pao_min, 4)}\t${fmt_dec(mut_sgr_min, 4)}\t${fmt_dec(mut_sgr_max, 4)}\t${fmt_dec(mut_sgm_min, 4)}\t${fmt_dec(mut_sgm_max, 4)}\t${fmt_dec(mut_sao_min, 4)}\t${fmt_dec(mut_rr_min, 4)}\t${fmt_dec(mut_rr_max, 4)}\t${fmt_dec(mut_rao_s / nr.to_f64(), 4)}\t${fmt_dec(mut_rm_max, 4)}\t${dsha}\n")
+            v += 1u64
+        }
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// Detail-normal tile statistics per style: dimensions, hash, mean normal
+/// components, relief energy (mean sqrt(nx^2+ny^2)), seam continuity and the
+/// matching wall-normal energy for comparison.
+priv fn gen_detail_stats() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tw\th\ttile_m\tpx_per_m\tmean_abs_nx\tmean_abs_ny\tmean_nz\trelief_energy\tseam_int\tseam_edge\tadj_col_max\twall_normal_energy\tsha256\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let t = detail_normal_texture(s)
+        let mut_sx = 0.0
+        let mut_sy = 0.0
+        let mut_snz = 0.0
+        let mut_energy = 0.0
+        let mut_adj = 0.0
+        let mut_adj_n = 0u64
+        let mut_seam = 0.0
+        let y = 0u64
+        while y < DETAIL_H {
+            let x = 0u64
+            while x < DETAIL_W {
+                let p = rgba_at(t, x, y)
+                let nx = p[0].to_f64() / 255.0 * 2.0 - 1.0
+                let ny = p[1].to_f64() / 255.0 * 2.0 - 1.0
+                let nz = p[2].to_f64() / 255.0 * 2.0 - 1.0
+                mut_sx += std.f64.abs(nx)
+                mut_sy += std.f64.abs(ny)
+                mut_snz += nz
+                mut_energy += std.f64.sqrt(nx * nx + ny * ny)
+                if x == 0u64 {
+                    let q = rgba_at(t, DETAIL_W - 1u64, y)
+                    let qx = q[0].to_f64() / 255.0 * 2.0 - 1.0
+                    let qy = q[1].to_f64() / 255.0 * 2.0 - 1.0
+                    mut_seam += std.f64.abs(nx - qx) + std.f64.abs(ny - qy)
+                } else {
+                    let q = rgba_at(t, x - 1u64, y)
+                    let qx = q[0].to_f64() / 255.0 * 2.0 - 1.0
+                    let qy = q[1].to_f64() / 255.0 * 2.0 - 1.0
+                    let d = std.f64.abs(nx - qx) + std.f64.abs(ny - qy)
+                    mut_adj += d
+                    mut_adj_n += 1u64
+                }
+                x += 1u64
+            }
+            y += 1u64
+        }
+        // worst interior column adjacency (a joint crossing inside the tile)
+        let mut_colmax = 0.0
+        let cx = 1u64
+        while cx < DETAIL_W {
+            let mut_cs = 0.0
+            let cy = 0u64
+            while cy < DETAIL_H {
+                let pa = rgba_at(t, cx, cy)
+                let pb = rgba_at(t, cx - 1u64, cy)
+                let ax = pa[0].to_f64() / 255.0 * 2.0 - 1.0
+                let ay = pa[1].to_f64() / 255.0 * 2.0 - 1.0
+                let bx2 = pb[0].to_f64() / 255.0 * 2.0 - 1.0
+                let by2 = pb[1].to_f64() / 255.0 * 2.0 - 1.0
+                mut_cs += std.f64.abs(ax - bx2) + std.f64.abs(ay - by2)
+                cy += 1u64
+            }
+            let cm = mut_cs / DETAIL_H.to_f64()
+            if cm > mut_colmax { mut_colmax = cm }
+            cx += 1u64
+        }
+        let npx = (DETAIL_W * DETAIL_H).to_f64()
+        let wn = wall_normal_texture(s, 0u64)
+        let mut_wenergy = 0.0
+        let nw = wn.w * wn.h
+        let k = 0u64
+        while k < nw {
+            let at = k * 4u64
+            let nx = wn.rgba[at].to_f64() / 255.0 * 2.0 - 1.0
+            let ny = wn.rgba[at + 1u64].to_f64() / 255.0 * 2.0 - 1.0
+            mut_wenergy += std.f64.sqrt(nx * nx + ny * ny)
+            k += 1u64
+        }
+        let seam_e = mut_seam / DETAIL_H.to_f64()
+        let seam_i = mut_adj / mut_adj_n.to_f64()
+        out.push_str("${s}\t${DETAIL_W}\t${DETAIL_H}\t${fmt_dec(DETAIL_TILE_M, 2)}\t${fmt_dec(DETAIL_PX_PER_M, 2)}\t${fmt_dec(mut_sx / npx, 4)}\t${fmt_dec(mut_sy / npx, 4)}\t${fmt_dec(mut_snz / npx, 4)}\t${fmt_dec(mut_energy / npx, 4)}\t${fmt_dec(seam_i, 4)}\t${fmt_dec(seam_e, 4)}\t${fmt_dec(mut_colmax, 4)}\t${fmt_dec(mut_wenergy / nw.to_f64(), 4)}\t${sha_hex(t.rgba)}\n")
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// ORM reflection probes per style x variant (expected env reflection strength).
+priv fn gen_orm_reflection() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tvariant\tpane_metal_mean\tpane_rough_mean\texpected_reflect\twall_rough_mean\twall_metal_mean\tglass_tower\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let v = 0u64
+        while v < VARIANTS {
+            let p = orm_reflection_probe(s, v)
+            out.push_str("${s}\t${v}\t${fmt_dec(p.pane_metal_mean, 4)}\t${fmt_dec(p.pane_rough_mean, 4)}\t${fmt_dec(p.expected_reflect, 4)}\t${fmt_dec(p.wall_rough_mean, 4)}\t${fmt_dec(p.wall_metal_mean, 4)}\t${yn(p.glass_tower)}\n")
+            v += 1u64
+        }
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// Storefront daylight glass sheen probe per style x variant.
+priv fn gen_storefront_glass() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tvariant\ttop_luma\thorizon_luma\tbottom_luma\tmax_row\tmonotonic\tcool_ratio\tmax_pane_luma\tok\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let v = 0u64
+        while v < VARIANTS {
+            let p = storefront_glass_probe(s, v)
+            out.push_str("${s}\t${v}\t${fmt_dec(p.top_luma, 2)}\t${fmt_dec(p.horizon_luma, 2)}\t${fmt_dec(p.bottom_luma, 2)}\t${p.max_row}\t${yn(p.monotonic)}\t${fmt_dec(p.cool_ratio, 3)}\t${fmt_dec(p.max_pane_luma, 2)}\t${yn(p.ok)}\n")
+            v += 1u64
+        }
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
 priv fn build_notes() -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("# Fixture provenance (`facade` v0.4.1)\n\n")
+    b.push_str("# Fixture provenance (`facade` v0.5.0)\n\n")
     b.push_str("Everything in this directory is produced by running the library itself through\n")
     b.push_str("`examples/gen_fixtures.blood` (namespace `facade`, root `facade.main`):\n\n")
     b.push_str("```sh\nblood run --release facade.main\n```\n\n")
@@ -851,11 +1099,19 @@ priv fn build_notes() -> str {
     b.push_str("- `pitched_<style>.png` — 256² pitched roof detail tile; `roof_v0.png` — 256² flat roof tile\n")
     b.push_str("- `gable_<style>.png` — 512x256 plain-masonry gable-end tile (v0.3.1 wall-base crop)\n")
     b.push_str("- `wall_normal_<style>.png` — 512² tangent-space wall normal map (linear RGB 0.5n+0.5, alpha 255; v0.4.0)\n")
+    b.push_str("- `orm_<style>.png` — 512² wall ORM map (linear RGBA8 R AO / G roughness / B metalness / A 255; v0.5.0)\n")
+    b.push_str("- `store_orm_<style>.png`, `roof_orm_<style>.png` — storefront strip ORM (256x128) and roof ORM (256²; v0.5.0)\n")
+    b.push_str("- `detail_<style>.png` — 512² world-UV detail-normal tile (2.4 m tiling, ~213 px/m; v0.5.0)\n")
     b.push_str("- `sign_<style>.png` — 256x64 legible pseudo-lettering sign panel fixture (seed 0; v0.4.0)\n")
+    b.push_str("- `plaque_<style>.png` — 72x24 clean `NO. N` address plaque fixture (seed 0; v0.5.0)\n")
     b.push_str("- `style_table.tsv` — every `StyleSpec` field per style\n")
     b.push_str("- `wall_fit_cases.tsv` — `wall_fit` outputs for 7 wall/height pairs x 6 styles (incl. tiny/odd/tall)\n")
-    b.push_str("- `hashes.tsv` — SHA-256 of every texture of every style x 4 variants (24 sets x 8 textures incl. wall_normal)\n")
-    b.push_str("- `png_hashes.tsv` — SHA-256 + byte size of the committed PNG fixtures (48 style PNGs + 6 sign panels + roof_v0)\n")
+    b.push_str("- `hashes.tsv` — SHA-256 of every texture of every style x 4 variants (24 sets x 11 textures incl. orm/storefront_orm/roof_orm; detail is per style)\n")
+    b.push_str("- `png_hashes.tsv` — SHA-256 + byte size + byte length of the committed PNG fixtures (66 style PNGs + 6 sign panels + 6 address plaques + roof_v0 = 79 rows)\n")
+    b.push_str("- `orm_stats.tsv` — per style x variant ORM channel ranges/means for wall, storefront and roof maps (v0.5.0)\n")
+    b.push_str("- `detail_normal.tsv` — per style detail-normal tile stats (unit length, relief energy, seam continuity, wall-normal comparison; v0.5.0)\n")
+    b.push_str("- `storefront_glass.tsv` — per style x variant storefront daylight glass sheen probe (top/horizon/bottom luma, monotonic, cool ratio, ok; v0.5.0)\n")
+    b.push_str("- `orm_reflection.tsv` — per style x variant ORM expected env reflection strength (pane metal/roughness means; v0.5.0)\n")
     b.push_str("- `materials.tsv` — `style_material(style)` PBR parameter table for gpu3d material v2 (v0.4.0)\n")
     b.push_str("- `layout_variants.tsv` — per style x variant structural families (mullion/lintel/sill/ground plan/door bay/sign glyph/warehouse form/tenant plus v0.4.1 variant bay_m/floor_m/bays_7m/floors_12_2m; v0.4.0)\n")
     b.push_str("- `sign_probes.tsv` — per style x variant x bay sign tenant, glyph style, ink margins, fit scale and occluder hit flags (downpipe/portal/canopy/bracket; v0.4.1)\n")
@@ -870,18 +1126,22 @@ priv fn build_notes() -> str {
     b.push_str("- `mesh_cases.tsv` — per-building tri counts, vertex/index counts, bounds and slot usage\n")
     b.push_str("- `city_totals.tsv` — 25-building `test_city_specs()` totals per style\n\n")
     b.push_str("## Texture memory\n\n")
-    b.push_str("- Per style: 1024² wall + 512² lights + 256x128 x2 strips + 256² x2 roofs + 512x256 gable + 512² wall normal = ${texture_bytes_per_style()} bytes (${fmt_dec(texture_bytes_per_style().to_f64() / 1048576.0, 3)} MiB)\n")
-    b.push_str("- All 6 styles, one variant each: ${texture_bytes_all_styles()} bytes (${fmt_dec(texture_bytes_all_styles().to_f64() / 1048576.0, 3)} MiB; <= 48 MB ceiling)\n")
-    b.push_str("- All 6 styles x 4 variants: ${texture_bytes_all_variants()} bytes (${fmt_dec(texture_bytes_all_variants().to_f64() / 1048576.0, 3)} MiB); pick variant + wear per building with `pick_variant_wear` and upload only needed variants\n\n")
+    b.push_str("- Per style TexSet: 1024² wall + 512² lights + 256x128 x2 strips + 256² x2 roofs + 512x256 gable + 512² wall normal + 512² wall ORM + 256x128 storefront ORM + 256² roof ORM = ${texset_bytes_per_style()} bytes (${fmt_dec(texset_bytes_per_style().to_f64() / 1048576.0, 3)} MiB)\n")
+    b.push_str("- Per-style world-UV detail-normal tile: ${detail_bytes()} bytes (${fmt_dec(detail_bytes().to_f64() / 1048576.0, 3)} MiB)\n")
+    b.push_str("- Per style incl. detail tile: ${texture_bytes_per_style()} bytes (${fmt_dec(texture_bytes_per_style().to_f64() / 1048576.0, 3)} MiB)\n")
+    b.push_str("- All 6 styles, one variant each (+ 6 detail tiles): ${texture_bytes_all_styles()} bytes (${fmt_dec(texture_bytes_all_styles().to_f64() / 1048576.0, 3)} MiB)\n")
+    b.push_str("- All 6 styles x 4 variants: ${texture_bytes_all_variants()} bytes (${fmt_dec(texture_bytes_all_variants().to_f64() / 1048576.0, 3)} MiB); pick variant + wear per building with `pick_variant_wear` and upload only needed variants\n")
+    b.push_str("- App upload set of 12 TexSets + 6 detail tiles: 12 x ${texset_bytes_per_style()} + 6 x ${detail_bytes()} = ${fmt_dec((12u64 * texset_bytes_per_style() + 6u64 * detail_bytes()).to_f64() / 1048576.0, 2)} MiB base level (mips x1.33 on top)\n")
+    b.push_str("- Default tile bake (`--tiles-dir`): 12 PNGs per style = 72 PNGs + manifest.tsv (wall, wall_lights, storefront, storefront_lights, roof, roof_pitched, gable, wall_normal, orm, storefront_orm, roof_orm, detail_normal at `default_variant_wear(style)`; 6 styles x 1 default variant; the app bakes per-variant lazily with `facade_texture_set_wear` + `detail_normal_texture(style)`)\n\n")
     b.push_str("## PNG fixture digests (variant 0)\n\n")
     b.push_str("| file | bytes | sha256 |\n| --- | --- | --- |\n")
     let s = 0u64
     while s < STYLE_COUNT {
         let name = style_name(s)
-        let files: [str; 7] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png", "gable_${name}.png", "wall_normal_${name}.png"]
-        let datas: [Vec<u8>; 7] = [wall_png(s, 0u64), wall_lights_png(s, 0u64), storefront_png(s, 0u64), storefront_lights_png(s, 0u64), roof_pitched_png(s, 0u64), gable_png(s, 0u64), wall_normal_png(s, 0u64)]
+        let files: [str; 11] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png", "gable_${name}.png", "wall_normal_${name}.png", "orm_${name}.png", "store_orm_${name}.png", "roof_orm_${name}.png", "detail_${name}.png"]
+        let datas: [Vec<u8>; 11] = [wall_png(s, 0u64), wall_lights_png(s, 0u64), storefront_png(s, 0u64), storefront_lights_png(s, 0u64), roof_pitched_png(s, 0u64), gable_png(s, 0u64), wall_normal_png(s, 0u64), orm_png(s, 0u64), storefront_orm_png(s, 0u64), roof_orm_png(s, 0u64), detail_png(s)]
         let k = 0u64
-        while k < 7u64 {
+        while k < 11u64 {
             b.push_str("| `${files[k]}` | ${datas[k].len()} | `${sha_hex(datas[k])}` |\n")
             k += 1u64
         }
@@ -953,6 +1213,10 @@ priv fn build_notes() -> str {
     b.push_str("- v0.4.0 normal maps: 512² linear RGB tangent-space normals (`0.5n+0.5`) from analytic per-style height fields (brick mortar recess/brick bevel/face offsets, render trowel noise, glass frame/spandrel, grid panel joints, warehouse corrugated ribs, civic ashlar joints, recessed glass panes with 2 px bevel); flat pane interiors decode to (128,128,255); encode gain 2.6.\n")
     b.push_str("- v0.4.1 signage: per-building tenant permutation (16-name pool + the 16 numbered variants; distinct per bay, deterministic from the building seed), sign panel layout reserves >= 4 px ink margin and clears downpipe/portal/canopy/bracket occluder rects, fit-scale shrink for long names (STUDIO 9 renders in full), lettered hanging blade signs (3-glyph code on both faces of the framed board), and lit sign lightboxes derived from the same sign panel rect/glyph mask (glyph-shaped brightness, not blank squares).\n")
     b.push_str("- v0.4.1 structure/glass/roof: shaped tapered-prism corbels (0.15 m wall plate tapering to 0.084 m front, 0.15 m tall), bay-window cheeks as two-band glazed cheek panes (upper glass / lower spandrel), variant structural families enforced in world metrics for render/grid/glass (bay_m / floor_m / parapet_h via style_spec_variant and wall_fit_style_variant; render v1 tall narrow 104x170 windows without shutters + raised stepped parapet), coherent curtain-wall sky-gradient reflections with small per-pane phase, and a calmer galvanised warehouse pitched roof (mode 4 standing seam) with reduced render roof wash noise.\n")
+    b.push_str("- v0.5.0 ORM: 512² wall ORM (masonry AO 0.60–1.0 in joints/reveals, roughness 0.62–0.86 with wear streaks/under-window grime, metal 0; window panes low-roughness glass, frames rougher; glass tower panes roughness 0.06–0.16 / metalness 0.50–0.70 / AO 1), 256x128 storefront ORM (glass roughness 0.05–0.12, metalness 0.40–0.60; frames/fascia/masonry/wood/metal/shutter bands), 256² roof ORM (roughness 0.80–0.92, warehouse standing-seam metal 0.28–0.38). Upload linearly (`srgb = false`); feed gpu3d v0.13 `MeshOpts.orm_texture`.\n")
+    b.push_str("- v0.5.0 detail tile: 512² world-UV brick detail-normal tile tiling 2.4 m (~213 px/m; 12 bricks x 36 courses, half-brick bond, 2 px joints, beveled/chipped faces) for `MeshOpts.detail_texture` (slot 9, `detail_world_uv = true`, `detail_scale = 1/2.4`, normal_strength 0.8–1.0). KI-27 spike: full-wall 512² fidelity RMSE 34.38 vs detail 512² 13.18.\n")
+    b.push_str("- v0.5.0 lights: deeper per-room gradient (3-stop, stronger ceiling line + under-glow, lamp glows, per-room colour temperature, corner vignette, six furniture silhouettes, TV/screen cool glow, stronger blinds/curtains); storefront emissive shelves/counter/pendant silhouettes; room_luma_std per style in `emissive_probes.tsv`, pane_std in `storefront_stats.tsv`.\n")
+    b.push_str("- v0.5.0 cleanup: corbel tops embedded 0.01 m into slabs/sills (no coplanar z-fight), roof-unit lids/legs/grounded chiller pipe, clean `NO. N` address plaque texture helper (`address_plaque_texture`, 72x24; no plaque mesh added to CityMesh).\n")
     b.push_str("\n## Regenerating\n\n")
     b.push_str("Run the command above from the repo root; it rewrites every fixture and this file.\n")
     b.to_str() ?? ""
@@ -976,6 +1240,10 @@ priv fn write_all() -> bool needs { std.sys.Fs } {
     if !save_text("tests/fixtures/roof_luma.tsv", gen_roof_luma()) { mut_ok = false }
     if !save_text("tests/fixtures/mesh_cases.tsv", gen_mesh_cases()) { mut_ok = false }
     if !save_text("tests/fixtures/city_totals.tsv", gen_city_totals()) { mut_ok = false }
+    if !save_text("tests/fixtures/orm_stats.tsv", gen_orm_stats()) { mut_ok = false }
+    if !save_text("tests/fixtures/detail_normal.tsv", gen_detail_stats()) { mut_ok = false }
+    if !save_text("tests/fixtures/storefront_glass.tsv", gen_storefront_glass()) { mut_ok = false }
+    if !save_text("tests/fixtures/orm_reflection.tsv", gen_orm_reflection()) { mut_ok = false }
     if !write_png_fixtures() { mut_ok = false }
     if !save_text("tests/fixtures/NOTES.md", build_notes()) { mut_ok = false }
     mut_ok
@@ -997,12 +1265,13 @@ priv fn write_default_tiles(dir: str) -> bool needs { std.sys.Fs } {
     while s < STYLE_COUNT {
         let (v, w) = default_variant_wear(s)
         let ts = facade_texture_set_wear(s, v, w)
+        let dn = detail_normal_texture(s)
         let name = style_name(s)
-        let files: [str; 8] = ["${name}_wall.png", "${name}_wall_lights.png", "${name}_storefront.png", "${name}_storefront_lights.png", "${name}_roof.png", "${name}_roof_pitched.png", "${name}_gable.png", "${name}_wall_normal.png"]
-        let comps: [str; 8] = ["wall", "wall_lights", "storefront", "storefront_lights", "roof", "roof_pitched", "gable", "wall_normal"]
-        let texs: [TexRgba; 8] = [ts.wall.clone(), ts.wall_lights.clone(), ts.storefront.clone(), ts.storefront_lights.clone(), ts.roof.clone(), ts.roof_pitched.clone(), ts.gable.clone(), ts.wall_normal.clone()]
+        let files: [str; 12] = ["${name}_wall.png", "${name}_wall_lights.png", "${name}_storefront.png", "${name}_storefront_lights.png", "${name}_roof.png", "${name}_roof_pitched.png", "${name}_gable.png", "${name}_wall_normal.png", "${name}_orm.png", "${name}_storefront_orm.png", "${name}_roof_orm.png", "${name}_detail_normal.png"]
+        let comps: [str; 12] = ["wall", "wall_lights", "storefront", "storefront_lights", "roof", "roof_pitched", "gable", "wall_normal", "orm", "storefront_orm", "roof_orm", "detail_normal"]
+        let texs: [TexRgba; 12] = [ts.wall.clone(), ts.wall_lights.clone(), ts.storefront.clone(), ts.storefront_lights.clone(), ts.roof.clone(), ts.roof_pitched.clone(), ts.gable.clone(), ts.wall_normal.clone(), ts.orm.clone(), ts.storefront_orm.clone(), ts.roof_orm.clone(), dn]
         let k = 0u64
-        while k < 8u64 {
+        while k < 12u64 {
             let bytes = to_png(texs[k].clone())
             let path = std.path.join(dir.clone(), files[k].clone())
             if !save_bytes(path, bytes.clone()) { mut_ok = false }
@@ -1013,11 +1282,11 @@ priv fn write_default_tiles(dir: str) -> bool needs { std.sys.Fs } {
     }
     if !save_text(std.path.join(dir.clone(), "manifest.tsv".clone()), mf.to_str() ?? "") { mut_ok = false }
     let notes = std.bytes.Bytes.new()
-    notes.push_str("# Baked default facade tiles (`facade` v0.4.1)\n\n")
+    notes.push_str("# Baked default facade tiles (`facade` v0.5.0)\n\n")
     notes.push_str("Generated by the library itself — do not hand-edit. Written from the repo\nroot by `blood run --release facade.main -- --tiles-dir <dir>` (or the same\ncommand in a consumer workspace that lists `plasma/facade` as a member):\n\n")
     notes.push_str("```sh\nblood run --release facade.main -- --tiles-dir data/assets/facade_tiles\n```\n\n")
     notes.push_str("One default `(variant, wear)` per style from `default_variant_wear(style)`:\n")
-    notes.push_str("brick (0, clean), render (1, weathered), glass (0, clean), grid (1, clean),\nwarehouse (3, weathered), civic (3, weathered). Eight PNGs per style: 1024²\nwall albedo, 512² wall lights, 256x128 storefront, 256x128 storefront lights,\n256² flat roof, 256² pitched roof, 512x256 gable-end masonry tile and the\n512² tangent-space wall normal map (`0.5n+0.5` linear RGB, alpha 255; v0.4.1).\nEach PNG decodes to the exact `TexSet` RGBA bytes the runtime generator would\nbuild (lossless PNG); `manifest.tsv` pins style, variant, wear, byte size and\nsha256 for every file (48 PNGs + manifest).\n")
+    notes.push_str("brick (0, clean), render (1, weathered), glass (0, clean), grid (1, clean),\nwarehouse (3, weathered), civic (3, weathered). Twelve PNGs per style = 72\nPNGs + manifest.tsv: 1024² wall albedo, 512² wall lights, 256x128 storefront,\n256x128 storefront lights, 256² flat roof, 256² pitched roof, 512x256\ngable-end masonry tile, 512² tangent-space wall normal map (`0.5n+0.5` linear\nRGB, alpha 255), 512² wall ORM (`R AO / G roughness / B metalness / A 255`,\nlinear — upload `srgb = false`), 256x128 storefront ORM, 256² roof ORM and\nthe 512² world-UV detail-normal tile (2.4 m tiling, per style, not per\nvariant; v0.5.0). Each PNG decodes to the exact `TexSet` / detail RGBA bytes\nthe runtime generator would build (lossless PNG); `manifest.tsv` pins style,\nvariant, wear, byte size and sha256 for every file.\n\nBake matrix: the library's default bake covers 6 styles x 1 default variant\n= 72 PNGs; the app bakes per-variant sets lazily with\n`facade_texture_set_wear(style, variant, wear)` (11 textures) +\n`detail_normal_texture(style)` (shared by all variants of a style).\nMemory (base level): one `TexSet` = 9,043,968 B (8.625 MiB); one style incl.\ndetail tile = 10,092,544 B (9.625 MiB); six styles one variant = 60,555,264 B\n(57.75 MiB); an app upload set of 12 TexSets + 6 detail tiles = 114,819,072 B\n(109.5 MiB).\n")
     if !save_text(std.path.join(dir.clone(), "NOTES.md".clone()), notes.to_str() ?? "") { mut_ok = false }
     mut_ok
 }

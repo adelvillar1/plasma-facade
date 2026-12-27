@@ -2088,7 +2088,7 @@ priv fn lamp_glow(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, lx: i64, l
             let dy0 = (xx - lx).to_f64()
             let d = std.f64.sqrt(dx0 * dx0 + dy0 * dy0)
             // soft core + wide dim halo (2D radial falloff approximation)
-            let a = (16.0 * radial_falloff(d, rf) + 7.0 * radial_falloff(d, r2f)) * strength
+            let a = (20.0 * radial_falloff(d, rf) + 9.0 * radial_falloff(d, r2f)) * strength
             if a > 0.004 {
                 let at = (yy.to_u64() * t.w + xx.to_u64()) * 4u64
                 t.rgba[at] = byte_from_unit((t.rgba[at].to_f64() + a) / 255.0)
@@ -2139,16 +2139,93 @@ priv fn furniture_silhouette(mut t: TexRgba, gx0: i64, gy0: i64, gx1: i64, gy1: 
         blend_rect(mut t, fx + fw - 2i64, fy, fx + fw, fy + fh, [24u8, 18u8, 14u8], 0.40)
         blend_rect(mut t, fx + 3i64, fy + 3i64, fx + fw - 3i64, fy + fh - 3i64, [34u8, 30u8, 26u8], 0.30)
         blend_rect(mut t, gx0 + w / 8i64, floor_y - h / 6i64, gx0 + w / 2i64, floor_y, [20u8, 16u8, 12u8], 0.36)
-    } else {
+    } else if shape == 3u64 {
         // sofa: low wide body with back + arms
         let sx0 = gx0 + w / 7i64
         let sx1 = gx1 - w / 7i64
         let sy = floor_y - h / 5i64
-        blend_rect(mut t, sx0, sy, sx1, floor_y, [22u8, 17u8, 14u8], 0.46)
-        blend_rect(mut t, sx0, sy - h / 6i64, sx1, sy, [22u8, 17u8, 14u8], 0.40)
-        blend_rect(mut t, sx0 - 2i64, sy - h / 8i64, sx0 + 3i64, floor_y, [20u8, 15u8, 12u8], 0.46)
-        blend_rect(mut t, sx1 - 3i64, sy - h / 8i64, sx1 + 2i64, floor_y, [20u8, 15u8, 12u8], 0.46)
+        blend_rect(mut t, sx0, sy, sx1, floor_y, [22u8, 17u8, 14u8], 0.52)
+        blend_rect(mut t, sx0, sy - h / 6i64, sx1, sy, [22u8, 17u8, 14u8], 0.46)
+        blend_rect(mut t, sx0 - 2i64, sy - h / 8i64, sx0 + 3i64, floor_y, [20u8, 15u8, 12u8], 0.52)
+        blend_rect(mut t, sx1 - 3i64, sy - h / 8i64, sx1 + 2i64, floor_y, [20u8, 15u8, 12u8], 0.52)
+        // cushion seam
+        blend_rect(mut t, sx0 + (sx1 - sx0) / 2i64, sy - h / 6i64, sx0 + (sx1 - sx0) / 2i64 + 1i64, floor_y, [14u8, 10u8, 8u8], 0.40)
+    } else if shape == 4u64 {
+        // table + two chairs + pendant lamp
+        let tw = (w * 44i64) / 100i64
+        let tx = gx0 + (w - tw) / 2i64
+        let ty = floor_y - h / 5i64
+        blend_rect(mut t, tx, ty, tx + tw, ty + 3i64, [20u8, 15u8, 12u8], 0.54)
+        blend_rect(mut t, tx + 3i64, ty + 3i64, tx + 6i64, floor_y, [20u8, 15u8, 12u8], 0.50)
+        blend_rect(mut t, tx + tw - 6i64, ty + 3i64, tx + tw - 3i64, floor_y, [20u8, 15u8, 12u8], 0.50)
+        // chair backs either side
+        let cxo = w / 16i64
+        blend_rect(mut t, tx - cxo, ty - h / 8i64, tx - cxo + 4i64, floor_y, [18u8, 13u8, 10u8], 0.50)
+        blend_rect(mut t, tx + tw + cxo - 4i64, ty - h / 8i64, tx + tw + cxo, floor_y, [18u8, 13u8, 10u8], 0.50)
+        // pendant lamp shade + cord above the table
+        blend_rect(mut t, tx + tw / 2i64 - w / 12i64, gy0 + h / 5i64, tx + tw / 2i64 + w / 12i64, gy0 + h / 5i64 + 3i64, [26u8, 20u8, 14u8], 0.48)
+        blend_rect(mut t, tx + tw / 2i64, gy0 + 2i64, tx + tw / 2i64 + 1i64, gy0 + h / 5i64, [18u8, 14u8, 10u8], 0.40)
+    } else {
+        // bookcase / media unit with shelf rows (strong vertical blocks)
+        let bx = gx0 + w / 6i64
+        let bw = (w * 46i64) / 100i64
+        let top_y = gy0 + h / 4i64
+        blend_rect(mut t, bx, top_y, bx + bw, floor_y, [18u8, 14u8, 11u8], 0.50)
+        let sr = 0i64
+        while sr < 3i64 {
+            let sy = top_y + ((floor_y - top_y) * (sr + 1i64)) / 4i64
+            blend_rect(mut t, bx + 2i64, sy, bx + bw - 2i64, sy + 2i64, [40u8, 30u8, 22u8], 0.40)
+            sr += 1i64
+        }
+        // a chair in front
+        let bw2 = w / 8i64
+        blend_rect(mut t, bx + bw + 2i64, floor_y - h / 6i64, bx + bw + 2i64 + bw2, floor_y - h / 6i64 + 2i64, [18u8, 14u8, 11u8], 0.50)
+        blend_rect(mut t, bx + bw + 3i64, floor_y - h / 6i64 + 2i64, bx + bw + 5i64, floor_y, [18u8, 14u8, 11u8], 0.46)
+        blend_rect(mut t, bx + bw + 1i64 + bw2, floor_y - h / 6i64 + 2i64, bx + bw + 3i64 + bw2, floor_y, [18u8, 14u8, 11u8], 0.46)
     }
+}
+
+/// Mean within-cell luma standard deviation over lit cells of `lights`
+/// (`style`): a single number measuring how much room-interior depth
+/// (ceiling line, lamps, gradient, masks, furniture) the tile carries.
+pub fn room_luma_std_probe(lights: TexRgba, style: u64) -> f64 {
+    let mut_sum = 0.0
+    let mut_n = 0u64
+    let r = 0u64
+    while r < TILE_ROWS {
+        let c = 0u64
+        while c < TILE_COLS {
+            if cell_lit(lights, style, c, r) {
+                let mut_s = 0.0
+                let mut_s2 = 0.0
+                let mut_cnt = 0u64
+                let y = 0u64
+                while y < CELL {
+                    let x = 0u64
+                    while x < CELL {
+                        let p = rgba_at(lights, c * CELL + x, r * CELL + y)
+                        if p[0] > 0u8 || p[1] > 0u8 || p[2] > 0u8 {
+                            let l = p[0].to_f64() * 0.2126 + p[1].to_f64() * 0.7152 + p[2].to_f64() * 0.0722
+                            mut_s += l
+                            mut_s2 += l * l
+                            mut_cnt += 1u64
+                        }
+                        x += 1u64
+                    }
+                    y += 1u64
+                }
+                if mut_cnt > 0u64 {
+                    let mean = mut_s / mut_cnt.to_f64()
+                    let var = fmax(mut_s2 / mut_cnt.to_f64() - mean * mean, 0.0)
+                    mut_sum += std.f64.sqrt(var)
+                    mut_n += 1u64
+                }
+            }
+            c += 1u64
+        }
+        r += 1u64
+    }
+    if mut_n > 0u64 { mut_sum / mut_n.to_f64() } else { 0.0 }
 }
 
 /// Dark mullion/transom cuts inside the lit panes matching the wall albedo's
@@ -2256,20 +2333,47 @@ priv fn draw_lit_frame_cuts(mut t: TexRgba, style: u64, variant: u64, cx: i64, c
     }
 }
 
-/// Draws one lit window (all glass panes) with per-room colour/level (v0.4.0
-/// depth pass: room-gradient interior with ceiling light line + falloff,
-/// wall-lamp radial glow, darker upper/lower corners, varied partial masks:
-/// venetian blinds 1/4 / 1/2 / 3/4, side curtains with sheer, furniture
-/// silhouettes, or clear glass; recessed edge falloff and frame/muntin cuts).
+/// Room colour at linear brightness `level` for `kind` with a per-room
+/// colour-temperature shift `temp` (-1 cool .. +1 warm). The dominant channel
+/// (R for warm/pale, B for cool) is kept so tier levels and cool/warm tests
+/// stay stable while the secondary channels shift warm/cool.
+priv fn lit_tinted(kind: u64, level: f64, temp: f64) -> [u8; 3] {
+    let c = lit_colour(kind, level)
+    let t0 = clamp(temp, -1.0, 1.0)
+    if kind == 2u64 {
+        let tw = t0 * 0.5
+        let r = clamp(c[0].to_f64() * (1.0 + 0.10 * tw), 0.0, 255.0)
+        let g = clamp(c[1].to_f64() * (1.0 + 0.04 * tw), 0.0, 255.0)
+        let b = c[2].to_f64()
+        [byte_from_unit(r / 255.0), byte_from_unit(g / 255.0), byte_from_unit(b / 255.0)]
+    } else {
+        let r = c[0].to_f64()
+        let g = clamp(c[1].to_f64() * (1.0 + 0.04 * t0), 0.0, 255.0)
+        let b = clamp(c[2].to_f64() * (1.0 - 0.12 * t0), 0.0, 255.0)
+        [byte_from_unit(r / 255.0), byte_from_unit(g / 255.0), byte_from_unit(b / 255.0)]
+    }
+}
+
+/// Draws one lit window (all glass panes) with per-room colour/level (v0.5.0
+/// depth pass: 3-stop room gradient, stronger ceiling light line + under-glow,
+/// wall lamp + main radial glow, per-room colour temperature, corner vignette
+/// and deeper variants of the partial masks: venetian blinds 1/4 / 1/2 / 3/4,
+/// side curtains with sheer, six furniture silhouettes, TV/screen cool glow
+/// on second panes, clear glass with far-wall hints; frame/muntin cuts).
 priv fn draw_lit_window(
     mut t: TexRgba, style: u64, variant: u64, cx: i64, cy: i64,
     level: f64, kind: u64, mask_h: f64, cover: f64, jitter: f64
 ) -> () {
     let p = glass_panes(style)
     let lv = clamp01(level * jitter)
-    let top = lit_colour(kind, lv)
-    let bot = lit_colour(kind, lv * 0.94)
+    let temp = (hash_unit(cx.to_u64() + 3u64, cy.to_u64() + 5u64, 0x7E3Au64) - 0.5) * 2.0
+    let top = lit_tinted(kind, lv, temp)
+    let midc = lit_tinted(kind, lv * 0.96, temp)
+    let botc = lit_tinted(kind, lv * 0.92, temp)
     let is_blind = mask_h < 0.34
+    let is_clear = mask_h >= 0.68
+    let is_curtain = !is_blind && mask_h < 0.56
+    let is_furn = !is_blind && !is_curtain && !is_clear
     let i = 0u64
     while i < p.n {
         let g = p.r[i]
@@ -2277,87 +2381,91 @@ priv fn draw_lit_window(
         let gy0 = cy + g.y0
         let gx1 = cx + g.x1
         let gy1 = cy + g.y1
-        fill_glass_v(mut t, gx0, gy0, gx1, gy1, top, bot)
         let hw = gx1 - gx0
         let hh = gy1 - gy0
-        // room-depth gradient: bright ceiling lamp line near the top, mid
-        // wall wash, darker floor + corners (reads as a lit room box)
+        let mid_y = gy0 + (hh * 42i64) / 100i64
+        fill_glass_v(mut t, gx0, gy0, gx1, mid_y, top, midc)
+        fill_glass_v(mut t, gx0, mid_y, gx1, gy1, midc, botc)
+        let h = hh.to_f64()
         let ceil_y0 = gy0 + 1i64
         if i == 0u64 {
             // ceiling light line (warm in warm/pale rooms, cool in cool rooms);
             // kept off blind panes so the blind hem transition stays readable
-            let dl = 10.0 + 8.0 * lv
+            let dl = 12.0 + 10.0 * lv
             if !is_blind {
                 if kind == 2u64 {
                     add_rect(mut t, gx0 + 2i64, ceil_y0 + 1i64, gx1 - 2i64, ceil_y0 + 3i64, dl * 0.85)
                 } else {
                     add_rect(mut t, gx0 + 2i64, ceil_y0 + 1i64, gx1 - 2i64, ceil_y0 + 3i64, dl)
                 }
-                // wall-lamp soft radial glow beside the ceiling line (second lamp)
+                add_rect(mut t, gx0 + 3i64, ceil_y0 + 3i64, gx1 - 3i64, ceil_y0 + 4i64, dl * 0.35)
+                // wall-lamp soft radial glow beside the ceiling line + bright bulb core
                 let wr = clampi((if hw < hh { hw } else { hh }) / 5i64, 3i64, 7i64)
                 let wx = gx0 + hw / 4i64
                 let wy = gy0 + hh / 4i64
-                lamp_glow(mut t, gx0, gy0, gx1, gy1, wx, wy, wr, lv * 0.82)
+                lamp_glow(mut t, gx0, gy0, gx1, gy1, wx, wy, wr, lv * 1.0)
+                add_rect(mut t, wx - 1i64, wy - 1i64, wx + 2i64, wy + 1i64, 26.0 + 18.0 * lv)
             }
-            // main lamp glow
+            // main lamp glow + hot lamp core
             let lr = clampi((if hw < hh { hw } else { hh }) / 3i64, 4i64, 9i64)
             let lx = gx0 + hw / 2i64 + (hash_unit(gx0.to_u64() + 13u64, gy0.to_u64() + 7u64, 0x1A5A3u64) * (hw / 4i64).to_f64()).to_i64()
             let ly = gy0 + (hh * 58i64) / 100i64 + (hash_unit(gx0.to_u64() + 17u64, gy0.to_u64() + 11u64, 0x1A5A5u64) * (hh / 8i64).to_f64()).to_i64()
-            lamp_glow(mut t, gx0, gy0, gx1, gy1, lx, ly, lr, lv)
+            lamp_glow(mut t, gx0, gy0, gx1, gy1, lx, ly, lr, lv * (if is_clear { 0.9 } else { 1.0 }))
+            add_rect(mut t, lx - 1i64, ly - 1i64, lx + 2i64, ly + 1i64, 30.0 + 20.0 * lv)
         } else if !is_blind {
             // second pane: dim continuation of the ceiling line
-            add_rect(mut t, gx0 + 2i64, ceil_y0 + 1i64, gx1 - 2i64, ceil_y0 + 2i64, 5.0 + 4.0 * lv)
+            add_rect(mut t, gx0 + 2i64, ceil_y0 + 1i64, gx1 - 2i64, ceil_y0 + 2i64, 8.0 + 7.0 * lv)
+            add_rect(mut t, gx0 + 4i64, ceil_y0 + 2i64, gx1 - 4i64, ceil_y0 + 3i64, 3.0 + 3.0 * lv)
+            // TV / monitor glow in some cool rooms (dim cool tier depth)
+            if kind == 2u64 && hash_unit(gx0.to_u64() + 41u64, gy0.to_u64() + 23u64, 0x7F00u64) < 0.72 {
+                let sw = (hw * 34i64) / 100i64
+                let sh = (hh * 24i64) / 100i64
+                let sx = gx0 + (hw - sw) / 2i64
+                let sy = gy0 + (hh * 50i64) / 100i64
+                blend_rect(mut t, sx - 3i64, sy - 3i64, sx + sw + 3i64, sy + sh + 4i64, [70u8, 108u8, 170u8], 0.16)
+                let sc = rgb_u8(70.0 + 90.0 * lv, 120.0 + 90.0 * lv, 190.0 + 65.0 * lv)
+                fill_rect(mut t, sx, sy, sx + sw, sy + sh, sc)
+                fill_rect(mut t, sx + 1i64, sy + 1i64, sx + sw - 1i64, sy + 2i64, rgb_u8(120.0 + 80.0 * lv, 170.0 + 60.0 * lv, 235.0))
+                mul_rect(mut t, sx, sy + sh - 2i64, sx + sw, sy + sh, 0.72)
+                mul_rect(mut t, sx + sw / 2i64 - 1i64, sy + sh, sx + sw / 2i64 + 2i64, gy1 - 2i64, 0.62)
+            }
         }
-        // darker top/bottom room edges + corner vignette (depth; subtle so
-        // probe luminance transitions stay crisp). Clear glass keeps a soft
-        // falloff so the clear-window classifier (top <= bottom*1.22) holds;
-        // masked rooms get a stronger floor/bottom edge.
-        let is_clear = mask_h >= 0.68
-        mul_rect(mut t, gx0, gy0, gx1, gy0 + 2i64, 0.80)
-        blend_rect(mut t, gx0, gy0 + 2i64, gx1, gy0 + 4i64, [0u8, 0u8, 0u8], 0.06)
-        blend_rect(mut t, gx0, gy1 - 4i64, gx1, gy1, [0u8, 0u8, 0u8], 0.06)
-        if is_clear {
-            mul_rect(mut t, gx0, gy1 - 2i64, gx1, gy1, 0.90)
-        } else {
-            // window-sill/floor shadow band: last two rows significantly darker
-            mul_rect(mut t, gx0, gy1 - 2i64, gx1, gy1, 0.62)
-        }
-        mul_rect(mut t, gx0, gy0, gx0 + 2i64, gy1, 0.80)
-        mul_rect(mut t, gx1 - 2i64, gy0, gx1, gy1, 0.84)
-        let h = hh.to_f64()
-        if mask_h < 0.34 {
+        // room-depth masks (probe reads pane 0 only; every pane of the room
+        // shares the same treatment)
+        if is_blind {
             // venetian blinds covering `cover` (0.25 / 0.5 / 0.75) from the top
             let bh = (h * cover).to_i64()
             let yy = gy0 + 2i64
             while yy < gy0 + bh {
                 let ph = ((yy - gy0).to_f64()) * TAU / 4.0
-                let k = 0.56 + 0.06 * std.f64.cos(ph)
+                let k = 0.44 + 0.12 * std.f64.cos(ph)
                 mul_rect(mut t, gx0 + 2i64, yy, gx1 - 2i64, yy + 1i64, k)
                 yy += 1i64
             }
             if gy0 + bh + 2i64 < gy1 {
-                mul_rect(mut t, gx0 + 2i64, gy0 + bh, gx1 - 2i64, gy0 + bh + 2i64, 0.60)
+                // hem shadow + lift bar
+                mul_rect(mut t, gx0 + 2i64, gy0 + bh, gx1 - 2i64, gy0 + bh + 2i64, 0.52)
+                mul_rect(mut t, gx0 + 2i64, gy0 + bh + 2i64, gx1 - 2i64, gy0 + bh + 3i64, 0.82)
             }
-            // blind lift cords (two thin vertical lines over the blind field)
             let c1 = gx0 + hw / 3i64
             let c2 = gx1 - hw / 3i64
             if gy0 + bh > gy0 + 4i64 {
-                mul_rect(mut t, c1, gy0 + 2i64, c1 + 1i64, gy0 + bh, 0.78)
-                mul_rect(mut t, c2, gy0 + 2i64, c2 + 1i64, gy0 + bh, 0.78)
+                mul_rect(mut t, c1, gy0 + 2i64, c1 + 1i64, gy0 + bh, 0.72)
+                mul_rect(mut t, c2, gy0 + 2i64, c2 + 1i64, gy0 + bh, 0.72)
             }
-        } else if mask_h < 0.56 {
+            mul_rect(mut t, gx0, gy1 - 2i64, gx1, gy1, 0.62)
+        } else if is_curtain {
             // side curtains with varying width fraction + optional sheer veil
             let wf = 0.24 + 0.20 * hash_unit(gx0.to_u64() + 9u64, gy0.to_u64() + 21u64, 0xC0FFEEu64)
             let cw = (hw.to_f64() * wf).to_i64()
             let sheer = hash_unit(gx0.to_u64() + 23u64, gy0.to_u64() + 17u64, 0x5EE7u64) < 0.5
             let yy2 = gy0 + 2i64
             while yy2 < gy1 - 2i64 {
-                // sheer veil across the centre (soft vertical folds)
                 if sheer {
                     let sx = gx0 + cw
                     while sx < gx1 - cw {
                         let ph = ((sx - gx0) % 9i64).to_f64()
-                        let kk = if ph < 3.0 { 0.88 } else { 0.93 }
+                        let kk = if ph < 3.0 { 0.84 } else { 0.91 }
                         mul_rect(mut t, sx, yy2, sx + 1i64, yy2 + 1i64, kk)
                         sx += 1i64
                     }
@@ -2365,37 +2473,57 @@ priv fn draw_lit_window(
                 let mut_dx = 0i64
                 while mut_dx < cw {
                     let ph = (mut_dx.to_f64()) * TAU / 5.0
-                    let k = 0.58 + 0.11 * std.f64.cos(ph)
+                    let k = 0.44 + 0.16 * std.f64.cos(ph)
                     mul_rect(mut t, gx0 + mut_dx, yy2, gx0 + mut_dx + 1i64, yy2 + 1i64, k)
                     mul_rect(mut t, gx1 - cw + mut_dx, yy2, gx1 - cw + mut_dx + 1i64, yy2 + 1i64, k)
                     mut_dx += 1i64
                 }
                 yy2 += 1i64
             }
-            mul_rect(mut t, gx0 + cw - 1i64, gy0, gx0 + cw + 1i64, gy1, 0.80)
-            mul_rect(mut t, gx1 - cw - 1i64, gy0, gx1 - cw + 1i64, gy1, 0.80)
-            // curtain rod line at the top
-            mul_rect(mut t, gx0 + 1i64, gy0 + 4i64, gx1 - 1i64, gy0 + 5i64, 0.72)
-        } else if mask_h < 0.68 {
-            // furniture silhouettes: desk/chair, plant, picture, or sofa
-            let shape = (hash_unit(gx0.to_u64() + 31u64, gy0.to_u64() + 29u64, 0xF02C0u64) * 4.0).to_u64() % 4u64
-            mul_rect(mut t, gx0 + 2i64, gy1 - (hh * 42i64) / 100i64, gx1 - 2i64, gy1 - 2i64, 0.58)
-            add_rect(mut t, gx0 + 2i64, gy0 + 3i64, gx1 - 2i64, gy0 + 5i64, 12.0)
-            furniture_silhouette(mut t, gx0 + 2i64, gy0 + 3i64, gx1 - 2i64, gy1 - 2i64, shape)
-            // mid-wall shelf band (depth behind furniture)
+            mul_rect(mut t, gx0 + cw - 1i64, gy0, gx0 + cw + 1i64, gy1, 0.74)
+            mul_rect(mut t, gx1 - cw - 1i64, gy0, gx1 - cw + 1i64, gy1, 0.74)
+            mul_rect(mut t, gx0 + 1i64, gy0 + 4i64, gx1 - 1i64, gy0 + 5i64, 0.66)
+            mul_rect(mut t, gx0 + cw, gy1 - 2i64, gx1 - cw, gy1, 0.78)
+        } else if is_furn {
+            // furniture silhouettes in the lower room + strong floor shadow
+            // (kept out of the probe's outer 1/8 side strips so the mask
+            // classifier still reads the room as furniture, not curtains)
+            let shape = (hash_unit(gx0.to_u64() + 31u64, gy0.to_u64() + 29u64, 0xF02C0u64) * 6.0).to_u64() % 6u64
+            let fx0 = gx0 + 2i64 + hw / 8i64
+            let fx1 = gx1 - 2i64 - hw / 8i64
+            mul_rect(mut t, gx0 + 2i64, gy1 - (hh * 42i64) / 100i64, gx1 - 2i64, gy1 - 2i64, 0.56)
+            add_rect(mut t, gx0 + 2i64, gy0 + 3i64, gx1 - 2i64, gy0 + 5i64, 16.0)
+            furniture_silhouette(mut t, fx0, gy0 + 3i64, fx1, gy1 - 2i64, shape)
             blend_rect(mut t, gx0 + 2i64, gy0 + hh / 2i64, gx1 - 2i64, gy0 + hh / 2i64 + 2i64, [14u8, 12u8, 10u8], 0.28)
+            mul_rect(mut t, gx0, gy1 - 3i64, gx1, gy1, 0.62)
         } else {
-            // clear glass: faint lower darkness and a soft ceiling line
-            mul_rect(mut t, gx0 + 2i64, gy1 - hh / 6i64, gx1 - 2i64, gy1 - 2i64, 0.92)
-            add_rect(mut t, gx0 + 4i64, gy0 + 3i64, gx1 - 4i64, gy0 + 5i64, 6.0)
-            // faint room-back gradient band (wall/floor junction)
-            blend_rect(mut t, gx0 + 2i64, gy1 - hh / 3i64, gx1 - 2i64, gy1 - hh / 3i64 + 2i64, [0u8, 0u8, 0u8], 0.16)
+            // clear glass: far wall, room-back shelf line, soft floor shadow,
+            // dark side-wall band + floor-corner cabinet silhouette (below the
+            // classifier's middle-quarter curtain strips)
+            blend_rect(mut t, gx0 + 2i64, gy1 - hh / 3i64, gx1 - 2i64, gy1 - hh / 3i64 + 2i64, [18u8, 16u8, 14u8], 0.26)
+            mul_rect(mut t, gx0 + 2i64, gy1 - (hh * 12i64) / 100i64, gx1 - 2i64, gy1 - 2i64, 0.90)
+            add_rect(mut t, gx0 + 4i64, gy0 + 3i64, gx1 - 4i64, gy0 + 5i64, 8.0)
+            let sbw = (hw * 16i64) / 100i64
+            let sby = gy1 - (hh * 26i64) / 100i64
+            if i == 0u64 && hash_unit(gx0.to_u64() + 61u64, gy0.to_u64() + 43u64, 0x51DEu64) < 0.65 {
+                mul_rect(mut t, gx0 + 2i64, sby, gx0 + 2i64 + sbw, gy1 - 3i64, 0.58)
+                mul_rect(mut t, gx0 + 2i64, sby, gx0 + 2i64 + sbw, sby + 2i64, 0.72)
+            }
+            if i > 0u64 && hash_unit(gx0.to_u64() + 37u64, gy0.to_u64() + 19u64, 0xD00Au64) < 0.55 {
+                let dw = (hw * 22i64) / 100i64
+                let dx = gx0 + (hw * 58i64) / 100i64
+                let dy0 = gy0 + (hh * 28i64) / 100i64
+                blend_rect(mut t, dx, dy0, dx + dw, gy1 - (hh * 12i64) / 100i64, [10u8, 8u8, 8u8], 0.30)
+                blend_rect(mut t, dx, dy0, dx + dw, dy0 + 2i64, [10u8, 8u8, 8u8], 0.40)
+            }
         }
-        // subtle bottom falloff then frame/mullion cuts
+        // subtle bottom falloff then recessed glass edge falloff / corner vignette
         blend_vgrad(mut t, gx0, gy1 - 3i64, gx1, gy1, [0u8, 0u8, 0u8], 0.0, 0.06)
-        // recessed glass edge falloff: top reveal + side edge
         mul_rect(mut t, gx0, gy0, gx1, gy0 + 2i64, 0.56)
         mul_rect(mut t, gx0, gy0, gx0 + 2i64, gy1, 0.66)
+        mul_rect(mut t, gx1 - 2i64, gy0, gx1, gy1, 0.72)
+        mul_rect(mut t, gx0, gy1 - (hh * 18i64) / 100i64, gx0 + 3i64, gy1, 0.86)
+        mul_rect(mut t, gx1 - 3i64, gy1 - (hh * 18i64) / 100i64, gx1, gy1, 0.88)
         i += 1u64
     }
     // style muntin/transom cutouts (all panes of the cell)

@@ -3,17 +3,21 @@
 Use when a 3D city/map view needs procedural building facades — six building
 styles with fitted window grids, storefront strips with legible pseudo-lettering
 signage, roof materials, room-based lit-window emissive tiles, tangent-space
-wall normal maps + PBR material parameters for gpu3d material v2, and batched
+wall normal maps, ORM (occlusion/roughness/metalness) maps, a 2.4 m world-UV
+brick detail-normal tile, and PBR material parameters for gpu3d material v2/v3
+(ORM slot 5, detail overlay slot 9, env face-set), plus batched
 geometry extras (cornice, parapet, balconies, bay windows, corner quoins and
 downpipes, entrance steps/canopy, roof units, pitched roofs) — without any
 model files or textures shipped with the app.
 
-Status: **v0.4.1** (Blood 0.0.19; Wave 9 Phase 3a.1 fix round). Pure library:
+Status: **v0.5.0** (Blood 0.0.19; Wave 10 Phase 2 — shader leap, no rooms /
+no interior mapping per Decision 4 0b NO-GO). Pure library:
 no services (`grep -n "needs\s*{" src/` is empty), deterministic, no
 rendering/GPU types, no sky or app vocabulary. Depends on `geom` (`Vec3`) and
-`png` (`png.encode` / `png.Image` for PNG helpers and fixtures). gpu3d v0.12
-material-v2 parameters are emitted as numeric blocks (`StyleMaterial`) — the
-consumer applies them per draw group.
+`png` (`png.encode` / `png.Image` for PNG helpers and fixtures). gpu3d v0.13
+material parameters are emitted as numeric blocks (`StyleMaterial`) and
+linear ORM/detail textures — the consumer uploads them and sets
+`MeshOpts.orm_texture` / `detail_texture` / `set_env`.
 
 ```
 Dep { name: "geom" }
@@ -204,6 +208,93 @@ row of four). `tests/fixtures/layout_variants.tsv` pins the family table.
   are public; fixtures `sign_probes.tsv`, `hanging_signs.tsv`,
   `lit_sign_probes.tsv`, `glass_reflections.tsv`, `roof_luma.tsv`.
 
+### v0.5.0 ORM / detail-normal / deeper-lights APIs (additive)
+
+- **ORM maps** (`orm.blood`): `ORM_W = ORM_H = 512`, `STORE_ORM_W = 256`,
+  `STORE_ORM_H = 128`, `ROOF_ORM_W = ROOF_ORM_H = 256`,
+  `DETAIL_W = DETAIL_H = 512`, `DETAIL_TILE_M = 2.4`, `DETAIL_PX_PER_M = 213.33`.
+  Linear RGBA8 (R AO / G roughness / B metalness / A 255) — upload with
+  `srgb = false`, bind as gpu3d v0.13 `MeshOpts.orm_texture` (slot 5):
+  - `orm_texture(style, variant) -> TexRgba` — 512² wall ORM sharing the wall
+    albedo/normal UV layout: masonry walls (brick/render/grid/warehouse/civic)
+    AO 0.60–1.0 in joints/reveals and under-sill grime, roughness 0.62–0.86
+    per style with wear streaks/variation (brick mean ~0.80, warehouse 0.67),
+    metal 0; window panes on all styles glossy glass (non-glass panes
+    roughness 0.05–0.12, metalness 0.35–0.50, AO 0.86–1.0; glass tower panes
+    roughness 0.06–0.16 clean/dirty per pane, metalness 0.50–0.70, AO 1.0);
+    mullions/spandrels/frames rougher (glass tower frames rough 0.28–0.60,
+    metal 0.25–0.55).
+  - `storefront_orm_texture(style, variant)` — 256×128 ORM matching the
+    storefront strip UVs: shop + door glass roughness 0.05–0.12, metalness
+    0.40–0.60, AO 1.0; frames, sign fascia, walls, wood doors, metal
+    kickplates/push bars and roller shutters in their own rougher bands.
+  - `roof_orm_texture(style, variant)` — 256² ORM matching roof/pitched UVs:
+    roughness 0.80–0.92, AO 0.76–1.0 in laps/seams, metal 0 except warehouse
+    standing-seam galvanised steel (metal 0.28–0.38).
+  - `orm_png(style, variant)`, `storefront_orm_png(style, variant)`,
+    `roof_orm_png(style, variant)` -> deterministic PNG bytes.
+  - `orm_reflection_probe(style, variant) -> OrmReflectionProbe { pane_metal_mean,
+    pane_rough_mean, expected_reflect, wall_rough_mean, wall_metal_mean,
+    glass_tower }` — ORM-derived expected env reflection strength
+    (`expected_reflect = pane_metal_mean * (1 - pane_rough_mean)`): glass
+    tower highest (0.52–0.56), masonry styles 0.38–0.40 on their window
+    panes, walls dielectric (wall metal 0); `orm_reflection.tsv`.
+- **2.4 m world-UV detail-normal tile** (KI-27 fix, gpu3d slot 9):
+  `detail_normal_texture(style) -> TexRgba` — 512² linear tangent-space
+  normal tile (`0.5n+0.5`, alpha 255) per **style** (not per variant), tiling
+  every 2.4 m of wall (~213 px/m): brick = 12 bricks × 36 courses running
+  bond with beveled/chipped faces + 2 px joints (0.20 m × 0.067 m bricks);
+  optional companions for render (periodic trowel relief), grid/civic
+  (ashlar joints), warehouse (ribs). `detail_png(style)` -> PNG bytes.
+  `detail_normal.tsv` records relief stats: brick mean |nx| 0.071, |ny| 0.219,
+  nz 0.901, relief energy 0.278 (per metre 0.116 vs wall normal 0.041 —
+  2.8×), seam continuous. In gpu3d v0.13 the slot-9 detail overlay samples
+  RGB luma; the same tile also feeds `normal_texture` for a detail-normal
+  pass at app level.
+- **Deeper lights (interior-map fallback, Decision 4 0b NO-GO):**
+  `facade_wall_lights` keeps the 4×4 room grid and strengths, now with a
+  3-stop room gradient, stronger ceiling light line + under-glow, bright
+  wall/main lamp cores with larger soft halos, per-room colour temperature
+  (`lit_tinted`), 6 furniture silhouette types (sofa/table+chairs+pendant/
+  bookcase+chair/bed/desk/wardrobe), partial blinds (¼/½/¾, stronger slat
+  contrast), curtains, clear-glass side-wall/cabinet hints, TV/screen cool
+  glow (72 % of cool rooms), corner vignette. `room_luma_std_probe(lights,
+  style) -> f64` measures mean within-room luma std: all styles higher than
+  v0.4.1 variant-0 baselines (brick 24.0→24.7, render 22.5→27.2, glass
+  19.7→22.4, grid 20.2→20.9, warehouse 21.9→23.7, civic 24.7→26.4; 16-variant
+  means 20.1–27.6). Clip stays 0 (max ≤ 246, R ≥ 250 fraction 0.0000).
+  Storefront emissive `light_pane` gains ceiling strip, 1–2 pendant cores,
+  shelf rows + stock blocks, counter + register silhouette and corner
+  vignette; `storefront_light_std_probe(lights) -> f64` = 38–50 (pane_std in
+  `storefront_stats.tsv`).
+- **Storefront daylight glass sheen:** `shop_interior` now paints a darker,
+  cool three-stop sky gradient (deep cool-sky top → bright cool horizon band →
+  dark street base), two diagonal sheen bands and low-luma interior hints;
+  `storefront_glass_probe(style, variant) -> StorefrontGlassProbe { top_luma,
+  horizon_luma, bottom_luma, max_pane_luma, max_row, monotonic, cool_ratio,
+  ok }` (all 24 rows ok: horizon 142–185 > top + 8 and > bottom + 8; top < 130,
+  bottom < 110, bright row ≤ 198 — no flat cream; cool_ratio ≥ 1.34;
+  `storefront_glass.tsv`). Window-bay mullions/frames/kickplates/push bars
+  stay crisp at the same coordinates.
+- **Cleanup:** corbel tops embedded 0.01 m into slab/sill soffits (no
+  coplanar z-fight; `add_corbel` top face now sits inside the slab); roof-unit
+  polish (tank foot pads + rim collar + lid apex 2.26 m, louver overhanging
+  lid, grounded chiller pipe run with elbow); clean `NO. N` address plaque
+  texture helper `address_plaque_number(seed)` (1..9),
+  `address_plaque_texture(style, seed)` (72×24, 4 pixel-font glyphs, scale 2,
+  style palette frame/accent), `address_plaque_png(style, seed)` — the garbled
+  tenant plaque is replaced by this clean plate; the library adds no plaque
+  mesh to `CityMesh` (consumers place it on a wall decal/quad; KI-28).
+- **TexSet additions:** fields `orm`, `storefront_orm`, `roof_orm` before
+  `sizes`; `TexSizes` adds `orm_w/h`, `storefront_orm_w/h`, `roof_orm_w/h`,
+  `detail_w/h`; `detail_bytes() -> u64` (1,048,576 B per style);
+  `texset_bytes_per_style() -> 9,043,968` B; `texture_bytes_per_style()` ->
+  `10,092,544` B (TexSet + detail tile); `texture_bytes_all_styles()` ->
+  `60,555,264` B (57.75 MiB); `texture_bytes_all_variants()` ->
+  `223,346,688` B (213 MiB); `texset_bytes(ts)` sums the 11 buffers.
+  Existing signatures unchanged; consumers must add the three new TexSet
+  fields where they destructure/construct it.
+
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
 Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
@@ -294,24 +385,35 @@ Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
 - `facade_texture_set(style, variant)` -> weathered `TexSet`;
   `facade_texture_set_wear(style, variant, wear)` -> `{ style, variant, wear,
   wall, wall_lights, storefront, storefront_lights, roof, roof_pitched, gable,
-  wall_normal, sizes }`. `pick_variant_wear(style, seed)` -> `(variant, wear)`
+  wall_normal, orm, storefront_orm, roof_orm, sizes }`. `pick_variant_wear(style, seed)` -> `(variant, wear)`
   picks per building; `default_variant_wear(style)` -> the shipped baked
   default per style (brick 0 clean, render 1 weathered, glass 0 clean, grid 1
   clean, warehouse 3 weathered, civic 3 weathered) for consumers that
   bake/cache one tile set per style (`blood run --release facade.main --
-  --tiles-dir <dir>` writes the 48 default PNGs + `manifest.tsv`, including
-  `<style>_wall_normal.png`).
-- Memory: `texture_bytes_per_style() = 7,602,176` B (7.25 MiB; 1024² wall
-  4 MiB + 512² lights 1 MiB + two 256×128 strips + two 256² roofs + 512×256
-  gable 0.5 MiB + 512² wall normal 1 MiB); all 6 styles at one variant =
-  `texture_bytes_all_styles() = 45,613,056` B (43.5 MiB, inside the 48 MB
-  ceiling); all 4 variants × 6 styles = 174 MiB (upload only needed
-  variants); `texset_bytes(ts)` sums an actual set's buffers.
+  --tiles-dir <dir>` writes the 72 default PNGs + `manifest.tsv` = 12 per
+  style: wall, lights, storefront, storefront lights, roof, pitched, gable,
+  wall_normal, orm, storefront_orm, roof_orm, detail_normal).
+- Memory (base level, v0.5.0): one `TexSet` = `texset_bytes_per_style() =
+  9,043,968` B (8.625 MiB: 1024² wall 4 MiB + 512² lights 1 MiB + two 256×128
+  strips + two 256² roofs + 512×256 gable 0.5 MiB + 512² wall normal 1 MiB +
+  512² wall ORM 1 MiB + 256×128 storefront ORM 0.125 MiB + 256² roof ORM
+  0.25 MiB); per-style detail tile 1,048,576 B (1 MiB); one style incl.
+  detail = `texture_bytes_per_style() = 10,092,544` B (9.625 MiB); all 6
+  styles one variant each = `texture_bytes_all_styles() = 60,555,264` B
+  (57.75 MiB, ≤ 64 MiB ceiling); all 4 variants × 6 styles =
+  `texture_bytes_all_variants() = 223,346,688` B (213 MiB; upload only needed
+  variants); an app upload set of 12 TexSets + 6 detail tiles =
+  `12 × 9,043,968 + 6 × 1,048,576 = 114,819,072` B (**109.5 MiB**, mips
+  ×1.33 ≈ 145.6 MiB; versus 87.0 MiB base in v0.4.1); `texset_bytes(ts)` sums
+  an actual set's 11 buffers.
 - PNG helpers: `to_png(t) -> Vec<u8>` (deterministic via `png.encode`),
   `wall_png`, `wall_png_wear`, `wall_lights_png`, `storefront_png`,
   `storefront_lights_png`, `roof_png(variant)`, `roof_pitched_png(style,
-  variant)`, `gable_png(style, variant)`, `wall_normal_png(style, variant)`;
-  `sign_panel_png(style, seed)`, `hanging_sign_png(style, seed)`.
+  variant)`, `gable_png(style, variant)`, `wall_normal_png(style, variant)`,
+  `orm_png(style, variant)`, `storefront_orm_png(style, variant)`,
+  `roof_orm_png(style, variant)`, `detail_png(style)`;
+  `sign_panel_png(style, seed)`, `hanging_sign_png(style, seed)`,
+  `address_plaque_png(style, seed)`.
 
 ### Wall fit and UV mapping (`geometry.blood`)
 
@@ -455,12 +557,14 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   degenerate triangles; indices stay in range (`mesh validity` test).
 - `add_building` clamps `w`, `d` to ≥ 1 m and `h` to ≥ 2 m so degenerate
   footprints still produce valid geometry.
-- Memory: **43.5 MiB** of RGBA8 tiles for all six styles at one variant each
-  (`45,613,056` B; no mipmaps generated here; uploader may add ~33% for mips).
-  All four variants of all six styles would be 174 MiB — upload one variant
-  per style per scene (pick variant + wear with `pick_variant_wear`, or cycle
-  block variants with `pick_variant_for_building`; batch only one texture
-  variant per style per `CityMesh` draw group).
+- Memory: **57.75 MiB** of RGBA8 tiles for all six styles at one variant each
+  including the per-style 1 MiB detail tiles (`60,555,264` B; no mipmaps
+  generated here; uploader may add ~33% for mips). An app upload set of 12
+  TexSets + 6 detail tiles is 109.5 MiB base. All four variants of all six
+  styles would be 213 MiB (217.0 MiB TexSets + 6 MiB detail) — upload one
+  variant per style per scene (pick variant + wear with `pick_variant_wear`,
+  or cycle block variants with `pick_variant_for_building`; batch only one
+  texture variant per style per `CityMesh` draw group).
 - Roof textures are luminance-detail maps: multiply them by
   `StyleSpec.roof_tone` (roof albedo colours live in the style palette, not
   the tile). Prefer sRGB upload + `MeshOpts.tint = roof_tone` (linear).
@@ -471,12 +575,41 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   There are no recessed window reveals or true parallax interior mapping
   (Phase 0 spike math worked — parallax MAD 46.9 — but the quality gate
   failed: abstract flat cutouts, no glass cue; deferred out of v0.4 — see
-  KI-24). Daytime glass relies on painted sky gradients + gpu3d v0.12
-  analytic env reflection (`StyleMaterial` + `set_env`).
-- gpu3d v0.12 has scalar roughness only (no roughness texture sampling);
-  `StyleMaterial` emits scalars. Normal maps are encoded for derivative
-  tangent frames (`+X=+u`, `+Y=+v`, `+Z` out); flat glass pane interiors are
-  `(128,128,255)`.
+  KI-24; no rooms / interior mapping in v0.5.0 per Wave 10 Decision 4 0b
+  NO-GO — KI-28). Daytime glass relies on painted sky gradients + the linear
+  ORM roughness/metalness + gpu3d v0.13 analytic env / captured env face-set
+  (`StyleMaterial` + `set_env`/`capture_env_faces` + `orm_texture`).
+- **gpu3d v0.13 recipe** (facade v0.5.0): upload `wall`, `storefront`,
+  `roof`, `gable`, `wall_lights`, `storefront_lights` as sRGB; upload
+  `wall_normal`, `orm`, `storefront_orm`, `roof_orm`, `detail_normal` as
+  **linear** (`srgb = false`). Per draw group set `MeshOpts.orm_texture` to
+  the matching ORM (wall upper group -> `ts.orm`; front/storefront group ->
+  `ts.storefront_orm`; pitched and flat roof group -> `ts.roof_orm`) with
+  `roughness = 1.0`, `metallic = 0.0`, `specular = 1.0` so the map drives
+  roughness/metalness; `normal_texture = ts.wall_normal` with
+  `normal_strength ≈ 0.9–1.35`. **Env reflect boost:** ORM glass metalness
+  0.50–0.70 with dark cool glass albedo gives a dark F0 (metallic uses albedo
+  as F0), so set `env_reflect ≈ 2.6–3.2` on ORM-bound wall/front groups (and
+  keep `StyleMaterial.glass_env` as the unbound fallback) for sky
+  reflections to read; a grazing side face can clip near-white at 3.2 (see
+  scratch `closeup_glass.png`). Feed the analytic env or captured
+  `EnvFaceSet` (`set_env` with a real sky gradient — zenith/horizon/ground,
+  not hemisphere/sun colours; `capture_env_faces(ctx, zen, hor, grd, sun,
+  64)` + `set_env_faces`); leave masonry metal 0 (AO 0.6–1.0 darkens mortar
+  joints/reveals). **Detail tile:** the slot-9 `detail_texture` overlay
+  (luma detail, `detail_scale = 1/2.4` with mesh-UV walls — world-XZ UV only
+  works on horizontal surfaces) proved visually indistinguishable at
+  `detail_strength 0.9–1.0` in scratch (`brick_detail_raking.png` panels
+  1 vs 2) because the encoded normal luma is near-neutral; the tile's real
+  payoff is as a **normal map** (bind `detail_normal_texture(style)` as
+  `normal_texture` on world-UV 2.4 m wall quads/passes, or keep the 1024²
+  wall normal and use the detail tile only for close decals; see KI-30).
+  `room_luma_std` / `pane_std` fixtures verify deeper emissive room structure
+  for the app's per-pane lit mask.
+- gpu3d v0.12 had scalar roughness only; v0.13 samples the ORM map (R AO /
+  G roughness / B metalness) and the slot-9 detail overlay. Normal maps are
+  encoded for derivative tangent frames (`+X=+u`, `+Y=+v`, `+Z` out); flat
+  glass pane interiors are `(128,128,255)`.
 - Signs are **pseudo-lettering** (5×7 pixel font, readable generic tenant
   names, four glyph styles) on the 256×128 storefront strip — legible at
   close/medium range but plainly bitmap/jagged up close; no kerning beyond
@@ -534,7 +667,7 @@ Minimal consumer sketch (pseudo-host):
 // build a 3D batch for one building
 let mut_cm = facade.city_mesh_new()
 let st = facade.add_building(mut mut_cm, facade.building_spec(-6.0, 0.0, 12.0, 10.0, 15.0, facade.STYLE_BRICK, 0u64, 1001u64))
-// st.total_tris == 5500; st.pitched_tris == 4 (slopes into cm.pitched[0]); st.balconies == 5
+// st.total_tris == 6024; st.pitched_tris == 4 (slopes into cm.pitched[0]); st.balconies == 5
 
 // upload tiles once per style/variant
 let set = facade.facade_texture_set(facade.STYLE_BRICK, 0u64)
@@ -561,19 +694,40 @@ tiers stay below).
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-78 tests in `tests/facade_tests.blood` (v0.4.1; 71 at v0.4.0 + 7 fix-round):
+85 tests in `tests/facade_tests.blood` (v0.5.0; 78 at v0.4.1 + 7 new):
+v0.5.0 additions: ORM maps per style × variant (all 24 sets scanned: glass
+tower panes rough 0.06–0.16 / metal 0.50–0.70 / AO 1, other panes 0.05–0.12 /
+0.35–0.50, masonry AO 0.60–1.0 / rough 0.62–0.86 / metal 0, glass frames
+rougher, storefront ORM glass 0.05–0.12 / 0.40–0.60 + rougher frames, roof ORM
+0.80–0.92 + warehouse steel metal 0.28–0.38; determinism; TexSet carries ORM
+bytes; `orm_png`/`storefront_orm_png`/`roof_orm_png` + `detail_png` decode
+round-trip; `orm_stats.tsv` + `orm_reflection.tsv` fixture agreement and
+glass-tower highest expected env reflection); detail-normal tiles (512²
+per style, unit-length decode, mean z > 0.88, seam ≤ worst interior joint
+column, brick relief energy > 0.20 and per-metre 2× wall normal, PNG
+round-trip, `detail_normal.tsv`); storefront daylight glass sheen
+(`storefront_glass.tsv` all 24 rows ok, monotonic cool gradient, no flat
+cream face ≤ 198, dark cool brick bay); lights depth (`emissive_probes.tsv`
+room_luma_std and variant-0 probe beat v0.4.1 baselines, clip ≤ 1.5% / max R
+200–250, storefront `pane_std` ≥ 32 + `storefront_light_std_probe` ≥ 30,
+warm ≥ 0.70); roof-unit polish (tank grounded foot pads + lid apex 2.26 m,
+louver lid in slate slot, chiller pipe); clean `NO. N` address plaque
+(72×24, ink contrast, `address_plaque_number` 1..9, PNG roundtrip,
+`plaque_<style>.png` fixtures).
 
 - style table: metrics/palette sanity, pairwise distinctness, flag policy,
   name/id mapping, 17 tint slots, `style_table.tsv` agreement;
 - wall fit/UV: fixture table (7 sizes × 6 styles), invariants (whole
   bays/floors, tiny/odd/tall/degenerate clamps), storefront/upper UV bands,
   endpoints and monotonicity; wall-face UV spans per face and bounds;
-- textures: sizes + memory accounting (per style 7,602,176 B; all styles
-  45,613,056 B), determinism and variant sensitivity, `hashes.tsv` for all 24
-  style×variant sets (8 components each: wall, wall_lights, storefront,
-  storefront_lights, roof, roof_pitched, gable, wall_normal), committed PNG
-  fixtures (49 style/roof rows + 6 sign panels, file SHA-256 + `png.decode`
-  RGBA vs `hashes.tsv`), `probes.tsv` pixel probes;
+- textures: sizes + memory accounting (TexSet 9,043,968 B; style+detail
+  10,092,544 B; 6 styles 60,555,264 B), determinism and variant sensitivity,
+  `hashes.tsv` for all 24 style×variant sets (11 components each: wall,
+  wall_lights, storefront, storefront_lights, roof, roof_pitched, gable,
+  wall_normal, orm, storefront_orm, roof_orm), committed PNG fixtures (66
+  style/roof rows + 6 sign panels + 6 plaques, file SHA-256 + `png.decode`
+  RGBA vs `hashes.tsv` / detail tile / plaque helper), `probes.tsv` pixel
+  probes;
 - v0.4.0 normal maps: 512² per style, deterministic, decode unit-length within
   0.985–1.015, mean z > 0.78, sloped fraction 15–95%, flat panes at
   (128,128,255), brick mortar recess G sign reversal, glass mullion relief,
@@ -637,7 +791,7 @@ blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
   balconies/units/dormers) for 10 cases, full mesh validity (finite buffers,
   unit normals, winding/normal agreement, no degenerate tris, index range,
   counter agreement), 25-building city totals vs `city_totals.tsv` + budget
-  (74,350 tris ≤ 150,000; all 17 extras slots used), balcony rebuild (slab
+  (75,370 tris ≤ 150,000; all 17 extras slots used), balcony rebuild (slab
   0.90 m, wood door, dark glass, toggling balconies removes exactly 276 tris
   each), bay windows (0.72 m projection, two-band glazed cheeks, tapered
   corbels, headers, 192 tris),
@@ -653,40 +807,81 @@ blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 Fixture provenance: everything under `tests/fixtures/` is produced by running
 `blood run --release facade.main` (see `tests/fixtures/NOTES.md` for the file
 list, SHA-256 digests, memory and lit-window tables). `lit_stats.tsv` /
-`storefront_stats.tsv` / `mesh_cases.tsv` / `city_totals.tsv` /
-`materials.tsv` / `layout_variants.tsv` record actual generated values; tests
-regenerate and compare.
+`storefront_stats.tsv` / `emissive_probes.tsv` / `orm_stats.tsv` /
+`orm_reflection.tsv` / `detail_normal.tsv` / `storefront_glass.tsv` /
+`mesh_cases.tsv` / `city_totals.tsv` / `materials.tsv` /
+`layout_variants.tsv` record actual generated values; tests regenerate and
+compare.
 
-Measured fixture numbers (v0.4.1): 25-building test city **74,350 tris**
-(walls 400, flat roofs 32, pitched 36, extras 73,864, gables 18; 99.3%
-extras share; ≤ 150k budget; extras grow from v0.4.0's 58,956 mainly through
-shaped corbels, bay cheek panes, civic pilaster/door shaping and hanging-sign
-glyph bars). Wall lighting aggregate is unchanged from v0.4.0 (lit fractions
-brick 32.8%, render 39.1%, glass 44.9%, grid 40.6%, warehouse 19.9%, civic
-30.1% over 16 variants; runs 2–4; cool share 27.2–32.4%; dim cool 8–26
-cells/style; blind 1/4, 1/2, 3/4 classes all present; blind_other 0; clipped
-(R ≥ 250) fraction 0.0000, max R 231–238). Storefront emissive max R 236
-(clamped ≤ 236), clip 0. Sign clearance: all 96 sign probes ok, min left/right
-ink margin 4 px, max fit scale 2, zero occluder hit. Lit-sign mask: 96/96 ok,
-precision/recall 1.000, min contrast 311.6, max channel 236.
-Curtain-wall reflections: all 4 variants monotonic, adjacent pane delta
-6.5–9.5 luma units (≤ 10), |phase| ≤ 0.015. Roof luma: warehouse pitched mean
-433.9, contrast 109.0 (calm band), flat roof contrast ≤ 300.
-Texture memory per style **7,602,176 B (7.25 MiB)**; six styles one variant
-**45,613,056 B (43.5 MiB, ≤ 48 MB)**; all variants 174 MiB. Scratch gpu3d
-v0.12 material-v2 renders at 1280×880 (normal map strength 1.35, StyleMaterial
-scalars, analytic sky env, 24-sample mip textures; see KI-16/KI-24/KI-27):
-v0.4.1 vision verdicts — brick closeup signs unique/readable, no clipping,
-`STUDIO 9` renders in full (civic), hanging sign lettered though small at
-distance; lineup render/glass/grid pairs structurally distinct (render least
-radical, industrial/classical closest families); dusk lightboxes glyph-shaped
-rather than blank squares (tiny corner blade signs still low legibility at
-city scale); brick-scale raking-light strip `closeup_brick_scale.png`
-**remains FAIL** on real-world brick microrelief: courses/bond readable and
-per-brick bevel shading visible in later iterations, but the 1024² tile gives
-only ~15×6 texels per brick, so closeups read soft/pillowed and mortar recess
-is not convincingly physical; recorded honestly. Overall architectural
-asset realism still ~6–7/10 (noise/aliasing, flat daylight without AO/shadows,
-stylised texture detail); not photoreal by design.
+Measured fixture numbers (v0.5.0): 25-building test city **75,370 tris**
+(walls 400, flat roofs 32, pitched 36, extras 74,884, gables 18; 99.4%
+extras share; ≤ 150k budget; +1,020 tris over v0.4.1 from roof-unit lids,
+tank legs/collar, chiller pipe runs). Lit fractions over 16 variants: brick
+32.8%, render 39.1%, glass 44.9%, grid 40.6%, warehouse 19.9%, civic 30.1%;
+runs 2–4; cool share 27.2–32.4%; dim cool 9–27 cells/style; blind 1/4, 1/2,
+3/4 present; blind_other 0; curtains/furniture/clear present; clipped
+(R ≥ 250) fraction 0.0000, max R 246. Room luma std (16-variant means):
+brick 27.55, render 25.91, glass 24.59, grid 26.27, warehouse 20.05, civic
+25.16; variant-0 vs v0.4.1: 24.74 vs 24.02, 27.19 vs 22.54, 22.42 vs 19.74,
+20.89 vs 20.18, 23.71 vs 21.92, 26.43 vs 24.70 (all higher). Storefront
+emissive: pane_std 36.5–48.6 (v0.4.1: 33.7–45.6), warm fraction 1.0, max R 236,
+clip 0. Sign clearance: all 96 sign probes ok, min left/right ink margin
+4 px, max fit scale 2, zero occluder hit. Lit-sign mask: 96/96 ok,
+precision/recall 1.000, min contrast 311.6, max channel 236. Curtain-wall
+reflections: all 4 variants monotonic, adjacent pane delta 6.5–9.5 luma
+units (≤ 10), |phase| ≤ 0.015. Roof luma: warehouse pitched mean 433.9,
+contrast 109.0 (calm band), flat roof contrast ≤ 300. Storefront glass
+sheen: all 24 rows ok, horizon 142–185 vs top < 130 / bottom < 110,
+cool_ratio 1.34–1.45, max pane luma ≤ 198. ORM reflection: glass tower
+0.52–0.56, brick 0.38–0.40, masonry walls dielectric; ORM wall AO mean
+0.80–0.91, pane metal 0.60/0.43, storefront glass 0.05–0.12 / 0.40–0.60.
+Detail tile: brick relief energy 0.278 (0.116/m vs wall 0.041/m = 2.8×),
+seam 0.409 ≤ worst interior joint column 0.593; mean nz 0.901.
+Texture memory per style **TexSet 9,043,968 B (8.625 MiB)**, incl. detail
+tile **10,092,544 B (9.625 MiB)**; six styles one variant **60,555,264 B
+(57.75 MiB, ≤ 64 MiB ceiling)**; all variants 223,346,688 B (213 MiB); app
+upload set 12 TexSets + 6 detail tiles = **114,819,072 B (109.5 MiB base;
+145.6 MiB with mips)**. Scratch gpu3d v0.13.0 renders (ORM slot 5, detail slot
+9, env face-set, StyleMaterial; 24-sample mip textures; shot member source
+`shot/src/main.blood` in the `wave10-facade-v050` scratch workspace, sheets
+in `~/.hermes/cache/scratch/wave10-facade-v050/out/`, 2026-12-27):
+
+- `closeup_brick_orm.png` (day brick upper wall, env face-set + ORM +
+  wall_normal 0.92 + detail slot 9): vision **PASS (moderate)** — brick relief
+  now reads as beveled/chipped masonry with joints/trim crevice darkening
+  ("clearly improved over plain painted brick, ~6–7/10"); glass panes
+  soft blue env reflection; limits: embossed/pillowed look, soft mortar,
+  no parallax, weak contact shadows; env_reflect boosted 3.2×.
+- `closeup_glass.png` (glass tower, env face-set + ORM + env boost 3.2):
+  vision **PARTIAL** — visible blue sky sheen, per-pane variation and a bright
+  grazing side face; not crisp mirror reflection (uniform sky env, dark
+  metallic F0 from albedo, side face near-clipped); per-pane square pattern
+  from albedo interior hints repeats visibly.
+- `closeup_brick_detail.png` (2-panel sheet: balcony/bay corbels; entrance):
+  vision **PASS** — corbels read as attached supports under slabs/bays, no
+  floating or misaligned pieces; plaque clean and legible as **NO. 9**
+  (pixel font), no garbled letters.
+- `brick_detail_raking.png` (3 panels: facade raking, detail overlay on,
+  detail tile bound as normal map on a 5 m grey test wall at 2.4 m): vision
+  **FAIL on slot 9 overlay, PASS on tile-as-normal** — panels 1 vs 2 are
+  effectively indistinguishable (slot-9 luma overlay does nothing visible);
+  panel 3 now reads as natural chipped/uneven brick relief under raking
+  light after irregular chip/height variation (mean |nx| 0.067, |ny| 0.203,
+  nz 0.915, relief energy 0.258, 0.107/m vs wall 0.041/m = 2.6×).
+- `city_dusk_lights.png` (all 6 styles, dusk, emissive wall+storefront):
+  vision **PARTIAL** — six lit styles, warm/cool mix, signs and shop shelf
+  silhouettes; upper windows still read mostly as flat glowing panes at
+  lineup scale. Close dusk view `dusk_lights_close.png` (render/glass/grid):
+  storefront shelf/bottle rows and some blind/curtain bands + cool TV/office
+  panes read; lamp cores, furniture silhouettes and counters are not legible
+  at this scale — the 2D-mask limit recorded in KI-28 (interior mapping
+  0b NO-GO).
+- `lineup_day.png` (6 styles, day): vision **PASS** — all six fully in
+  frame including glass tower cap; distinct archetypes, coherent palette,
+  "strong stylized city set (B+/A- for mid/background use)"; limits: flat
+  daylight (no cast shadows), tiny pseudo-text signs, subtle glass
+  reflections on non-tower styles.
+Overall architectural asset realism remains ~6–7/10 (stylised texture
+detail, no SSR or baked shadows), not photoreal by design.
 
 Known limits and accepted issues are tracked in `docs/known-issues.md`.

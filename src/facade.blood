@@ -2,10 +2,12 @@
 ///
 /// Pure, no services, deterministic: six building styles (brick, render,
 /// glass, grid, warehouse, civic) with 1024² wall albedo (256 px cells) +
-/// matching 512² lit-window emissive tiles, 512² wall normal maps + PBR
-/// `StyleMaterial` params (gpu3d v0.12 material v2), 256x128 storefront
-/// strips with legible pixel-font tenant signs (+ sign-lightbox emissive),
-/// 256² flat and pitched roof detail tiles, 512x256 gable tiles, `wall_fit`
+/// matching 512² lit-window emissive tiles, 512² wall normal maps, 512²
+/// ORM maps (AO/roughness/metalness) + storefront/roof ORM companions, a
+/// 512² world-UV brick detail-normal tile (2.4 m tiling, KI-27 fix), PBR
+/// `StyleMaterial` params (gpu3d material v2/v3), 256x128 storefront strips
+/// with legible pixel-font tenant signs (+ sign-lightbox emissive), 256²
+/// flat and pitched roof detail tiles, 512x256 gable tiles, `wall_fit`
 /// bay/floor UV mapping, and a batched geometry builder (`CityMesh`, 17
 /// extras tint slots, rebuilt balconies/bays, continuous quoins, corner
 /// downpipes/gutter, 5 roof-unit forms, penthouse, cornices).
@@ -13,13 +15,15 @@
 /// Modules: `util.blood` (math, RNG, noise, RGBA/mesh primitives),
 /// `styles.blood` (style table, tint slots, variant families, input
 /// records), `textures.blood` (wall albedo + lit windows), `storefront.blood`
-/// (storefronts + roofs), `normals.blood` (wall normal maps),
-/// `signs.blood` (pixel font, tenant panels, lightboxes), `materials.blood`
-/// (`StyleMaterial`), `geometry.blood` (wall_fit, UV helpers, `add_building`).
+/// (storefronts + roofs), `normals.blood` (wall normal maps), `orm.blood`
+/// (per-surface ORM maps), `detail_normal.blood` (world-UV brick detail
+/// normal tile), `signs.blood` (pixel font, tenant panels, lightboxes,
+/// address plaque), `materials.blood` (`StyleMaterial`), `geometry.blood`
+/// (wall_fit, UV helpers, `add_building`).
 namespace facade
 
 /// Library version string.
-pub fn version() -> str { "0.4.1" }
+pub fn version() -> str { "0.5.0" }
 
 // ---------------------------------------------------------------- texture set
 
@@ -38,7 +42,19 @@ pub struct TexSizes {
     /// Tangent-space normal map tile (v0.4.0, 512²).
     pub wall_normal_w: u64
     pub wall_normal_h: u64
-    /// Sum of `w * h * 4` over all eight textures in the set.
+    /// Wall ORM map (v0.5.0, 512² linear RGBA8: R AO / G roughness / B metal).
+    pub orm_w: u64
+    pub orm_h: u64
+    /// Storefront strip ORM (v0.5.0, 256x128) and roof ORM (v0.5.0, 256²).
+    pub storefront_orm_w: u64
+    pub storefront_orm_h: u64
+    pub roof_orm_w: u64
+    pub roof_orm_h: u64
+    /// Per-style world-UV detail-normal tile (v0.5.0, 512², 2.4 m tiling).
+    pub detail_w: u64
+    pub detail_h: u64
+    /// Sum of `w * h * 4` over the eleven textures in the set (detail tile is
+    /// per style, counted by `texture_bytes_per_style`).
     pub total_bytes: u64
 }
 
@@ -47,12 +63,17 @@ pub struct TexSizes {
 /// `storefront` (256x128 albedo), `storefront_lights` (256x128 emissive),
 /// `roof` (256² flat-roof detail), `roof_pitched` (256² pitched shingle /
 /// slate / tar detail), `gable` (512x256 plain masonry wall-base tile for
-/// pitched-roof gable ends, v0.3.1) and `wall_normal` (512² tangent-space
-/// normal map, linear RGB `0.5n+0.5`, alpha 255; v0.4.0). Roof tiles are
-/// luminance maps to multiply by `StyleSpec.roof_tone`; the gable tile
-/// carries the wall base colours directly (tint 1). The normal map shares
-/// the wall albedo's UV layout and is used with gpu3d material v2
-/// (`MeshOpts.normal_texture` / `normal_strength`).
+/// pitched-roof gable ends, v0.3.1), `wall_normal` (512² tangent-space
+/// normal map, linear RGB `0.5n+0.5`, alpha 255; v0.4.0), `orm` (512² wall
+/// ORM, linear RGBA8 R AO / G roughness / B metalness / A 255; v0.5.0),
+/// `storefront_orm` (256x128 storefront strip ORM) and `roof_orm` (256²
+/// roof/pitched ORM); the per-style 512² `detail_normal_texture(style)` is
+/// not duplicated per variant. Roof tiles are luminance maps to multiply by
+/// `StyleSpec.roof_tone`; the gable tile carries the wall base colours
+/// directly (tint 1). The normal map shares the wall albedo's UV layout and
+/// is used with gpu3d material v2 (`MeshOpts.normal_texture` /
+/// `normal_strength`); the ORM map shares the same UV layout and feeds
+/// gpu3d v0.13 `MeshOpts.orm_texture` (upload linear, `srgb = false`).
 pub struct TexSet {
     pub style: u64
     pub variant: u64
@@ -65,19 +86,38 @@ pub struct TexSet {
     pub roof_pitched: TexRgba
     pub gable: TexRgba
     pub wall_normal: TexRgba
+    pub orm: TexRgba
+    pub storefront_orm: TexRgba
+    pub roof_orm: TexRgba
     pub sizes: TexSizes
 }
 
+/// Bytes of the per-style world-UV detail-normal tile (v0.5.0, 512²).
+pub fn detail_bytes() -> u64 {
+    DETAIL_W * DETAIL_H * 4u64
+}
+
 /// Bytes of RGBA8 texture memory one style's `TexSet` occupies (no mipmaps):
-/// 1024² wall + 512² lights + 2× 256x128 strips + 2× 256² roofs + 512x256
-/// gable + 512² wall normal (v0.4.0: +1,048,576 B).
-pub fn texture_bytes_per_style() -> u64 {
+/// 1024² wall + 512² lights + 2x 256x128 strips + 2x 256² roofs + 512x256
+/// gable + 512² wall normal + 512² wall ORM + 256x128 storefront ORM + 256²
+/// roof ORM (v0.5.0: +1,441,792 B over v0.4.1 = 9,043,968 B).
+pub fn texset_bytes_per_style() -> u64 {
     (TILE_W * TILE_H * 4u64)
         + (LIGHT_W * LIGHT_H * 4u64)
         + (STRIP_W * STRIP_H * 4u64) * 2u64
         + (ROOF_W * ROOF_H * 4u64) * 2u64
         + (GABLE_W * GABLE_H * 4u64)
         + (NORMAL_W * NORMAL_H * 4u64)
+        + (ORM_W * ORM_H * 4u64)
+        + (STORE_ORM_W * STORE_ORM_H * 4u64)
+        + (ROOF_ORM_W * ROOF_ORM_H * 4u64)
+}
+
+/// Bytes of RGBA8 texture memory one style needs including its per-style
+/// detail-normal tile (v0.5.0: `texset_bytes_per_style() + detail_bytes()` =
+/// 10,092,544 B = 9.625 MiB).
+pub fn texture_bytes_per_style() -> u64 {
+    texset_bytes_per_style() + detail_bytes()
 }
 
 /// Bytes of RGBA8 texture memory for all six styles at one variant each.
@@ -87,15 +127,17 @@ pub fn texture_bytes_all_styles() -> u64 {
 
 /// Bytes of RGBA8 texture memory for every style x variant combination.
 pub fn texture_bytes_all_variants() -> u64 {
-    texture_bytes_per_style() * STYLE_COUNT * VARIANTS
+    texset_bytes_per_style() * STYLE_COUNT * VARIANTS + detail_bytes() * STYLE_COUNT
 }
 
-/// Sum of RGBA byte lengths of the textures actually present in `ts`.
+/// Sum of RGBA byte lengths of the textures actually present in `ts`
+/// (equals `texset_bytes_per_style()`; the per-style detail tile is extra).
 pub fn texset_bytes(ts: TexSet) -> u64 {
     ts.wall.rgba.len() + ts.wall_lights.rgba.len()
         + ts.storefront.rgba.len() + ts.storefront_lights.rgba.len()
         + ts.roof.rgba.len() + ts.roof_pitched.rgba.len() + ts.gable.rgba.len()
-        + ts.wall_normal.rgba.len()
+        + ts.wall_normal.rgba.len() + ts.orm.rgba.len()
+        + ts.storefront_orm.rgba.len() + ts.roof_orm.rgba.len()
 }
 
 /// Builds the complete texture set for `style` (0..STYLE_COUNT) and
@@ -115,9 +157,13 @@ pub fn facade_texture_set_wear(style: u64, variant: u64, wear: u64) -> TexSet {
     let roof_pitched = roof_pitched_texture(style, variant)
     let gable = gable_texture(style, variant)
     let wall_normal = wall_normal_texture(style, variant)
+    let orm = orm_texture(style, variant)
+    let storefront_orm = storefront_orm_texture(style, variant)
+    let roof_orm = roof_orm_texture(style, variant)
     let total = wall.rgba.len() + wall_lights.rgba.len() + storefront.rgba.len()
         + storefront_lights.rgba.len() + roof.rgba.len() + roof_pitched.rgba.len()
-        + gable.rgba.len() + wall_normal.rgba.len()
+        + gable.rgba.len() + wall_normal.rgba.len() + orm.rgba.len()
+        + storefront_orm.rgba.len() + roof_orm.rgba.len()
     TexSet {
         style: style
         variant: variant
@@ -130,6 +176,9 @@ pub fn facade_texture_set_wear(style: u64, variant: u64, wear: u64) -> TexSet {
         roof_pitched: roof_pitched
         gable: gable
         wall_normal: wall_normal
+        orm: orm
+        storefront_orm: storefront_orm
+        roof_orm: roof_orm
         sizes: TexSizes {
             wall_w: TILE_W
             wall_h: TILE_H
@@ -141,6 +190,14 @@ pub fn facade_texture_set_wear(style: u64, variant: u64, wear: u64) -> TexSet {
             gable_h: GABLE_H
             wall_normal_w: NORMAL_W
             wall_normal_h: NORMAL_H
+            orm_w: ORM_W
+            orm_h: ORM_H
+            storefront_orm_w: STORE_ORM_W
+            storefront_orm_h: STORE_ORM_H
+            roof_orm_w: ROOF_ORM_W
+            roof_orm_h: ROOF_ORM_H
+            detail_w: DETAIL_W
+            detail_h: DETAIL_H
             total_bytes: total
         }
     }
@@ -197,4 +254,19 @@ pub fn roof_pitched_png(style: u64, variant: u64) -> Vec<u8> {
 /// 512x256 plain-masonry gable-end tile as PNG bytes (v0.3.1).
 pub fn gable_png(style: u64, variant: u64) -> Vec<u8> {
     to_png(gable_texture(style, variant))
+}
+
+/// 512² linear-RGBA8 wall ORM map as PNG bytes (v0.5.0; upload srgb=false).
+pub fn orm_png(style: u64, variant: u64) -> Vec<u8> {
+    to_png(orm_texture(style, variant))
+}
+
+/// 256x128 storefront ORM strip as PNG bytes (v0.5.0).
+pub fn storefront_orm_png(style: u64, variant: u64) -> Vec<u8> {
+    to_png(storefront_orm_texture(style, variant))
+}
+
+/// 256² roof ORM tile as PNG bytes (v0.5.0).
+pub fn roof_orm_png(style: u64, variant: u64) -> Vec<u8> {
+    to_png(roof_orm_texture(style, variant))
 }

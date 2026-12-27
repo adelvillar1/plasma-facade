@@ -398,21 +398,33 @@ test "texture set sizes and memory budget" {
     assert ts.roof_pitched.w == 256u64 && ts.roof_pitched.h == 256u64
     assert ts.gable.w == 512u64 && ts.gable.h == 256u64 && ts.gable.rgba.len() == 524288u64
     assert ts.wall_normal.w == 512u64 && ts.wall_normal.h == 512u64 && ts.wall_normal.rgba.len() == 1048576u64
+    assert ts.orm.w == 512u64 && ts.orm.h == 512u64 && ts.orm.rgba.len() == 1048576u64
+    assert ts.storefront_orm.w == 256u64 && ts.storefront_orm.h == 128u64 && ts.storefront_orm.rgba.len() == 131072u64
+    assert ts.roof_orm.w == 256u64 && ts.roof_orm.h == 256u64 && ts.roof_orm.rgba.len() == 262144u64
     assert ts.sizes.wall_w == 1024u64 && ts.sizes.wall_h == 1024u64
     assert ts.sizes.strip_w == 256u64 && ts.sizes.strip_h == 128u64
     assert ts.sizes.roof_w == 256u64 && ts.sizes.roof_h == 256u64
     assert ts.sizes.gable_w == 512u64 && ts.sizes.gable_h == 256u64
     assert ts.sizes.wall_normal_w == 512u64 && ts.sizes.wall_normal_h == 512u64
-    let per = 1024u64 * 1024u64 * 4u64 + 512u64 * 512u64 * 4u64 + 256u64 * 128u64 * 4u64 * 2u64 + 256u64 * 256u64 * 4u64 * 2u64 + 512u64 * 256u64 * 4u64 + 512u64 * 512u64 * 4u64
-    assert texture_bytes_per_style() == per
-    assert per == 7602176u64
+    assert ts.sizes.orm_w == 512u64 && ts.sizes.orm_h == 512u64
+    assert ts.sizes.storefront_orm_w == 256u64 && ts.sizes.storefront_orm_h == 128u64
+    assert ts.sizes.roof_orm_w == 256u64 && ts.sizes.roof_orm_h == 256u64
+    assert ts.sizes.detail_w == 512u64 && ts.sizes.detail_h == 512u64
+    let per = 1024u64 * 1024u64 * 4u64 + 512u64 * 512u64 * 4u64 + 256u64 * 128u64 * 4u64 * 2u64 + 256u64 * 256u64 * 4u64 * 2u64 + 512u64 * 256u64 * 4u64 + 512u64 * 512u64 * 4u64 + 512u64 * 512u64 * 4u64 + 256u64 * 128u64 * 4u64 + 256u64 * 256u64 * 4u64
+    assert texset_bytes_per_style() == per
+    assert per == 9043968u64
     assert ts.sizes.total_bytes == per
     assert texset_bytes(ts) == per
+    // detail tile is per style (not per variant) and extra to the TexSet
+    assert detail_bytes() == 1048576u64
+    assert texture_bytes_per_style() == per + detail_bytes()
+    assert texture_bytes_per_style() == 10092544u64
     assert rgba_len(ts.wall) == 4194304u64
-    assert texture_bytes_all_styles() == per * 6u64
-    assert texture_bytes_all_styles() == 45613056u64
-    assert texture_bytes_all_styles() <= 48u64 * 1024u64 * 1024u64
-    assert texture_bytes_all_variants() == texture_bytes_all_styles() * VARIANTS
+    assert texture_bytes_all_styles() == (per + detail_bytes()) * 6u64
+    assert texture_bytes_all_styles() == 60555264u64
+    assert texture_bytes_all_styles() <= 64u64 * 1024u64 * 1024u64
+    assert texture_bytes_all_variants() == per * VARIANTS * 6u64 + detail_bytes() * 6u64
+    assert texture_bytes_all_variants() == 223346688u64
 }
 
 test "textures are deterministic per (style, variant) and vary across variants/styles" {
@@ -444,7 +456,7 @@ test "textures are deterministic per (style, variant) and vary across variants/s
 test "hashes.tsv matches regenerated texture bytes for every style and variant" {
     provide { std.sys.Host } {
         let lines = load_text("hashes.tsv")?
-        assert lines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS * 8u64
+        assert lines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS * 11u64
         for i in 1..lines.lines().len() {
             let f = lines.lines()[i].split("\t")
             let s = parse_u64(f[0])
@@ -478,6 +490,15 @@ test "hashes.tsv matches regenerated texture bytes for every style and variant" 
             } else if comp == "wall_normal" {
                 let t = wall_normal_texture(s, v)
                 mut_w = t.w; mut_h = t.h; mut_bytes = t.rgba.len(); mut_sha = t_sha_hex(t.rgba)
+            } else if comp == "orm" {
+                let t = orm_texture(s, v)
+                mut_w = t.w; mut_h = t.h; mut_bytes = t.rgba.len(); mut_sha = t_sha_hex(t.rgba)
+            } else if comp == "storefront_orm" {
+                let t = storefront_orm_texture(s, v)
+                mut_w = t.w; mut_h = t.h; mut_bytes = t.rgba.len(); mut_sha = t_sha_hex(t.rgba)
+            } else if comp == "roof_orm" {
+                let t = roof_orm_texture(s, v)
+                mut_w = t.w; mut_h = t.h; mut_bytes = t.rgba.len(); mut_sha = t_sha_hex(t.rgba)
             } else {
                 assert false
             }
@@ -493,7 +514,7 @@ test "committed PNG fixtures: file hashes match and decode to the recorded RGBA"
     provide { std.sys.Host } {
         let png_lines = load_text("png_hashes.tsv")?
         let hash_lines = load_text("hashes.tsv")?.lines()
-        assert png_lines.lines().len() == 1u64 + STYLE_COUNT * 7u64 + STYLE_COUNT + 1u64
+        assert png_lines.lines().len() == 1u64 + STYLE_COUNT * 11u64 + STYLE_COUNT * 2u64 + 1u64
         for i in 1..png_lines.lines().len() {
             let f = png_lines.lines()[i].split("\t")
             let file = f[0]
@@ -514,16 +535,28 @@ test "committed PNG fixtures: file hashes match and decode to the recorded RGBA"
                 mut_ew = 256u64; mut_eh = 256u64
             } else if comp == "gable" {
                 mut_ew = 512u64; mut_eh = 256u64
-            } else if comp == "wall_normal" {
+            } else if comp == "wall_normal" || comp == "orm" || comp == "detail" {
                 mut_ew = 512u64; mut_eh = 512u64
+            } else if comp == "storefront_orm" {
+                mut_ew = 256u64; mut_eh = 128u64
+            } else if comp == "roof_orm" {
+                mut_ew = 256u64; mut_eh = 256u64
             } else if comp == "sign" {
                 mut_ew = 256u64; mut_eh = 64u64
+            } else if comp == "plaque" {
+                mut_ew = 72u64; mut_eh = 24u64
             }
             assert img.w == mut_ew && img.h == mut_eh
             if comp == "sign" {
                 // sign panel fixture matches sign_panel_png(style, 0) bytes
                 let sp = sign_panel_png(style - 1000u64, 0u64)
                 assert t_sha_hex(img.rgba) == t_sha_hex(sp) || t_sha_hex(png.decode(sp)? .rgba) == t_sha_hex(img.rgba)
+            } else if comp == "plaque" {
+                // clean NO. N plaque fixture matches address_plaque_texture(style, 0)
+                assert t_sha_hex(img.rgba) == t_sha_hex(address_plaque_texture(style - 1000u64, 0u64).rgba)
+            } else if comp == "detail" {
+                // detail tile is per style (variant 0 row in png_hashes.tsv)
+                assert t_sha_hex(img.rgba) == t_sha_hex(detail_normal_texture(style).rgba)
             } else {
                 // compare decoded RGBA against hashes.tsv row (roof compares to style 0)
                 let hs = if style > 1000u64 { 0u64 } else { style }
@@ -2269,7 +2302,7 @@ test "emissive probes: room runs 2-4, cool share 25-35%, dim cool, blinds, clipp
         let s = 0u64
         while s < STYLE_COUNT {
             let f = lines.lines()[s + 1u64].split("\t")
-            assert f.len() == 21u64
+            assert f.len() == 22u64
             assert parse_u64(f[0]) == s && parse_u64(f[1]) == 99u64
             let lit = parse_u64(f[2])
             let runs = parse_u64(f[3])
@@ -3078,8 +3111,8 @@ test "plinth slab uses concrete SLOT_PLINTH, not the bright trim tint (v0.3.1)" 
     }
 }
 
-test "default_variant_wear ships one baked variant/wear per style; version 0.4.1" {
-    assert version() == "0.4.1"
+test "default_variant_wear ships one baked variant/wear per style; version 0.5.0" {
+    assert version() == "0.5.0"
     assert default_variant_wear(STYLE_BRICK) == (0u64, WEAR_CLEAN)
     assert default_variant_wear(STYLE_RENDER) == (1u64, WEAR_WEATHERED)
     assert default_variant_wear(STYLE_GLASS) == (0u64, WEAR_CLEAN)
@@ -3092,7 +3125,7 @@ test "default_variant_wear ships one baked variant/wear per style; version 0.4.1
         assert v < VARIANTS && w <= WEAR_WEATHERED
         let ts = facade_texture_set_wear(s, v, w)
         assert ts.style == s && ts.variant == v && ts.wear == w
-        assert ts.sizes.total_bytes == texture_bytes_per_style()
+        assert ts.sizes.total_bytes == texset_bytes_per_style()
         let g = gable_texture(s, v)
         assert g.rgba.len() == 524288u64
         s += 1u64
@@ -4407,5 +4440,451 @@ test "roof luma bands: warehouse galvanised roof calm with subtle seams" {
             j += 1u64
         }
         assert mut_rmax - mut_rmin <= 300.0
+    }
+}
+
+// ---------------------------------------------------------------- v0.5.0 tests
+
+test "ORM maps: 512²/256² per style x variant, channel bands per group, determinism, PNG roundtrip" {
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let panes = glass_panes(s)
+        let v = 0u64
+        while v < VARIANTS {
+            let t = orm_texture(s, v)
+            assert t.w == 512u64 && t.h == 512u64 && t.rgba.len() == 1048576u64
+            let h0 = t_sha_hex(t.rgba)
+            assert h0 == t_sha_hex(orm_texture(s, v).rgba)
+            assert h0 != t_sha_hex(orm_texture(s, (v + 1u64) % VARIANTS).rgba)
+            let mut_pane_n = 0u64
+            let mut_face_n = 0u64
+            let mut_ao_sum = 0.0
+            let mut_rough_sum = 0.0
+            let y = 0u64
+            while y < 512u64 {
+                let x = 0u64
+                while x < 512u64 {
+                    let p = rgba_at(t, x, y)
+                    assert p[3] == 255u8
+                    let ao = p[0].to_f64() / 255.0
+                    let ro = p[1].to_f64() / 255.0
+                    let me = p[2].to_f64() / 255.0
+                    let cx = (x % 128u64).to_i64()
+                    let cy = (y % 128u64).to_i64()
+                    let mut_in = false
+                    let k = 0u64
+                    while k < panes.n {
+                        let g = panes.r[k]
+                        if cx >= g.x0 && cx < g.x1 && cy >= g.y0 && cy < g.y1 { mut_in = true }
+                        k += 1u64
+                    }
+                    if mut_in {
+                        mut_pane_n += 1u64
+                        if s == STYLE_GLASS {
+                            // glass tower upper panes: glossy metal-ish glass, AO 1
+                            assert ro >= 0.058 && ro <= 0.162
+                            assert me >= 0.498 && me <= 0.702
+                            assert ao >= 0.995
+                        } else {
+                            assert ro >= 0.048 && ro <= 0.120
+                            assert me >= 0.348 && me <= 0.502
+                            assert ao >= 0.855 && ao <= 1.0
+                        }
+                    } else {
+                        mut_face_n += 1u64
+                        mut_ao_sum += ao
+                        mut_rough_sum += ro
+                        if s == STYLE_GLASS {
+                            // mullions / spandrels / frames: rougher metal frames
+                            assert ro >= 0.28 && ro <= 0.60
+                            assert me >= 0.25 && me <= 0.55
+                        } else {
+                            // masonry / cladding: dielectric, AO in joints/reveals
+                            // (1/255 tolerance on quantized clamp bounds)
+                            assert ao >= 0.60 && ao <= 1.0
+                            assert ro >= 0.617 && ro <= 0.865
+                            assert me == 0.0
+                        }
+                    }
+                    x += 1u64
+                }
+                y += 1u64
+            }
+            assert mut_pane_n > 0u64 && mut_face_n > 0u64
+            if s != STYLE_GLASS {
+                let face_ao = mut_ao_sum / mut_face_n.to_f64()
+                let face_ro = mut_rough_sum / mut_face_n.to_f64()
+                assert face_ao >= 0.77 && face_ao <= 0.95
+                assert face_ro >= 0.63 && face_ro <= 0.86
+            }
+            // storefront ORM: glass strip glossy metal, frames rougher
+            let st = storefront_orm_texture(s, v)
+            assert st.w == 256u64 && st.h == 128u64 && st.rgba.len() == 131072u64
+            let mut_gl = 0u64
+            let mut_sn = 0u64
+            let j = 0u64
+            while j < st.w * st.h {
+                let at = j * 4u64
+                let ao = st.rgba[at].to_f64() / 255.0
+                let ro = st.rgba[at + 1u64].to_f64() / 255.0
+                let me = st.rgba[at + 2u64].to_f64() / 255.0
+                assert st.rgba[at + 3u64] == 255u8
+                if ro <= 0.125 && ao > 0.99 {
+                    mut_gl += 1u64
+                    assert ro >= 0.048 && ro <= 0.122
+                    assert me >= 0.398 && me <= 0.602
+                } else {
+                    mut_sn += 1u64
+                    assert ro >= 0.24 && ro <= 0.95
+                }
+                j += 1u64
+            }
+            assert mut_gl > 200u64 && mut_sn > 200u64
+            // roof ORM: matte roof (standing-seam steel for warehouse)
+            let rt = roof_orm_texture(s, v)
+            assert rt.w == 256u64 && rt.h == 256u64 && rt.rgba.len() == 262144u64
+            let k3 = 0u64
+            while k3 < rt.w * rt.h {
+                let at = k3 * 4u64
+                let ao = rt.rgba[at].to_f64() / 255.0
+                let ro = rt.rgba[at + 1u64].to_f64() / 255.0
+                let me = rt.rgba[at + 2u64].to_f64() / 255.0
+                assert rt.rgba[at + 3u64] == 255u8
+                assert ao >= 0.76 && ao <= 1.0
+                assert ro >= 0.80 && ro <= 0.92
+                if s == STYLE_WAREHOUSE {
+                    assert me >= 0.278 && me <= 0.382
+                } else {
+                    assert me == 0.0
+                }
+                k3 += 1u64
+            }
+            v += 1u64
+        }
+        // PNG wrappers round-trip via decode
+        let op = orm_png(s, 0u64)
+        assert t_sha_hex(png.decode(op)? .rgba) == t_sha_hex(orm_texture(s, 0u64).rgba)
+        let sop = storefront_orm_png(s, 0u64)
+        assert t_sha_hex(png.decode(sop)? .rgba) == t_sha_hex(storefront_orm_texture(s, 0u64).rgba)
+        let rop = roof_orm_png(s, 0u64)
+        assert t_sha_hex(png.decode(rop)? .rgba) == t_sha_hex(roof_orm_texture(s, 0u64).rgba)
+        s += 1u64
+    }
+    // TexSet carries the same bytes (v0.5.0)
+    let ts = facade_texture_set_wear(STYLE_GLASS, 1u64, WEAR_CLEAN)
+    assert t_sha_hex(ts.orm.rgba) == t_sha_hex(orm_texture(STYLE_GLASS, 1u64).rgba)
+    assert t_sha_hex(ts.storefront_orm.rgba) == t_sha_hex(storefront_orm_texture(STYLE_GLASS, 1u64).rgba)
+    assert t_sha_hex(ts.roof_orm.rgba) == t_sha_hex(roof_orm_texture(STYLE_GLASS, 1u64).rgba)
+}
+
+test "ORM stats fixture agrees with regenerated ranges; reflection probe: glass tower strongest" {
+    provide { std.sys.Host } {
+        let lines = load_text("orm_stats.tsv")?
+        assert lines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS
+        for i in 1..lines.lines().len() {
+            let f = lines.lines()[i].split("\t")
+            assert f.len() == 23u64
+            let s = parse_u64(f[0])
+            assert parse_u64(f[1]) == ((i - 1u64) % VARIANTS)
+            let rr_min = parse_f64(f[18])
+            let rr_max = parse_f64(f[19])
+            assert rr_min >= 0.80 && rr_max <= 0.925
+            assert parse_f64(f[6]) <= 0.865
+            assert parse_f64(f[7]) == 0.0
+            assert parse_f64(f[13]) >= 0.048 && parse_f64(f[13]) <= 0.122
+            assert parse_f64(f[14]) >= 0.048 && parse_f64(f[14]) <= 0.122
+            assert parse_f64(f[15]) >= 0.398 && parse_f64(f[15]) <= 0.602
+            assert parse_f64(f[16]) >= 0.398 && parse_f64(f[16]) <= 0.602
+            assert parse_f64(f[17]) >= 0.998
+            assert parse_f64(f[20]) >= 0.84 && parse_f64(f[20]) <= 0.92
+            if s == STYLE_GLASS {
+                assert parse_f64(f[8]) >= 0.058 && parse_f64(f[9]) <= 0.162
+                assert parse_f64(f[10]) >= 0.498 && parse_f64(f[11]) <= 0.702
+                assert parse_f64(f[12]) >= 0.995
+            } else {
+                assert parse_f64(f[2]) >= 0.77 && parse_f64(f[2]) <= 0.95
+                assert parse_f64(f[3]) >= 0.60 && parse_f64(f[3]) <= 0.70
+                assert parse_f64(f[4]) >= 0.63 && parse_f64(f[4]) <= 0.86
+                assert parse_f64(f[5]) >= 0.617
+                assert parse_f64(f[8]) >= 0.048 && parse_f64(f[9]) <= 0.122
+                assert parse_f64(f[12]) >= 0.855
+            }
+            if s == STYLE_WAREHOUSE {
+                assert parse_f64(f[21]) >= 0.278 && parse_f64(f[21]) <= 0.382
+            } else {
+                assert parse_f64(f[21]) == 0.0
+            }
+        }
+        let rlines = load_text("orm_reflection.tsv")?
+        assert rlines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS
+        let mut_glass_refl = 0.0
+        let mut_min_other = 1.0
+        for j in 1..rlines.lines().len() {
+            let g = rlines.lines()[j].split("\t")
+            assert g.len() == 8u64
+            let s = parse_u64(g[0])
+            let pm = parse_f64(g[2])
+            let pr = parse_f64(g[3])
+            let er = parse_f64(g[4])
+            assert approx(er, pm * (1.0 - pr), 0.002)
+            if s == STYLE_GLASS {
+                assert parse_bool(g[7])
+                if er > mut_glass_refl { mut_glass_refl = er }
+            } else {
+                assert !parse_bool(g[7])
+                assert parse_f64(g[6]) == 0.0
+                // warehouse has metal-cladding bands (mean ~0.67); masonry walls 0.74-0.84
+                if s == STYLE_WAREHOUSE {
+                    assert parse_f64(g[5]) >= 0.60 && parse_f64(g[5]) <= 0.84
+                } else {
+                    assert parse_f64(g[5]) >= 0.70 && parse_f64(g[5]) <= 0.84
+                }
+                if er < mut_min_other { mut_min_other = er }
+            }
+        }
+        assert mut_glass_refl > mut_min_other
+        assert mut_glass_refl > 0.45
+        // probe recompute agrees with fixture for glass tower
+        let p = orm_reflection_probe(STYLE_GLASS, 0u64)
+        let f0 = rlines.lines()[1 + STYLE_GLASS * VARIANTS].split("\t")
+        assert approx(p.expected_reflect, parse_f64(f0[4]), 0.002)
+        assert p.glass_tower
+    }
+}
+
+test "detail normal tiles: 512² 2.4 m brick relief, unit normals, tileable seam, energy per metre" {
+    provide { std.sys.Host } {
+        let lines = load_text("detail_normal.tsv")?
+        assert lines.lines().len() == 1u64 + STYLE_COUNT
+        let s = 0u64
+        while s < STYLE_COUNT {
+            let t = detail_normal_texture(s)
+            assert t.w == 512u64 && t.h == 512u64 && t.rgba.len() == 1048576u64
+            let h0 = t_sha_hex(t.rgba)
+            assert h0 == t_sha_hex(detail_normal_texture(s).rgba)
+            assert h0 != t_sha_hex(detail_normal_texture((s + 1u64) % STYLE_COUNT).rgba)
+            let f = lines.lines()[s + 1u64].split("\t")
+            assert f.len() == 14u64
+            assert parse_u64(f[1]) == 512u64 && parse_u64(f[2]) == 512u64
+            assert approx(parse_f64(f[3]), 2.4, 1.0e-9)
+            assert approx(parse_f64(f[4]), 213.3333, 0.01)
+            assert parse_f64(f[5]) > 0.0 || s == STYLE_GRID
+            assert parse_f64(f[7]) > 0.88
+            // tileable seam: wrapped column diff <= worst interior joint column
+            assert parse_f64(f[10]) <= parse_f64(f[11]) * 1.05
+            // detail relief energy per metre beats the 12 m wall normal map
+            // on the brick relief tile (KI-27 fix)
+            if s == STYLE_BRICK {
+                let per_m = parse_f64(f[8]) / parse_f64(f[3])
+                let wall_per_m = parse_f64(f[12]) / 12.0
+                assert per_m > wall_per_m * 2.0
+                assert parse_f64(f[8]) > 0.20
+            }
+            if s == STYLE_CIVIC || s == STYLE_WAREHOUSE {
+                assert parse_f64(f[8]) > 0.04
+            }
+            // unit-length normals sampled densely
+            let y = 0u64
+            while y < 512u64 {
+                let x = 0u64
+                while x < 512u64 {
+                    let p = rgba_at(t, x, y)
+                    assert p[3] == 255u8
+                    let nx = (p[0].to_f64() / 255.0) * 2.0 - 1.0
+                    let ny = (p[1].to_f64() / 255.0) * 2.0 - 1.0
+                    let nz = (p[2].to_f64() / 255.0) * 2.0 - 1.0
+                    let len = std.f64.sqrt(nx * nx + ny * ny + nz * nz)
+                    assert len > 0.97 && len < 1.03
+                    assert nz > 0.05
+                    x += 3u64
+                }
+                y += 3u64
+            }
+            // PNG roundtrip
+            assert t_sha_hex(png.decode(detail_png(s))? .rgba) == h0
+            s += 1u64
+        }
+        // brick relief energy fixture hash matches
+        let fb = lines.lines()[1].split("\t")
+        assert fb[13] == t_sha_hex(detail_normal_texture(STYLE_BRICK).rgba)
+    }
+}
+
+test "storefront daylight glass sheen: cool monotonic gradient, no flat cream, fixture agreement" {
+    provide { std.sys.Host } {
+        let lines = load_text("storefront_glass.tsv")?
+        assert lines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS
+        let s = 0u64
+        while s < STYLE_COUNT {
+            let v = 0u64
+            while v < VARIANTS {
+                let f = lines.lines()[1 + s * VARIANTS + v].split("\t")
+                assert f.len() == 10u64
+                assert parse_u64(f[0]) == s && parse_u64(f[1]) == v
+                let top = parse_f64(f[2])
+                let hor = parse_f64(f[3])
+                let bot = parse_f64(f[4])
+                let row = parse_u64(f[5])
+                let mono = parse_bool(f[6])
+                let cool = parse_f64(f[7])
+                let maxl = parse_f64(f[8])
+                assert parse_bool(f[9])
+                assert mono
+                assert hor > top + 8.0 && hor > bot + 8.0
+                assert top < 130.0 && bot < 110.0
+                assert cool >= 1.05
+                assert maxl <= 198.0
+                assert row > 0u64
+                v += 1u64
+            }
+            let p = storefront_glass_probe(s, 0u64)
+            let f0 = lines.lines()[1 + s * VARIANTS].split("\t")
+            assert approx(p.horizon_luma, parse_f64(f0[3]), 0.05)
+            assert p.ok && p.monotonic
+            s += 1u64
+        }
+        // brick bay 2 glass stays in the dark cool daylight band
+        let tb = facade_storefront_texture(STYLE_BRICK, 0u64)
+        let p1 = rgba_at(tb, 142u64, 52u64)
+        let p2 = rgba_at(tb, 142u64, 98u64)
+        let l1 = p1[0].to_u64() + p1[1].to_u64() + p1[2].to_u64()
+        let l2 = p2[0].to_u64() + p2[1].to_u64() + p2[2].to_u64()
+        assert l1 > l2 && p1[2] > p1[0] && p2[2] > p2[0]
+    }
+}
+
+test "lights v0.5.0: deeper within-room luma std than v0.4.1, clip 0, storefront pane structure" {
+    provide { std.sys.Host } {
+        // v0.4.1 variant-0 baselines measured on committed lights fixtures
+        let old: [f64; 6] = [24.02, 22.54, 19.74, 20.18, 21.92, 24.70]
+        let lines = load_text("emissive_probes.tsv")?
+        let s = 0u64
+        while s < STYLE_COUNT {
+            let f = lines.lines()[s + 1u64].split("\t")
+            let rstd = parse_f64(f[21])
+            assert rstd >= 19.5
+            let clip = parse_f64(f[17])
+            let maxr = parse_u64(f[18])
+            assert clip <= 0.015
+            assert maxr <= 250u64 && maxr >= 200u64
+            // variant 0 direct probe beats the v0.4.1 variant-0 baseline
+            let v0 = room_luma_std_probe(facade_wall_lights(s, 0u64), s)
+            assert v0 > old[s]
+            s += 1u64
+        }
+        // storefront emissive structure (shelves / counter / lamps)
+        let sl = load_text("storefront_stats.tsv")?
+        let s2 = 0u64
+        while s2 < STYLE_COUNT {
+            let f = sl.lines()[1 + s2 * (VARIANTS + 1u64) + VARIANTS].split("\t")
+            assert f.len() == 11u64
+            let pstd = parse_f64(f[10])
+            assert pstd >= 32.0
+            let clipf = parse_f64(f[4])
+            let maxr = parse_u64(f[9])
+            assert clipf <= 0.015
+            assert maxr <= 250u64 && maxr >= 220u64
+            let wf = parse_f64(f[5])
+            assert wf >= 0.70
+            let v0 = storefront_light_std_probe(facade_storefront_lights(s2, 0u64))
+            assert v0 >= 30.0
+            s2 += 1u64
+        }
+    }
+}
+
+test "roof-unit polish: tank legs grounded with lid apex, louver lid overhang, chiller pipe run" {
+    // find a seed whose unit mask selects louver + tank
+    let mut_seed = 1u64
+    let mut_found = false
+    while mut_seed < 400u64 && !mut_found {
+        let m = roof_unit_kinds(mut_seed)
+        if (m & 3u64) == 3u64 { mut_found = true } else { mut_seed += 1u64 }
+    }
+    assert mut_found
+    let h = 12.0
+    let cm = city_mesh_new()
+    let _ = add_building(mut cm, BuildingSpec { x: 0.0, z: 0.0, w: 12.0, d: 10.0, h: h, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: mut_seed, pitched: false, balconies: false, awning: false })
+    let m = cm.extras[SLOT_METAL]
+    let sl = cm.extras[SLOT_SLATE]
+    let mut_ground = false
+    let mut_lid = false
+    let mut_louver_lid = false
+    let i = 0u64
+    while i < m.positions.len() / 3u64 {
+        let y = m.positions[i * 3u64 + 1u64].to_f64()
+        if approx(y, h, 0.002) { mut_ground = true }
+        if approx(y, h + 2.26, 0.002) { mut_lid = true }
+        i += 1u64
+    }
+    let i2 = 0u64
+    while i2 < sl.positions.len() / 3u64 {
+        let y = sl.positions[i2 * 3u64 + 1u64].to_f64()
+        if approx(y, h + 1.08, 0.002) { mut_louver_lid = true }
+        i2 += 1u64
+    }
+    assert mut_ground
+    assert mut_lid
+    assert mut_louver_lid
+}
+
+test "address plaque: clean NO. N glyphs, 1..9 from seed, legible panel, PNG roundtrip" {
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let t = address_plaque_texture(s, 0u64)
+        assert t.w == 72u64 && t.h == 24u64 && t.rgba.len() == 72u64 * 24u64 * 4u64
+        assert t_sha_hex(t.rgba) == t_sha_hex(address_plaque_texture(s, 0u64).rgba)
+        // count high-contrast ink pixels vs panel background; glyphs cover a
+        // readable fraction of the inner panel and never clip the frame
+        let mut_ink = 0u64
+        let mut_bg = 0u64
+        let mut_sum_l = 0u64
+        let y = 0u64
+        while y < 24u64 {
+            let x = 0u64
+            while x < 72u64 {
+                let p = rgba_at(t, x, y)
+                let l = p[0].to_u64() + p[1].to_u64() + p[2].to_u64()
+                if x > 2u64 && x < 69u64 && y > 2u64 && y < 21u64 {
+                    mut_sum_l += l
+                    mut_ink += 1u64
+                } else {
+                    mut_bg += 1u64
+                }
+                x += 1u64
+            }
+            y += 1u64
+        }
+        assert mut_ink > 0u64 && mut_bg > 0u64
+        // ink pixels (glyphs) exist inside the inner panel: count pixels
+        // brighter than the interior mean by a clear margin
+        let mean_l = mut_sum_l.to_f64() / mut_ink.to_f64()
+        let mut_hi = 0u64
+        let mut_lo = 0u64
+        let y2 = 0u64
+        while y2 < 24u64 {
+            let x2 = 0u64
+            while x2 < 72u64 {
+                let p = rgba_at(t, x2, y2)
+                let l = (p[0].to_u64() + p[1].to_u64() + p[2].to_u64()).to_f64()
+                if x2 > 3u64 && x2 < 68u64 && y2 > 3u64 && y2 < 20u64 {
+                    if l > mean_l + 40.0 { mut_hi += 1u64 }
+                    if l + 40.0 < mean_l { mut_lo += 1u64 }
+                }
+                x2 += 1u64
+            }
+            y2 += 1u64
+        }
+        assert mut_hi > 20u64 || mut_lo > 20u64
+        // PNG roundtrip
+        assert t_sha_hex(png.decode(address_plaque_png(s, 0u64))? .rgba) == t_sha_hex(t.rgba)
+        s += 1u64
+    }
+    let k = 0u64
+    while k < 64u64 {
+        let n = address_plaque_number(k * 7919u64 + 13u64)
+        assert n >= 1u64 && n <= 9u64
+        assert n == address_plaque_number(k * 7919u64 + 13u64)
+        k += 1u64
     }
 }

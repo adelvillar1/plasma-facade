@@ -53,10 +53,11 @@ priv fn draw_sign_glow(mut t: TexRgba, x0: i64, style: u64, seed: u64, bay: u64,
 
 // ---------------------------------------------------------------- shop interiors (albedo)
 
-/// Daylight storefront glass behind a display window (v0.4.0): sky-gradient
-/// reflection (cool upper sky -> lighter horizon band -> darker street
-/// reflection), diagonal sky sheen bands, and faint interior hints (shelves,
-/// counter, register, pendant lights) so panes never read as dead black.
+/// Daylight storefront glass behind a display window (v0.5.0 sheen polish):
+/// darker, cooler base glazing so the coherent sky-gradient reflection reads
+/// (deep cool-sky top -> bright cool horizon band -> dark street base), two
+/// stronger diagonal sky sheen bands, and faint interior hints (shelves,
+/// counter, register, pendant lights) kept well below the reflection luma.
 priv fn shop_interior(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, seed: u64, warm: bool) -> () {
     let h = y1 - y0
     let w = x1 - x0
@@ -64,21 +65,21 @@ priv fn shop_interior(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, seed: 
     let h1 = hash_unit(seed + 3u64, 1u64, 0x5C1u64)
     let h2 = hash_unit(seed + 7u64, 2u64, 0x5C3u64)
     let h3 = hash_unit(seed + 11u64, 3u64, 0x5C7u64)
-    // three-stop sky reflection: cool top, brighter horizon glow, street dark
-    let horizon = y0 + (h * (44i64 + (h1 * 16.0).to_i64())) / 100i64
-    let topc = rgb_u8(60.0 + 22.0 * h2, 86.0 + 24.0 * h2, 110.0 + 24.0 * h2)
-    let midc = rgb_u8(120.0 + 20.0 * h3, 142.0 + 16.0 * h3, 158.0 + 14.0 * h3)
-    let botc = rgb_u8(34.0 + 10.0 * h2, 46.0 + 12.0 * h2, 60.0 + 14.0 * h2)
+    // three-stop sky reflection: cool deep-sky top, brighter horizon glow, dark street base
+    let horizon = y0 + (h * (42i64 + (h1 * 14.0).to_i64())) / 100i64
+    let topc = rgb_u8(34.0 + 14.0 * h2, 56.0 + 16.0 * h2, 84.0 + 20.0 * h2)
+    let midc = rgb_u8(104.0 + 20.0 * h3, 132.0 + 16.0 * h3, 158.0 + 14.0 * h3)
+    let botc = rgb_u8(20.0 + 8.0 * h2, 31.0 + 10.0 * h2, 46.0 + 12.0 * h2)
     fill_glass_v(mut t, x0, y0, x1, horizon, topc, midc)
-    fill_glass_v(mut t, x0, horizon, x1, y1, botc, [28u8, 38u8, 50u8])
-    // horizon glow band (soft, 2 rows blended either side)
-    blend_rect(mut t, x0, horizon - 2i64, x1, horizon + 2i64, [196u8, 208u8, 214u8], 0.30)
-    blend_rect(mut t, x0, horizon - 1i64, x1, horizon + 1i64, [214u8, 222u8, 226u8], 0.22)
-    // diagonal sky sheen bands (window glazing reflection)
-    let per = 78i64 + (h1 * 26.0).to_i64()
+    fill_glass_v(mut t, x0, horizon, x1, y1, botc, [18u8, 28u8, 42u8])
+    // horizon glow band (cool sky reflection, soft 2-3 row blend)
+    blend_rect(mut t, x0, horizon - 2i64, x1, horizon + 2i64, [176u8, 198u8, 222u8], 0.34)
+    blend_rect(mut t, x0, horizon - 1i64, x1, horizon + 1i64, [204u8, 220u8, 236u8], 0.26)
+    // diagonal sky sheen bands (coherent glazing reflection)
+    let per = 72i64 + (h1 * 26.0).to_i64()
     let ph = (h2 * 80.0).to_i64()
-    reflection_band(mut t, x0, y0, x1, y1, per, 13i64, ph, 26.0 + 10.0 * h3)
-    reflection_band(mut t, x0, y0, x1, y1, per + 34i64, 7i64, ph + 40i64, 16.0)
+    reflection_band(mut t, x0, y0, x1, y1, per, 14i64, ph, 34.0 + 12.0 * h3)
+    reflection_band(mut t, x0, y0, x1, y1, per + 34i64, 7i64, ph + 40i64, 20.0)
     // faint interior hints (shelves / counter / pendant lamps) below mid-glass
     let iy0 = y0 + (h * 46i64) / 100i64
     if h2 < 0.48 {
@@ -87,13 +88,13 @@ priv fn shop_interior(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, seed: 
         let ri = 0i64
         while ri < rows {
             let sy = iy0 + ((y1 - iy0) * ri) / rows
-            blend_rect(mut t, x0 + 2i64, sy, x1 - 2i64, sy + 2i64, [26u8, 30u8, 36u8], 0.42)
+            blend_rect(mut t, x0 + 2i64, sy, x1 - 2i64, sy + 2i64, [14u8, 18u8, 24u8], 0.42)
             let bx = x0 + 3i64
             while bx < x1 - 5i64 {
                 let bh = hash_unit((bx + bx).to_u64(), (sy + sy).to_u64(), seed + 29u64)
                 if bh > 0.35 {
                     let bh2 = 3i64 + (bh * 5.0).to_i64()
-                    blend_rect(mut t, bx, sy - bh2, bx + 4i64, sy, [30u8, 34u8, 40u8], 0.34)
+                    blend_rect(mut t, bx, sy - bh2, bx + 4i64, sy, [16u8, 20u8, 26u8], 0.34)
                 }
                 bx += 6i64
             }
@@ -102,22 +103,22 @@ priv fn shop_interior(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, seed: 
     } else if h2 < 0.80 {
         // reception counter + register + pendant lamps
         let cy = y1 - (h * 24i64) / 100i64
-        blend_rect(mut t, x0 + 2i64, cy, x1 - 2i64, y1, [24u8, 28u8, 34u8], 0.44)
-        blend_rect(mut t, x0 + (w * 30i64) / 100i64, cy - 8i64, x0 + (w * 54i64) / 100i64, cy, [30u8, 33i64.to_u8(), 40u8], 0.40)
+        blend_rect(mut t, x0 + 2i64, cy, x1 - 2i64, y1, [14u8, 18u8, 24u8], 0.44)
+        blend_rect(mut t, x0 + (w * 30i64) / 100i64, cy - 8i64, x0 + (w * 54i64) / 100i64, cy, [18u8, 22u8, 28u8], 0.40)
         if warm {
             blend_rect(mut t, x0 + w / 2i64 - 2i64, y0 + 3i64, x0 + w / 2i64 + 2i64, y0 + 5i64, [236u8, 208u8, 150u8], 0.50)
         }
     } else {
-        // display plinths / posters with soft warm accents
+        // display plinths / posters with soft cool accents
         let px = x0 + (w * 64i64) / 100i64
-        blend_rect(mut t, x0 + w / 5i64, iy0, x0 + w / 5i64 + w / 4i64, y1 - 2i64, [30u8, 33u8, 38u8], 0.36)
-        blend_rect(mut t, px, iy0 + 2i64, px + w / 5i64, iy0 + h / 3i64, [40u8, 44u8, 50u8], 0.34)
-        blend_rect(mut t, px + 2i64, iy0 + 4i64, px + w / 5i64 - 2i64, iy0 + h / 3i64 - 2i64, [52u8, 56u8, 62u8], 0.30)
+        blend_rect(mut t, x0 + w / 5i64, iy0, x0 + w / 5i64 + w / 4i64, y1 - 2i64, [16u8, 20u8, 26u8], 0.36)
+        blend_rect(mut t, px, iy0 + 2i64, px + w / 5i64, iy0 + h / 3i64, [24u8, 30u8, 38u8], 0.34)
+        blend_rect(mut t, px + 2i64, iy0 + 4i64, px + w / 5i64 - 2i64, iy0 + h / 3i64 - 2i64, [34u8, 40u8, 48u8], 0.30)
     }
     // reveal edge darkening + street-level lower falloff
     mul_rect(mut t, x0, y0, x1, y0 + 1i64, 0.70)
     mul_rect(mut t, x0, y0, x0 + 1i64, y1, 0.78)
-    blend_rect(mut t, x0, y1 - h / 6i64, x1, y1, [16u8, 22u8, 30u8], 0.28)
+    blend_rect(mut t, x0, y1 - h / 6i64, x1, y1, [14u8, 22u8, 32u8], 0.24)
 }
 
 // ---------------------------------------------------------------- storefront albedo
@@ -390,19 +391,101 @@ pub fn facade_storefront_texture(style: u64, variant: u64) -> TexRgba {
 
 // ---------------------------------------------------------------- storefront lights
 
-/// Fills a lit glass rectangle with a top-bright gradient and optional
-/// interior silhouette band (`silhouette` 0..1 darkens the bottom).
+/// Fills a lit glass rectangle with a top-bright gradient and structured
+/// interior silhouettes (v0.5.0): ceiling light strip + under-glow, 1–2 warm
+/// pendant lamp cores with halos, shelf rows with stock blocks, a counter
+/// silhouette with a register bump, corner vignette — so the app's per-pane
+/// emissive mask has warm interior structure to modulate at night.
 priv fn light_pane(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, kind: u64, level: f64, silhouette: bool) -> () {
     let lv = clamp01(level)
-    fill_glass_v(mut t, x0, y0, x1, y1, lit_colour(kind, lv), lit_colour(kind, lv * 0.80))
-    // ceiling light strip
-    add_rect(mut t, x0 + 1i64, y0 + 1i64, x1 - 1i64, y0 + 4i64, 16.0)
-    if silhouette {
-        let h = y1 - y0
-        mul_rect(mut t, x0, y1 - h / 4i64, x1, y1, 0.55)
-        mul_rect(mut t, x0, y0 + h / 3i64, x1, y0 + h / 3i64 + 2i64, 0.72)
+    fill_glass_v(mut t, x0, y0, x1, y1, lit_colour(kind, lv), lit_colour(kind, lv * 0.74))
+    let w = x1 - x0
+    let h = y1 - y0
+    // ceiling light strip + soft under-glow
+    add_rect(mut t, x0 + 1i64, y0 + 1i64, x1 - 1i64, y0 + 4i64, 16.0 + 6.0 * lv)
+    add_rect(mut t, x0 + 2i64, y0 + 4i64, x1 - 2i64, y0 + 5i64, 5.0)
+    if silhouette && w >= 10i64 && h >= 14i64 {
+        let hseed = hash_unit(x0.to_u64() + 17u64, y0.to_u64() + 5u64, 0x5B0Eu64)
+        let npl = if hseed < 0.5 { 2i64 } else { 1i64 }
+        let pi = 0i64
+        while pi < npl {
+            let px = x0 + w / 4i64 + pi * (w / 2i64)
+            let py = y0 + h / 5i64
+            let pc = lit_colour(kind, fmin(0.98, lv + 0.18))
+            fill_rect(mut t, px - 1i64, py - 1i64, px + 2i64, py + 2i64, pc)
+            blend_rect(mut t, px - 5i64, py - 5i64, px + 6i64, py + 6i64, lit_colour(kind, lv * 0.85), 0.18)
+            pi += 1i64
+        }
+        // shelf rows with varied stock silhouettes (upper-middle back wall)
+        let rows = if h >= 40i64 { 3i64 } else { 2i64 }
+        let iy0 = y0 + (h * 34i64) / 100i64
+        let iy1 = y0 + (h * 68i64) / 100i64
+        let ri = 0i64
+        while ri < rows {
+            let sy = iy0 + ((iy1 - iy0) * ri) / (if rows > 1i64 { rows - 1i64 } else { 1i64 })
+            mul_rect(mut t, x0 + 2i64, sy, x1 - 2i64, sy + 2i64, 0.58)
+            let bx = x0 + 3i64
+            while bx < x1 - 4i64 {
+                let bh = hash_unit((bx + 13i64).to_u64(), (sy + 7i64).to_u64(), 0x5A1Eu64)
+                if bh > 0.30 {
+                    let bhh = 3i64 + (bh * 5.0).to_i64()
+                    let bw2 = 2i64 + (bh * 3.0).to_i64()
+                    blend_rect(mut t, bx, sy - bhh, bx + bw2, sy, [16u8, 14u8, 12u8], 0.36)
+                    if bh > 0.78 {
+                        let tc = lit_colour(0, 0.55)
+                        blend_rect(mut t, bx, sy - bhh, bx + bw2, sy - bhh + 2i64, tc, 0.30)
+                    }
+                }
+                bx += 4i64 + (bh * 2.0).to_i64()
+            }
+            ri += 1i64
+        }
+        // counter silhouette at the bottom with register bump + body shadow
+        let cy = y1 - (h * 22i64) / 100i64
+        mul_rect(mut t, x0, cy, x1, y1, 0.52)
+        blend_rect(mut t, x0 + 1i64, cy, x1 - 1i64, cy + 2i64, [10u8, 8u8, 6u8], 0.42)
+        if w >= 18i64 {
+            let rx = x0 + (w * 56i64) / 100i64
+            let rw0 = w / 8i64
+            let rw = if rw0 < 4i64 { 4i64 } else { rw0 }
+            blend_rect(mut t, rx, cy - 5i64, rx + rw, cy, [12u8, 10u8, 8u8], 0.48)
+        }
+    } else {
+        mul_rect(mut t, x0, y1 - h / 4i64, x1, y1, 0.70)
+        mul_rect(mut t, x0, y0 + h / 3i64, x1, y0 + h / 3i64 + 2i64, 0.78)
     }
-    mul_rect(mut t, x0, y0, x1, y0 + 2i64, 0.6)
+    // corner vignette + reveal
+    mul_rect(mut t, x0, y0, x1, y0 + 2i64, 0.60)
+    mul_rect(mut t, x0, y0, x0 + 1i64, y1, 0.72)
+    mul_rect(mut t, x1 - 1i64, y0, x1, y1, 0.76)
+}
+
+/// Mean luma standard deviation over non-black pixels of a storefront
+/// emissive strip: measures interior structure (shelves / counter / lamps /
+/// silhouettes) available for the app's per-pane emissive mask.
+pub fn storefront_light_std_probe(lights: TexRgba) -> f64 {
+    let mut_s = 0.0
+    let mut_s2 = 0.0
+    let mut_n = 0u64
+    let n = lights.w * lights.h
+    let i = 0u64
+    while i < n {
+        let at = i * 4u64
+        let r = lights.rgba[at]
+        let g = lights.rgba[at + 1u64]
+        let b = lights.rgba[at + 2u64]
+        if r > 0u8 || g > 0u8 || b > 0u8 {
+            let l = r.to_f64() * 0.2126 + g.to_f64() * 0.7152 + b.to_f64() * 0.0722
+            mut_s += l
+            mut_s2 += l * l
+            mut_n += 1u64
+        }
+        i += 1u64
+    }
+    if mut_n == 0u64 { return 0.0 }
+    let mean = mut_s / mut_n.to_f64()
+    let var = fmax(mut_s2 / mut_n.to_f64() - mean * mean, 0.0)
+    std.f64.sqrt(var)
 }
 
 /// Draws one bay of the storefront emissive strip (moderate glow, no hot
@@ -452,7 +535,7 @@ pub fn draw_storefront_lights_bay_variant(mut t: TexRgba, style: u64, b: u64, se
                 light_pane(mut t, x0 + 47i64, 28i64, x0 + 58i64, 118i64, 1, 0.44 + 0.16 * h2, false)
             }
         } else if h < 0.84 {
-            let k = if h2 < 0.62 { 0u64 } else if h2 < 0.86 { 1u64 } else { 2u64 }
+            let k = if h2 < 0.78 { 0u64 } else if h2 < 0.92 { 1u64 } else { 2u64 }
             light_pane(mut t, x0 + 4i64, 28i64, x0 + 29i64, 118i64, k, 0.48 + 0.22 * h2, true)
             light_pane(mut t, x0 + 35i64, 28i64, x0 + 60i64, 118i64, k, 0.44 + 0.22 * h3, true)
         }
@@ -489,8 +572,8 @@ pub fn draw_storefront_lights_bay_variant(mut t: TexRgba, style: u64, b: u64, se
             let lh = hash_unit(b + 41u64, 3u64, seed + 7u64)
             if lh < 0.70 { fill_rect(mut t, x0 + 29i64, 16i64, x0 + 35i64, 21i64, lit_colour(0, 0.74 + 0.18 * lh)) }
         } else if h < (if form == 3u64 { 0.80 } else { 0.55 }) {
-            light_pane(mut t, x0 + 14i64, 44i64, x0 + 30i64, 72i64, 1, 0.42 + 0.18 * h2, false)
-            light_pane(mut t, x0 + 34i64, 44i64, x0 + 50i64, 72i64, 1, 0.42 + 0.18 * h2, false)
+            light_pane(mut t, x0 + 14i64, 44i64, x0 + 30i64, 72i64, 0, 0.40 + 0.16 * h2, true)
+            light_pane(mut t, x0 + 34i64, 44i64, x0 + 50i64, 72i64, 0, 0.40 + 0.16 * h2, true)
         }
     } else {
         // civic: warm interior + portal fanlight + lit sign lightbox
@@ -639,6 +722,102 @@ pub fn sign_light_mask_probe(style: u64, variant: u64, bay: u64) -> LitSignProbe
         recall: recall,
         max_channel: mut_maxc,
         ok: ok,
+    }
+}
+
+// ---------------------------------------------------------------- glass sheen probe (v0.5.0)
+
+/// Daylight storefront glass sheen probe for one style/variant on a non-door
+/// display bay: vertical luma bands (cool top -> horizon glow -> dark street
+/// base), whether the gradient is monotonic (brightest row interior), the
+/// blue/red cool ratio and the brightest row luma (no flat cream pane).
+@derive(Copy, Eq)
+pub struct StorefrontGlassProbe {
+    pub top_luma: f64
+    pub horizon_luma: f64
+    pub bottom_luma: f64
+    pub max_pane_luma: f64
+    pub max_row: u64
+    pub monotonic: bool
+    pub cool_ratio: f64
+    pub ok: bool
+}
+
+/// Computes `StorefrontGlassProbe` from `facade_storefront_texture(style,
+/// variant)` for a non-door glazed bay (warehouse: strip-window bay).
+pub fn storefront_glass_probe(style: u64, variant: u64) -> StorefrontGlassProbe {
+    let alb = facade_storefront_texture(style, variant)
+    let bay = if style == STYLE_WAREHOUSE {
+        let form = warehouse_form(variant)
+        if form == 0u64 { 3u64 } else if form == 1u64 { 0u64 } else if form == 2u64 { 1u64 } else { 0u64 }
+    } else { (door_bay_variant(style, variant) + 1u64) % 4u64 }
+    let xo0: i64 = if style == STYLE_GLASS { 6i64 } else if style == STYLE_CIVIC { 22i64 } else { 16i64 }
+    let xo1: i64 = if style == STYLE_GLASS { 28i64 } else if style == STYLE_CIVIC { 42i64 } else { 46i64 }
+    let ytop: i64 = if style == STYLE_GLASS { 30i64 } else if style == STYLE_CIVIC { 36i64 } else if style == STYLE_WAREHOUSE { 44i64 } else { 40i64 }
+    let ybot: i64 = if style == STYLE_GLASS { 114i64 } else if style == STYLE_CIVIC { 100i64 } else if style == STYLE_WAREHOUSE { 72i64 } else { 104i64 }
+    let bx = (bay * 64u64).to_i64()
+    let x0 = bx + xo0
+    let x1 = bx + xo1
+    let mut_max = -1.0
+    let mut_max_row = 0i64
+    let y = ytop
+    while y < ybot {
+        let mut_s = 0.0
+        let mut_c = 0u64
+        let x = x0
+        while x < x1 {
+            let p = rgba_at(alb, x.to_u64(), y.to_u64())
+            mut_s += (p[0].to_f64() + p[1].to_f64() + p[2].to_f64()) / 3.0
+            mut_c += 1u64
+            x += 1i64
+        }
+        let m = mut_s / mut_c.to_f64()
+        if m > mut_max { mut_max = m; mut_max_row = y }
+        y += 1i64
+    }
+    let mut_top = 0.0
+    let mut_bot = 0.0
+    let mut_r = 0.0
+    let mut_b = 0.0
+    let n = 6i64
+    let k = 0i64
+    while k < n {
+        let mut_st = 0.0
+        let mut_sb = 0.0
+        let mut_nt = 0u64
+        let mut_nb = 0u64
+        let x = x0
+        while x < x1 {
+            let pt = rgba_at(alb, x.to_u64(), (ytop + k).to_u64())
+            let pb = rgba_at(alb, x.to_u64(), (ybot - 1i64 - k).to_u64())
+            mut_st += (pt[0].to_f64() + pt[1].to_f64() + pt[2].to_f64()) / 3.0
+            mut_sb += (pb[0].to_f64() + pb[1].to_f64() + pb[2].to_f64()) / 3.0
+            mut_r += pt[0].to_f64() + pb[0].to_f64()
+            mut_b += pt[2].to_f64() + pb[2].to_f64()
+            mut_nt += 1u64
+            mut_nb += 1u64
+            x += 1i64
+        }
+        mut_top += mut_st / mut_nt.to_f64()
+        mut_bot += mut_sb / mut_nb.to_f64()
+        k += 1i64
+    }
+    let top_luma = mut_top / n.to_f64()
+    let bottom_luma = mut_bot / n.to_f64()
+    let cool_ratio = if mut_r > 0.0 { mut_b / mut_r } else { 1.0 }
+    let monotonic = mut_max_row > ytop + 1i64 && mut_max_row < ybot - 2i64
+        && (mut_max - top_luma) > 8.0 && (mut_max - bottom_luma) > 8.0
+    let ok = monotonic && top_luma < 130.0 && bottom_luma < 110.0
+        && mut_max <= 198.0 && cool_ratio >= 1.05
+    StorefrontGlassProbe {
+        top_luma: top_luma
+        horizon_luma: mut_max
+        bottom_luma: bottom_luma
+        max_pane_luma: mut_max
+        max_row: mut_max_row.to_u64()
+        monotonic: monotonic
+        cool_ratio: cool_ratio
+        ok: ok
     }
 }
 

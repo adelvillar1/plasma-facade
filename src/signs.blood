@@ -440,6 +440,32 @@ pub fn hanging_sign_png(style: u64, seed: u64) -> Vec<u8> {
     to_png(hanging_sign(style, seed))
 }
 
+// ---------------------------------------------------------------- address plaque (v0.5.0)
+
+/// Address plaque number for a building seed: 1..9 (single digit so the
+/// plaque reads `NO. N` = 4 glyphs; deterministic from the seed).
+pub fn address_plaque_number(seed: u64) -> u64 {
+    1u64 + (hash_u(seed, 0xA00Du64, 0x7107u64) % 9u64)
+}
+
+/// Clean address-plaque texture (72x24 RGBA8): the pixel-font `NO. N`
+/// (3–4 glyphs from the seed, scale 2) on a framed style-palette plaque
+/// with accent underline — a legible alternative to garbled tenant lettering
+/// for small wall plaques (v0.5.0; the library's own geometry adds no
+/// plaque mesh, see KI-28).
+pub fn address_plaque_texture(style: u64, seed: u64) -> TexRgba {
+    let t = tex_new(72u64, 24u64)
+    let n = address_plaque_number(seed)
+    let gstyle = sign_glyph_style(style, seed % VARIANTS)
+    draw_sign_panel_at(mut t, style, "NO. ${n}", gstyle, 0i64, 0i64, 72i64, 24i64, 2u64)
+    t
+}
+
+/// PNG bytes of `address_plaque_texture(style, seed)`.
+pub fn address_plaque_png(style: u64, seed: u64) -> Vec<u8> {
+    to_png(address_plaque_texture(style, seed))
+}
+
 // ---------------------------------------------------------------- probes
 
 /// Clearance probe for one storefront sign bay: resolved layout margins plus
