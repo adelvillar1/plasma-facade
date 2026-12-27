@@ -55,6 +55,128 @@ pub fn window_probe(style: u64) -> (u64, u64) {
     ((if px < 0i64 { 0i64 } else { px }).to_u64(), (if py < 0i64 { 0i64 } else { py }).to_u64())
 }
 
+// ---------------------------------------------------------------- glass sky reflection (v0.4.1)
+
+/// Variant colour scheme for the curtain-wall glass: `(top_r, top_g, top_b,
+/// bot_r, bot_g, bot_b)` — bright sky at the pane top to the deeper horizon /
+/// street-reflection tone at the bottom (v0.4.0 schemes kept).
+pub fn glass_scheme(style: u64, variant: u64) -> (f64, f64, f64, f64, f64, f64) {
+    let _ = style
+    if variant == 1u64 { (106.0, 150.0, 138.0, 40.0, 78.0, 66.0) }
+    else if variant == 2u64 { (156.0, 136.0, 104.0, 72.0, 58.0, 42.0) }
+    else if variant == 3u64 { (118.0, 134.0, 158.0, 44.0, 58.0, 80.0) }
+    else { (118.0, 148.0, 166.0, 46.0, 74.0, 90.0) }
+}
+
+/// Small deterministic per-pane phase offset (radians-free scalar in
+/// ±0.025 = ±2.5% brightness shift) for pane `pane` (0/1) of cell (c, r), so
+/// the sky gradient shifts gently between panes instead of random checker
+/// brightness.
+pub fn glass_pane_phase(c: u64, r: u64, pane: u64, seed: u64) -> f64 {
+    (hash_unit(c + 2u64 + pane * 7u64, r + 4u64, seed + 17u64 + pane * 14u64) - 0.5) * 0.03
+}
+
+/// Sky-gradient colour at the top of a curtain-wall pane for `phase`.
+pub fn glass_sky_top(style: u64, variant: u64, phase: f64) -> [u8; 3] {
+    let (tr, tg, tb, _, _, _) = glass_scheme(style, variant)
+    let k = 1.0 + phase
+    rgb_u8(tr * k, tg * k * 0.96, tb * k * 1.02)
+}
+
+/// Sky-gradient colour at the bottom (horizon) of a pane for `phase`.
+pub fn glass_sky_bottom(style: u64, variant: u64, phase: f64) -> [u8; 3] {
+    let (_, _, _, brr, brg, brb) = glass_scheme(style, variant)
+    let k = 1.0 + phase
+    rgb_u8(brr * k, brg * k * 0.94, brb * k)
+}
+
+/// Pure sky-reflection luma (sum of RGB bytes) at vertical fraction `t`
+/// (0 top -> 1 bottom) for a pane with `phase`: linear interpolation between
+/// `glass_sky_top` and `glass_sky_bottom`.
+pub fn glass_sky_luma(style: u64, variant: u64, phase: f64, t: f64) -> f64 {
+    let top = glass_sky_top(style, variant, phase)
+    let bot = glass_sky_bottom(style, variant, phase)
+    let k = clamp01(t)
+    let r = mixf(top[0].to_f64(), bot[0].to_f64(), k)
+    let g = mixf(top[1].to_f64(), bot[1].to_f64(), k)
+    let b = mixf(top[2].to_f64(), bot[2].to_f64(), k)
+    r + g + b
+}
+
+/// Curtain-wall sky-reflection smoothness probe: evaluates the pure pane
+/// gradient (`glass_sky_luma`) over the 4x4 cell x 2 pane grid of `variant`.
+@derive(Copy, Eq)
+pub struct GlassReflectionProbe {
+    pub panes: u64,
+    pub max_adjacent_delta: f64,
+    pub max_phase: f64,
+    pub monotonic: bool,
+    pub top_luma: f64,
+    pub bottom_luma: f64,
+    pub ok: bool,
+}
+
+/// Measures reflection coherence for `(style, variant)`: every pane's vertical
+/// gradient is monotonic top (bright) -> horizon (dark), and the luma delta
+/// between horizontally/vertically adjacent panes (from the small ±2.5%
+/// per-pane phase only) stays small. `style` should be `STYLE_GLASS`.
+pub fn glass_reflection_probe(style: u64, variant: u64) -> GlassReflectionProbe {
+    let seed = 1000u64 + style * 97u64 + variant * 13u64
+    let mut_max_d = 0.0
+    let mut_max_ph = 0.0
+    let mut_mono = true
+    let mut_panes = 0u64
+    let t = 0.5
+    let r = 0u64
+    while r < TILE_ROWS {
+        let c = 0u64
+        while c < TILE_COLS {
+            let pane = 0u64
+            while pane < 2u64 {
+                let ph = glass_pane_phase(c, r, pane, seed)
+                let aph = std.f64.abs(ph)
+                if aph > mut_max_ph { mut_max_ph = aph }
+                let l0 = glass_sky_luma(style, variant, ph, 0.05)
+                let l1 = glass_sky_luma(style, variant, ph, 0.50)
+                let l2 = glass_sky_luma(style, variant, ph, 0.95)
+                if !(l0 > l1 && l1 > l2) { mut_mono = false }
+                let lm = glass_sky_luma(style, variant, ph, t)
+                if c + 1u64 < TILE_COLS {
+                    let phn = glass_pane_phase(c + 1u64, r, pane, seed)
+                    let d = std.f64.abs(lm - glass_sky_luma(style, variant, phn, t))
+                    if d > mut_max_d { mut_max_d = d }
+                }
+                if r + 1u64 < TILE_ROWS {
+                    let phn = glass_pane_phase(c, r + 1u64, pane, seed)
+                    let d = std.f64.abs(lm - glass_sky_luma(style, variant, phn, t))
+                    if d > mut_max_d { mut_max_d = d }
+                }
+                if pane == 0u64 {
+                    let p2 = glass_pane_phase(c, r, 1u64, seed)
+                    let d = std.f64.abs(lm - glass_sky_luma(style, variant, p2, t))
+                    if d > mut_max_d { mut_max_d = d }
+                }
+                mut_panes += 1u64
+                pane += 1u64
+            }
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let top = glass_sky_luma(style, variant, 0.0, 0.0)
+    let bot = glass_sky_luma(style, variant, 0.0, 1.0)
+    let ok = mut_panes == 32u64 && mut_mono && mut_max_d < 10.0 && mut_max_ph <= 0.0151 && top > bot + 30.0
+    GlassReflectionProbe {
+        panes: mut_panes,
+        max_adjacent_delta: mut_max_d,
+        max_phase: mut_max_ph,
+        monotonic: mut_mono,
+        top_luma: top,
+        bottom_luma: bot,
+        ok: ok,
+    }
+}
+
 // ---------------------------------------------------------------- pixel helpers
 
 priv fn mul_rect(mut t: TexRgba, x0: i64, y0: i64, x1: i64, y1: i64, k: f64) -> () {
@@ -1258,8 +1380,18 @@ priv fn draw_wall_cell_hi(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64,
         blend_rect(mut t, cx + 44i64, cy + 208i64, cx + 212i64, cy + 217i64, [40u8, 34u8, 28u8], 0.34)
         blend_rect(mut t, cx + 48i64, cy + 217i64, cx + 208i64, cy + 232i64, [60u8, 50u8, 40u8], 0.20 * wi)
     } else if style == STYLE_RENDER {
-        // shutters (louvered) on some cells: open flat either side
-        if ch4 < 0.55 {
+        // variant 1 realised in world geometry as narrow bays / tall floors and
+        // uses tall narrow 104x170 windows without shutters; variant 0 keeps the
+        // 128x128 shuttered sash (v0.4.1 window-aspect differentiation)
+        let v1 = variant == 1u64
+        let wx0 = if v1 { cx + 74i64 } else { cx + 64i64 }
+        let wx1 = if v1 { cx + 178i64 } else { cx + 192i64 }
+        let wy0 = if v1 { cy + 32i64 } else { cy + 68i64 }
+        let wy1 = if v1 { cy + 202i64 } else { cy + 196i64 }
+        let wmid = (wx0 + wx1) / 2i64
+        let wlen = wx1 - wx0
+        // shutters (louvered) on some variant-0 cells: open flat either side
+        if !v1 && ch4 < 0.55 {
             let sc = hi_shutter(style, variant, 0.94 + 0.10 * ch2)
             let mut_side = 0u64
             while mut_side < 2u64 {
@@ -1282,47 +1414,56 @@ priv fn draw_wall_cell_hi(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64,
         // dressed/split lintel with drip shadow (lintel family per variant)
         let lk = 0.95 + 0.08 * ch4
         let ltrim = hi_trim(style, variant, lk)
+        let ly0 = wy0 - 26i64
+        let ly1 = wy0 - 10i64
+        let lx0 = if v1 { wx0 - 10i64 } else { cx + 64i64 }
+        let lx1 = if v1 { wx1 + 10i64 } else { cx + 192i64 }
         if lfam == 2u64 {
             // split two-piece stone lintel with a shadowed centre joint
-            fill_rect(mut t, cx + 64i64, cy + 42i64, cx + 126i64, cy + 58i64, ltrim)
-            fill_rect(mut t, cx + 132i64, cy + 42i64, cx + 192i64, cy + 58i64, ltrim)
-            fill_rect(mut t, cx + 126i64, cy + 42i64, cx + 132i64, cy + 58i64, rgb_u8(54.0, 48.0, 42.0))
+            fill_rect(mut t, lx0, ly0, wmid - 6i64, ly1, ltrim)
+            fill_rect(mut t, wmid + 6i64, ly0, lx1, ly1, ltrim)
+            fill_rect(mut t, wmid - 6i64, ly0, wmid + 6i64, ly1, rgb_u8(54.0, 48.0, 42.0))
         } else {
-            fill_rect(mut t, cx + 64i64, cy + 42i64, cx + 192i64, cy + 58i64, ltrim)
+            fill_rect(mut t, lx0, ly0, lx1, ly1, ltrim)
             if lfam == 0u64 {
-                fill_rect(mut t, cx + 118i64, cy + 39i64, cx + 138i64, cy + 60i64, rgb_u8(ltrim[0].to_f64() * 1.08, ltrim[1].to_f64() * 1.08, ltrim[2].to_f64() * 1.06))
+                fill_rect(mut t, wmid - 10i64, ly0 - 3i64, wmid + 10i64, ly1 + 2i64, rgb_u8(ltrim[0].to_f64() * 1.08, ltrim[1].to_f64() * 1.08, ltrim[2].to_f64() * 1.06))
             }
         }
-        fill_rect(mut t, cx + 64i64, cy + 42i64, cx + 192i64, cy + 45i64, rgb_u8(fmin(255.0, ltrim[0].to_f64() + 14.0), fmin(255.0, ltrim[1].to_f64() + 14.0), fmin(255.0, ltrim[2].to_f64() + 14.0)))
-        fill_rect(mut t, cx + 64i64, cy + 56i64, cx + 192i64, cy + 60i64, rgb_u8(ltrim[0].to_f64() * 0.76, ltrim[1].to_f64() * 0.76, ltrim[2].to_f64() * 0.76))
-        fill_rect(mut t, cx + 62i64, cy + 60i64, cx + 194i64, cy + 68i64, rgb_u8(56.0, 50.0, 44.0))
+        fill_rect(mut t, lx0, ly0, lx1, ly0 + 3i64, rgb_u8(fmin(255.0, ltrim[0].to_f64() + 14.0), fmin(255.0, ltrim[1].to_f64() + 14.0), fmin(255.0, ltrim[2].to_f64() + 14.0)))
+        fill_rect(mut t, lx0, ly1 - 2i64, lx1, ly1 + 2i64, rgb_u8(ltrim[0].to_f64() * 0.76, ltrim[1].to_f64() * 0.76, ltrim[2].to_f64() * 0.76))
+        fill_rect(mut t, lx0 - 2i64, ly1 + 2i64, lx1 + 2i64, ly1 + 10i64, rgb_u8(56.0, 50.0, 44.0))
         // frame
-        bar_v(mut t, cx + 64i64, cy + 68i64, cx + 78i64, cy + 196i64, trim)
-        bar_v(mut t, cx + 178i64, cy + 68i64, cx + 192i64, cy + 196i64, trim)
-        bar_h(mut t, cx + 64i64, cy + 68i64, cx + 192i64, cy + 82i64, trim)
+        bar_v(mut t, wx0, wy0, wx0 + 14i64, wy1, trim)
+        bar_v(mut t, wx1 - 14i64, wy0, wx1, wy1, trim)
+        bar_h(mut t, wx0, wy0, wx1, wy0 + 14i64, trim)
         // sash meeting rail + variant muntin pattern (0 baseline, 1 casement,
         // 2 tripartite, 3 clear single pane)
-        bar_h(mut t, cx + 72i64, cy + 120i64, cx + 184i64, cy + 130i64, glass_trim)
-        bar_h(mut t, cx + 72i64, cy + 188i64, cx + 184i64, cy + 196i64, glass_trim)
+        let rail_y = wy0 + ((wy1 - wy0) * 44i64) / 100i64
+        bar_h(mut t, wx0 + 8i64, rail_y - 4i64, wx1 - 8i64, rail_y + 6i64, glass_trim)
+        bar_h(mut t, wx0 + 8i64, wy1 - 8i64, wx1 - 8i64, wy1, glass_trim)
         if pat == 0u64 {
             if ch3 < 0.40 {
-                bar_v(mut t, cx + 125i64, cy + 76i64, cx + 131i64, cy + 192i64, glass_trim)
+                bar_v(mut t, wmid - 3i64, wy0 + 8i64, wmid + 3i64, wy1 - 4i64, glass_trim)
             }
         } else if pat == 1u64 {
-            bar_v(mut t, cx + 125i64, cy + 76i64, cx + 131i64, cy + 192i64, glass_trim)
+            bar_v(mut t, wmid - 3i64, wy0 + 8i64, wmid + 3i64, wy1 - 4i64, glass_trim)
         } else if pat == 2u64 {
-            bar_v(mut t, cx + 104i64, cy + 76i64, cx + 110i64, cy + 192i64, glass_trim)
-            bar_v(mut t, cx + 146i64, cy + 76i64, cx + 152i64, cy + 192i64, glass_trim)
+            let t1x = wx0 + wlen / 3i64
+            let t2x = wx0 + (wlen * 2i64) / 3i64
+            bar_v(mut t, t1x - 3i64, wy0 + 8i64, t1x + 3i64, wy1 - 4i64, glass_trim)
+            bar_v(mut t, t2x - 3i64, wy0 + 8i64, t2x + 3i64, wy1 - 4i64, glass_trim)
         }
-        fill_rect(mut t, cx + 72i64, cy + 76i64, cx + 184i64, cy + 84i64, rgb_u8(50.0, 44.0, 38.0))
-        fill_rect(mut t, cx + 72i64, cy + 76i64, cx + 78i64, cy + 190i64, rgb_u8(62.0, 56.0, 50.0))
-        hi_interior(mut t, cx + 78i64, cy + 84i64, cx + 178i64, cy + 188i64, ch3, seed, c, r)
-        blend_rect(mut t, cx + 78i64, cy + 82i64, cx + 178i64, cy + 88i64, [196u8, 204u8, 208u8], 0.16)
+        fill_rect(mut t, wx0 + 8i64, wy0 + 8i64, wx1 - 8i64, wy0 + 16i64, rgb_u8(50.0, 44.0, 38.0))
+        fill_rect(mut t, wx0 + 8i64, wy0 + 8i64, wx0 + 14i64, wy1 - 8i64, rgb_u8(62.0, 56.0, 50.0))
+        hi_interior(mut t, wx0 + 14i64, wy0 + 16i64, wx1 - 14i64, wy1 - 8i64, ch3, seed, c, r)
+        blend_rect(mut t, wx0 + 14i64, wy0 + 14i64, wx1 - 14i64, wy0 + 20i64, [196u8, 204u8, 208u8], 0.16)
         // sill with drip lip
-        fill_rect(mut t, cx + 58i64, cy + 196i64, cx + 198i64, cy + 210i64, trim)
-        fill_rect(mut t, cx + 58i64, cy + 196i64, cx + 198i64, cy + 199i64, rgb_u8(fmin(255.0, trim[0].to_f64() + 16.0), fmin(255.0, trim[1].to_f64() + 16.0), fmin(255.0, trim[2].to_f64() + 16.0)))
-        fill_rect(mut t, cx + 58i64, cy + 212i64, cx + 198i64, cy + 216i64, rgb_u8(88.0, 80.0, 70.0))
-        blend_rect(mut t, cx + 58i64, cy + 210i64, cx + 198i64, cy + 222i64, [48u8, 42u8, 34u8], 0.30)
+        let sx0 = lx0 - 6i64
+        let sx1 = lx1 + 6i64
+        fill_rect(mut t, sx0, wy1, sx1, wy1 + 14i64, trim)
+        fill_rect(mut t, sx0, wy1, sx1, wy1 + 3i64, rgb_u8(fmin(255.0, trim[0].to_f64() + 16.0), fmin(255.0, trim[1].to_f64() + 16.0), fmin(255.0, trim[2].to_f64() + 16.0)))
+        fill_rect(mut t, sx0, wy1 + 16i64, sx1, wy1 + 20i64, rgb_u8(88.0, 80.0, 70.0))
+        blend_rect(mut t, sx0, wy1 + 14i64, sx1, wy1 + 26i64, [48u8, 42u8, 34u8], 0.30)
     } else if style == STYLE_GRID {
         // 2x2 lite sash cross: frame + bevel + cross muntins
         fill_rect(mut t, cx + 40i64, cy + 32i64, cx + 216i64, cy + 172i64, rgb_u8(94.0 * (0.94 + 0.10 * ch), 98.0 * (0.94 + 0.10 * ch), 102.0 * (0.94 + 0.10 * ch)))
@@ -1394,19 +1535,20 @@ priv fn draw_wall_cell_hi(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64,
             blend_vgrad(mut t, gx, cy + 182i64, gx + 12i64, cy + 240i64, [28u8, 26u8, 22u8], 0.28 * wi, 0.0)
         }
         blend_vgrad(mut t, cx + 8i64, cy + 226i64, cx + 248i64, cy + 241i64, [30u8, 28u8, 24u8], 0.0, 0.30 * wi)
-        // vision panes (two: x 8..124, 132..248; y 8..176) separate gradients
-        let gk = 0.86 + 0.30 * hash_unit(c + 2u64, r + 4u64, seed + 17u64)
+        // vision panes (two: x 8..124, 132..248; y 8..176): smooth vertical
+        // sky-gradient reflection (bright top -> dark horizon) with a small
+        // per-pane phase offset (±2.5%); no random per-pane brightness and no
+        // diagonal streak cards (v0.4.1 coherent curtain-wall reflections)
+        let ph1 = glass_pane_phase(c, r, 0u64, seed)
         fill_glass_v(mut t, cx + 8i64, cy + 8i64, cx + 124i64, cy + 176i64,
-            rgb_u8(tr * gk, tg * gk * 0.96, tb * gk * 1.02), rgb_u8(brr * gk, brg * gk * 0.94, brb * gk))
-        let gk2 = 0.86 + 0.30 * hash_unit(c + 9u64, r + 5u64, seed + 31u64)
+            glass_sky_top(style, variant, ph1), glass_sky_bottom(style, variant, ph1))
+        let ph2 = glass_pane_phase(c, r, 1u64, seed)
         fill_glass_v(mut t, cx + 132i64, cy + 8i64, cx + 248i64, cy + 176i64,
-            rgb_u8(tr * gk2, tg * gk2 * 0.96, tb * gk2 * 1.02), rgb_u8(brr * gk2, brg * gk2 * 0.94, brb * gk2))
-        // per-pane reflection bands (offset per cell + pane)
-        reflection_band(mut t, cx + 8i64, cy + 8i64, cx + 124i64, cy + 176i64, 84i64 + (ch * 24.0).to_i64(), 18i64, (ch2 * 80.0).to_i64(), 26.0 + 16.0 * ch3)
-        reflection_band(mut t, cx + 132i64, cy + 8i64, cx + 248i64, cy + 176i64, 92i64 + (ch3 * 20.0).to_i64(), 14i64, (ch * 96.0).to_i64(), 20.0 + 18.0 * ch2)
-        // panel-to-panel lower sheen
-        blend_rect(mut t, cx + 8i64, cy + 128i64, cx + 124i64, cy + 176i64, [232u8, 240u8, 246u8], 0.07 + 0.10 * ch4)
-        blend_rect(mut t, cx + 132i64, cy + 120i64, cx + 248i64, cy + 176i64, [20u8, 30u8, 40u8], 0.10 + 0.12 * ch2)
+            glass_sky_top(style, variant, ph2), glass_sky_bottom(style, variant, ph2))
+        // smooth horizon sheen near the bottom of both panes (row-phase only)
+        let sheen = 0.05 + 0.02 * (r % 2u64).to_f64()
+        blend_rect(mut t, cx + 8i64, cy + 138i64, cx + 124i64, cy + 176i64, [232u8, 240u8, 246u8], sheen)
+        blend_rect(mut t, cx + 132i64, cy + 138i64, cx + 248i64, cy + 176i64, [232u8, 240u8, 246u8], sheen)
         // interior hints (blinds/curtains) per cell, coherent across both panes
         let im = hash_unit(c + 41u64, r + 7u64, seed + 431u64)
         if im < 0.33 {

@@ -365,6 +365,54 @@ pub fn style_spec(style: u64) -> StyleSpec {
     }
 }
 
+/// Variant-aware style metrics for the 3D geometry builder (v0.4.1): render
+/// and grid variants change bay width / floor height / parapet so v0 and v1
+/// are structurally different (bay count, floor banding, window aspect,
+/// parapet silhouette), not palette twins. Variant 0 always returns the base
+/// `style_spec` (shipped texture/fixture contract unchanged). Wall texture
+/// art is still laid out in the 4x4 cell tile; physical bay/floor sizes come
+/// from `wall_fit` using this spec.
+pub fn style_spec_variant(style: u64, variant: u64) -> StyleSpec {
+    let sp = style_spec(style)
+    let v = variant % VARIANTS
+    if style == STYLE_RENDER {
+        if v == 1u64 {
+            sp.bay_m = 2.6
+            sp.floor_m = 3.9
+            sp.parapet_h = 1.30
+        } else if v == 2u64 {
+            sp.bay_m = 4.2
+            sp.floor_m = 2.7
+            sp.parapet_h = 0.60
+        } else if v == 3u64 {
+            sp.bay_m = 3.0
+            sp.floor_m = 3.3
+            sp.parapet_h = 1.05
+        }
+    } else if style == STYLE_GLASS {
+        if v == 1u64 {
+            sp.bay_m = 1.7
+            sp.floor_m = 2.8
+            sp.parapet_h = 1.35
+        }
+    } else if style == STYLE_GRID {
+        if v == 1u64 {
+            sp.bay_m = 2.1
+            sp.floor_m = 2.4
+            sp.parapet_h = 0.65
+        } else if v == 2u64 {
+            sp.bay_m = 4.6
+            sp.floor_m = 4.2
+            sp.parapet_h = 1.20
+        } else if v == 3u64 {
+            sp.bay_m = 2.7
+            sp.floor_m = 3.9
+            sp.parapet_h = 0.80
+        }
+    }
+    sp
+}
+
 /// Pixels per metre in the 1024² wall albedo tile: a 256 px cell spans one
 /// bay (`bay_m`) horizontally and one floor (`floor_m`) vertically. Out of
 /// range `style` ids fall back to the civic spec like `style_spec`.

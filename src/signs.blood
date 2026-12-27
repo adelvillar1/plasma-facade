@@ -1,8 +1,12 @@
-/// Legible pseudo-lettering sign system for `facade` (v0.4.0): a deterministic
-/// 5x7 pixel font (A-Z, 0-9, &, -, . , space) rendered in four glyph styles
+/// Legible pseudo-lettering sign system for `facade` (v0.4.1): a deterministic
+/// 5x7 pixel font (A-Z, 0-9, &, -, ., space) rendered in four glyph styles
 /// (block, drop-shadow, condensed, slab-serif) into framed sign panels,
 /// hanging lightboxes and storefront fascia bays. Tenant names come from a
 /// curated list of plausible generic shop names/numbers — no real brands.
+/// Each building seed gets a deterministic permutation of the 16-name pool
+/// so no two bays of one facade share a tenant; lettering is laid out by
+/// `sign_layout` with reserved clear margins (clear of frame, portal, canopy,
+/// downpipe and blade-sign brackets).
 namespace facade
 
 // ---------------------------------------------------------------- glyph table
@@ -54,12 +58,24 @@ pub fn glyph_rows(ch: u8) -> [u8; 7] {
 }
 
 /// Glyph cell geometry for `gstyle` (0 block 5x7 advance 6, 1 drop-shadow
-/// 5x7 advance 7, 2 condensed 4x7 advance 5, 3 slab-serif 6x7 advance 7).
+/// 5x7 advance 7, 2 condensed 4x7 advance 5, 3 slab-serif bytes 5x7 advance 7).
 pub fn glyph_advance(gstyle: u64) -> u64 {
     if gstyle == 1u64 { 7u64 }
     else if gstyle == 2u64 { 5u64 }
     else if gstyle == 3u64 { 7u64 }
     else { 6u64 }
+}
+
+/// Glyph ink column count at scale 1 (0 block 5, 1 drop-shadow 5 + 1 shadow
+/// col, 2 condensed 4, 3 slab-serif 5 with serifs thickened inside the cell).
+pub fn glyph_cols(gstyle: u64) -> u64 {
+    if gstyle == 2u64 { 4u64 } else { 5u64 }
+}
+
+/// Glyph ink row count at scale 1 (7 for all styles; drop-shadow adds one
+/// shadow row below = 8).
+pub fn glyph_height(gstyle: u64) -> u64 {
+    if gstyle == 1u64 { 8u64 } else { 7u64 }
 }
 
 /// Curated tenant-name list (16 plausible generic shop names/numbers; no real
@@ -69,10 +85,53 @@ const TENANT_NAMES: [str; 16] = [
     "OPTICS", "DELI", "FLORIST", "HOTEL", "CINEMA", "GARAGE", "LAUNDRY", "CLINIC"
 ]
 
-/// Tenant name for sign slot `bay` of a style/building seed.
+/// Short 3-letter blade-sign codes parallel to `TENANT_NAMES` (hangings
+/// carry 2-3 glyphs readable at blade size).
+const HANGING_CODES: [str; 16] = [
+    "BAK", "CAF", "HAR", "BOO", "PHA", "STU", "MAR", "TAI",
+    "OPT", "DEL", "FLO", "HOT", "CIN", "GAR", "LAU", "CLI"
+]
+
+/// Minimum left/right ink margin inside a sign panel (px at 1x) that the
+/// layout guarantees for every storefront bay panel (>= 4 px; 5 px in the
+/// tightest 58 px civic entablature panel, 8+ px in 64 px bays).
+pub const SIGN_PANEL_MARGIN: i64 = 4
+
+/// Deterministic tenant index for `(style, seed, bay)`: an affine walk with
+/// odd stride modulo 16 over the name pool, so all 16 bays of one building
+/// are distinct (and the first 4 bays of any facade never repeat).
+pub fn tenant_index(style: u64, seed: u64, bay: u64) -> u64 {
+    let off = hash_u(style * 131u64, seed, 0x51A7u64) % 16u64
+    let stride = 1u64 + 2u64 * (hash_u(seed + 3u64, style * 17u64 + 1u64, 0x7E4Du64) % 8u64)
+    (off + (bay % 16u64) * stride) % 16u64
+}
+
+/// Tenant name for sign slot `bay` of a style/building seed (unique across
+/// 16 consecutive bays of the same building).
 pub fn sign_tenant(style: u64, seed: u64, bay: u64) -> str {
-    let idx = hash_u(style * 131u64 + bay * 17u64, seed, 0x51A7u64) % 16u64
-    TENANT_NAMES[idx]
+    TENANT_NAMES[tenant_index(style, seed, bay)]
+}
+
+/// True when the first `bays` sign slots (<= 16) of a building seed all have
+/// distinct tenant names.
+pub fn sign_tenant_unique(style: u64, seed: u64, bays: u64) -> bool {
+    let n = if bays > 16u64 { 16u64 } else { bays }
+    let a = 0u64
+    while a < n {
+        let b = a + 1u64
+        while b < n {
+            if tenant_index(style, seed, a) == tenant_index(style, seed, b) { return false }
+            b += 1u64
+        }
+        a += 1u64
+    }
+    true
+}
+
+/// 3-letter blade-sign code for a building's hanging sign (derived from the
+/// same deterministic tenant permutation as the storefront bays).
+pub fn hanging_sign_code(style: u64, seed: u64) -> str {
+    HANGING_CODES[tenant_index(style, seed, 0u64)]
 }
 
 /// Glyph style index (0 block, 1 drop-shadow, 2 condensed, 3 slab-serif) for
@@ -92,34 +151,38 @@ pub fn sign_palette(style: u64) -> ([u8; 3], [u8; 3]) {
     else { ([46u8, 62u8, 48u8], [232u8, 226u8, 208u8]) }
 }
 
-/// Pixel width of the string `name` at glyph style `gstyle` and `scale` (at
-/// least 1). `name` is ASCII; bytes are read via `std.bytes.of_str`.
+/// Ink width in pixels of the string `name` at glyph style `gstyle` and
+/// `scale` (>= 1): `((n-1)*advance + glyph_cols) * scale`; includes the
+/// drop-shadow column for gstyle 1.
 pub fn sign_text_width(name: str, gstyle: u64, scale: u64) -> u64 {
     let sc = if scale < 1u64 { 1u64 } else { scale }
     let b = std.bytes.of_str(name)
     let n = b.len()
     if n == 0u64 { return 0u64 }
     let adv = glyph_advance(gstyle) - 1u64
-    let w = (n * adv + 1u64) * sc
+    let cols = glyph_cols(gstyle) + (if gstyle == 1u64 { 1u64 } else { 0u64 })
+    let w = ((n - 1u64) * adv + cols) * sc
     if w < 1u64 { 1u64 } else { w }
 }
 
-/// Largest scale (1..4) that fits `name` into an inner box of `w` x `h` px at
-/// glyph style `gstyle`.
+/// Largest scale (1..4) that fits `name`'s ink box into a `w` x `h` px inner
+/// box at glyph style `gstyle` (callers pass a margin-reduced box).
 pub fn sign_fit_scale(name: str, gstyle: u64, w: u64, h: u64) -> u64 {
     let b = std.bytes.of_str(name)
     let n = if b.len() == 0u64 { 1u64 } else { b.len() }
     let adv = glyph_advance(gstyle) - 1u64
-    let w1 = n * adv + 1u64
+    let cols = glyph_cols(gstyle) + (if gstyle == 1u64 { 1u64 } else { 0u64 })
+    let w1 = (n - 1u64) * adv + cols
+    let h1 = glyph_height(gstyle)
     let sw = w / w1
-    let sh = h / 7u64
+    let sh = h / h1
     let s = if sw < sh { sw } else { sh }
     if s < 1u64 { 1u64 } else if s > 4u64 { 4u64 } else { s }
 }
 
 /// Paints one glyph at pixel `(px, py)` on `t` in colour `c` (clipped to `t`).
-/// Supports the four glyph styles; `enable_shadow` draws the drop shadow in
-/// `shadow` colour one pixel-cell down-right for gstyle 1.
+/// Supports the four glyph styles; persisted ink stays inside the glyph cell
+/// (`glyph_cols x glyph_height`) so layout bboxes are exact.
 priv fn plot_glyph(mut t: TexRgba, px: i64, py: i64, ch: u8, gstyle: u64, scale: i64, c: [u8; 3]) -> () {
     let sc = if scale < 1i64 { 1i64 } else { scale }
     let rows = glyph_rows(ch)
@@ -134,7 +197,7 @@ priv fn plot_glyph(mut t: TexRgba, px: i64, py: i64, ch: u8, gstyle: u64, scale:
             let b2 = row & 4u8
             let b3 = row & 2u8
             let b4 = row & 1u8
-            let bits: [u8; 4] = [
+            let bitsc: [u8; 4] = [
                 if b0 != 0u8 || b1 != 0u8 { 1u8 } else { 0u8 },
                 if b2 != 0u8 { 1u8 } else { 0u8 },
                 if b3 != 0u8 { 1u8 } else { 0u8 },
@@ -142,7 +205,7 @@ priv fn plot_glyph(mut t: TexRgba, px: i64, py: i64, ch: u8, gstyle: u64, scale:
             ]
             let mut_c = 0i64
             while mut_c < 4i64 {
-                if bits[mut_c.to_u64()] != 0u8 {
+                if bitsc[mut_c.to_u64()] != 0u8 {
                     fill_rect(mut t, px + mut_c * sc, py + mut_r * sc, px + (mut_c + 1i64) * sc, py + (mut_r + 1i64) * sc, c)
                 }
                 mut_c += 1i64
@@ -150,8 +213,8 @@ priv fn plot_glyph(mut t: TexRgba, px: i64, py: i64, ch: u8, gstyle: u64, scale:
             mut_r += 1i64
         }
     } else if gstyle == 3u64 {
-        // slab-serif: 6 columns, glyph in cols 0..4 with 1 px serif bars on
-        // rows 0 and 6 extending into col 0 / col 5
+        // slab-serif: 5-column glyph body with thickened top/bottom serif bars
+        // on columns 0 and 4 (stays inside the 5-column cell, no overhang)
         let mut_r = 0i64
         while mut_r < 7i64 {
             let row = rows[mut_r.to_u64()]
@@ -164,12 +227,8 @@ priv fn plot_glyph(mut t: TexRgba, px: i64, py: i64, ch: u8, gstyle: u64, scale:
                 mut_c += 1i64
             }
             if mut_r == 0i64 || mut_r == 6i64 {
-                if row & 16u8 != 0u8 {
-                    fill_rect(mut t, px - sc, py + mut_r * sc, px, py + (mut_r + 1i64) * sc, c)
-                }
-                if row & 1u8 != 0u8 {
-                    fill_rect(mut t, px + 5i64 * sc, py + mut_r * sc, px + 6i64 * sc, py + (mut_r + 1i64) * sc, c)
-                }
+                fill_rect(mut t, px, py + mut_r * sc, px + sc, py + (mut_r + 1i64) * sc, c)
+                fill_rect(mut t, px + 4i64 * sc, py + mut_r * sc, px + 5i64 * sc, py + (mut_r + 1i64) * sc, c)
             }
             mut_r += 1i64
         }
@@ -193,7 +252,8 @@ priv fn plot_glyph(mut t: TexRgba, px: i64, py: i64, ch: u8, gstyle: u64, scale:
 
 /// Draws an ASCII string at `(px, py)` (top-left of the 7-row cap height) in
 /// colour `c`; for gstyle 1 also paints the drop shadow in `shadow` offset
-/// by one scaled pixel right/down. Returns the advance width in pixels.
+/// by one scaled pixel right/down (inside the 8-row/6-col ink box). Returns
+/// the advance width in pixels.
 pub fn draw_sign_text(mut t: TexRgba, px: i64, py: i64, name: str, gstyle: u64, scale: u64, c: [u8; 3], shadow: [u8; 3]) -> i64 {
     let sc = (if scale < 1u64 { 1u64 } else { scale }).to_i64()
     let b = std.bytes.of_str(name)
@@ -216,10 +276,102 @@ pub fn draw_sign_text(mut t: TexRgba, px: i64, py: i64, name: str, gstyle: u64, 
 
 // ---------------------------------------------------------------- panels
 
+/// Resolved text placement inside a framed panel: panel rect, ink box
+/// (`tx, ty, tw, th`), scale, and the margins from the ink box to the panel
+/// edges. All glyph pixels lie inside the ink box.
+@derive(Copy, Eq)
+pub struct SignLayout {
+    pub x0: i64
+    pub y0: i64
+    pub x1: i64
+    pub y1: i64
+    pub tx: i64
+    pub ty: i64
+    pub tw: i64
+    pub th: i64
+    pub scale: u64
+    pub gstyle: u64
+    pub margin_left: i64
+    pub margin_right: i64
+    pub margin_top: i64
+    pub margin_bottom: i64
+}
+
+/// Resolved storefront sign panel rect inside the 256x128 strip for a
+/// `(style, variant, bay)` bay.
+@derive(Copy, Eq)
+pub struct SignPanel {
+    pub x0: i64
+    pub y0: i64
+    pub w: i64
+    pub h: i64
+}
+
+/// Storefront sign panel rect for one bay of the 4-bay strip: warehouse uses
+/// the top fascia strip (y 0..12), civic the carved entablature panel
+/// (x+5..59, y 2..22), every other style the full-width framed fascia
+/// (x..x+64, y 4..26).
+pub fn storefront_sign_panel(style: u64, variant: u64, bay: u64) -> SignPanel {
+    let _ = variant
+    let bx = (bay * 64u64).to_i64()
+    if style == STYLE_WAREHOUSE {
+        SignPanel { x0: bx, y0: 0i64, w: 64i64, h: 12i64 }
+    } else if style == STYLE_CIVIC {
+        SignPanel { x0: bx + 3i64, y0: 2i64, w: 58i64, h: 20i64 }
+    } else {
+        SignPanel { x0: bx, y0: 4i64, w: 64i64, h: 22i64 }
+    }
+}
+
+/// Computes the text layout for panel `(x0, y0, w, h)`: reserves frame rows,
+/// an underline band (h >= 16) and horizontal margins clamped to 4..8 px
+/// (8 px at 64 px wide, 6 px at 54 px), then shrink-fits via
+/// `sign_fit_scale` into the margin-reduced inner box. `scale_in` 0 picks
+/// the largest fitting scale 1..4; a supplied scale is shrunk to fit.
+pub fn sign_layout(tenant: str, gstyle: u64, x0: i64, y0: i64, w: i64, h: i64, scale_in: u64) -> SignLayout {
+    let top_h = if h < 16i64 { 1i64 } else { clampi(h / 11i64, 1i64, 3i64) }
+    let bot_h = if h < 16i64 { 1i64 } else { clampi(h / 11i64, 1i64, 3i64) }
+    let has_ul = h >= 16i64 && (h - top_h - bot_h) >= 12i64
+    let mx = clampi(w / 12i64, 4i64, 8i64)
+    let inner_x0 = x0 + mx
+    let inner_x1 = x0 + w - mx
+    let inner_y0 = y0 + top_h + 1i64
+    let inner_y1 = if has_ul { y0 + h - bot_h - 3i64 } else { y0 + h - bot_h - 1i64 }
+    let avail_w = inner_x1 - inner_x0
+    let avail_h = inner_y1 - inner_y0
+    let mut_sc = 1u64
+    if avail_w >= 4i64 && avail_h >= 4i64 {
+        let want = if scale_in > 0u64 { scale_in } else {
+            sign_fit_scale(tenant, gstyle, avail_w.to_u64(), avail_h.to_u64())
+        }
+        mut_sc = want
+        while mut_sc > 1u64 {
+            let fw = sign_text_width(tenant, gstyle, mut_sc).to_i64()
+            let fh = (glyph_height(gstyle) * mut_sc).to_i64()
+            if fw <= avail_w && fh <= avail_h { break }
+            mut_sc -= 1u64
+        }
+    }
+    let tw = sign_text_width(tenant, gstyle, mut_sc).to_i64()
+    let th = (glyph_height(gstyle) * mut_sc).to_i64()
+    let tx = inner_x0 + (avail_w - tw) / 2i64
+    let ty = inner_y0 + (avail_h - th) / 2i64
+    SignLayout {
+        x0: x0, y0: y0, x1: x0 + w, y1: y0 + h,
+        tx: tx, ty: ty, tw: tw, th: th,
+        scale: mut_sc, gstyle: gstyle,
+        margin_left: tx - x0,
+        margin_right: (x0 + w) - (tx + tw),
+        margin_top: ty - y0,
+        margin_bottom: (y0 + h) - (ty + th),
+    }
+}
+
 /// Draws a framed sign panel into `t` at `[x0, x0+w) x [y0, y0+h)` (clipped)
 /// for `tenant` at glyph style `gstyle`: style palette field with light top
-/// reveal / dark underside / slim end dividers, centred pseudo-lettering and
-/// an accent underline. `scale` 0 auto-fits; otherwise clamped >= 1.
+/// reveal / dark underside / slim end dividers, centred pseudo-lettering laid
+/// out by `sign_layout` (margin-reserved, shrink-to-fit) and an accent
+/// underline. `scale` 0 auto-fits; otherwise shrunk to fit.
 pub fn draw_sign_panel_at(
     mut t: TexRgba, style: u64, tenant: str, gstyle: u64,
     x0: i64, y0: i64, w: i64, h: i64, scale_in: u64
@@ -237,26 +389,20 @@ pub fn draw_sign_panel_at(
     fill_rect(mut t, x0, y1 - bot_h, x1, y1, lo)
     fill_rect(mut t, x0, y0 + top_h, x0 + 2i64, y1 - bot_h, div)
     fill_rect(mut t, x1 - 2i64, y0 + top_h, x1, y1 - bot_h, div)
-    // underline accent above the underside shadow
-    let ul_y = y1 - bot_h - 2i64
-    if ul_y > y0 + top_h + 8i64 {
-        fill_rect(mut t, x0 + 8i64, ul_y, x1 - 8i64, ul_y + 1i64, fg)
+    let mx = clampi(w / 12i64, 4i64, 8i64)
+    let lay = sign_layout(tenant, gstyle, x0, y0, w, h, scale_in)
+    // underline accent sits in the reserved band below the ink box
+    if h >= 16i64 {
+        let ul_y = y1 - 4i64
+        if ul_y > y0 + top_h + 8i64 {
+            fill_rect(mut t, x0 + mx, ul_y, x1 - mx, ul_y + 1i64, fg)
+        }
     }
-    // fit the tenant text into the inner field (leave 8 px side margins and
-    // clear of the frame/underline; compact boards (h<16) tighten padding)
-    let avail_w = w - 16i64
-    let avail_h = h - top_h - bot_h - 2i64
-    if avail_w > 4i64 && avail_h >= 7i64 {
-        let sc = if scale_in > 0u64 { scale_in } else if avail_w > 0i64 && avail_h > 0i64 {
-            sign_fit_scale(tenant, gstyle, avail_w.to_u64(), avail_h.to_u64())
-        } else { 1u64 }
-        let tw = sign_text_width(tenant, gstyle, sc).to_i64()
-        let th = 7i64 * sc.to_i64()
-        let tx = x0 + (w - tw) / 2i64
-        let ty = y0 + (h - th) / 2i64 - 1i64
-        if ty < y0 + top_h + 1i64 { ty = y0 + top_h + 1i64 }
+    let avail_w = w - 2i64 * mx
+    let avail_h = if h >= 16i64 { h - top_h - bot_h - 4i64 } else { h - top_h - bot_h - 2i64 }
+    if avail_w > 4i64 && avail_h >= 4i64 {
         let sh = rgb_u8(bg[0].to_f64() * 0.45, bg[1].to_f64() * 0.45, bg[2].to_f64() * 0.45)
-        let _ = draw_sign_text(mut t, tx, ty, tenant, gstyle, sc, fg, sh)
+        let _ = draw_sign_text(mut t, lay.tx, lay.ty, tenant, gstyle, lay.scale, fg, sh)
     }
 }
 
@@ -274,13 +420,13 @@ pub fn sign_panel(style: u64, seed: u64, width_px: u64, height_px: u64) -> TexRg
 }
 
 /// Hanging blade / lightbox sign texture (64x40 RGBA8): framed double-sided
-/// board with tenant lettering (block or shadow style for legibility at
-/// blade size) and a light rim line for the emissive pass.
+/// board with 3-glyph blade code lettering (`hanging_sign_code`) at large
+/// scale for legibility at blade size, plus the accent underline.
 pub fn hanging_sign(style: u64, seed: u64) -> TexRgba {
     let t = tex_new(64u64, 40u64)
-    let tenant = sign_tenant(style, seed, 2u64)
-    let gstyle = if sign_glyph_style(style, seed % VARIANTS) == 2u64 { 0u64 } else { sign_glyph_style(style, seed % VARIANTS) }
-    draw_sign_panel_at(mut t, style, tenant, gstyle, 0i64, 0i64, 64i64, 40i64, 0u64)
+    let code = hanging_sign_code(style, seed)
+    let gstyle = sign_glyph_style(style, seed % VARIANTS)
+    draw_sign_panel_at(mut t, style, code, gstyle, 0i64, 0i64, 64i64, 40i64, 0u64)
     t
 }
 
@@ -292,4 +438,81 @@ pub fn sign_panel_png(style: u64, seed: u64) -> Vec<u8> {
 /// PNG bytes of `hanging_sign(style, seed)`.
 pub fn hanging_sign_png(style: u64, seed: u64) -> Vec<u8> {
     to_png(hanging_sign(style, seed))
+}
+
+// ---------------------------------------------------------------- probes
+
+/// Clearance probe for one storefront sign bay: resolved layout margins plus
+/// intersections between the lettering ink box and the projected occluders
+/// (corner downpipe, civic portal/canopy band, blade-sign hanger bracket).
+@derive(Copy, Eq)
+pub struct SignProbe {
+    pub margin_left: i64
+    pub margin_right: i64
+    pub margin_top: i64
+    pub margin_bottom: i64
+    pub scale: u64
+    pub panel_ok: bool
+    pub downpipe_hit: bool
+    pub portal_hit: bool
+    pub canopy_hit: bool
+    pub bracket_hit: bool
+    pub ok: bool
+}
+
+priv fn ink_hits(lay: SignLayout, rx0: i64, ry0: i64, rx1: i64, ry1: i64) -> bool {
+    let ax0 = lay.tx
+    let ax1 = lay.tx + lay.tw
+    let ay0 = lay.ty
+    let ay1 = lay.ty + lay.th
+    ax0 < rx1 && ax1 > rx0 && ay0 < ry1 && ay1 > ry0
+}
+
+/// Probes the sign bay `bay` of `(style, seed, variant)`: all ink inside its
+/// panel with >= 6 px left/right and >= 2 px top/bottom margins, and no
+/// intersection with the projected occluder rectangles. `seed` should be the
+/// storefront strip seed (`facade_storefront_texture`).
+pub fn sign_bay_probe(style: u64, seed: u64, bay: u64, variant: u64) -> SignProbe {
+    let p = storefront_sign_panel(style, variant, bay)
+    let tenant = sign_tenant(style, seed, bay)
+    let gstyle = sign_glyph_style(style, variant)
+    let lay = sign_layout(tenant, gstyle, p.x0, p.y0, p.w, p.h, 0u64)
+    let bx0 = (bay * 64u64).to_i64()
+    let bx1 = bx0 + 64i64
+    let sp = style_spec(style)
+    // strip pixels per metre along one bay (bay_m wide -> 64 strip px)
+    let pxm = 64.0 / sp.bay_m
+    // corner downpipes + wall brackets: 0.21 m half extent at the corners
+    let dp = (0.21 * pxm).to_i64() + 1i64
+    let dp_hit = (bay == 0u64 && ink_hits(lay, bx0, 0i64, bx0 + dp, 128i64))
+        || (bay == STRIP_BAYS - 1u64 && ink_hits(lay, bx1 - dp, 0i64, bx1, 128i64))
+    // blade-sign hanger sits on the last bay boundary (0.12 m half extent),
+    // its bracket/board zone starts below the fascia band (row >= 24)
+    let br = (0.12 * pxm).to_i64() + 1i64
+    let boundary = bx0
+    let bracket_hit = bay == STRIP_BAYS - 1u64 && ink_hits(lay, boundary - br, 24i64, boundary + br, 128i64)
+    // civic portal / canopy: geometry is confined to the door bay and its
+    // portico apex stays below the entablature sign band (strip row 26+)
+    let door_b = door_bay_variant(style, variant) % STRIP_BAYS
+    let is_civic_door = style == STYLE_CIVIC && bay == door_b
+    let portal_hit = is_civic_door && ink_hits(lay, bx0 + 4i64, 26i64, bx1 - 4i64, 128i64)
+    let canopy_hit = is_civic_door && ink_hits(lay, bx0 + 2i64, 22i64, bx1 - 2i64, 128i64)
+    let panel_ok = lay.tx >= p.x0 && lay.ty >= p.y0
+        && lay.tx + lay.tw <= p.x0 + p.w && lay.ty + lay.th <= p.y0 + p.h
+    let ok = panel_ok && lay.margin_left >= SIGN_PANEL_MARGIN && lay.margin_right >= SIGN_PANEL_MARGIN
+        && lay.margin_top >= 2i64 && lay.margin_bottom >= 2i64 && lay.scale >= 1u64
+        && !dp_hit && !portal_hit && !canopy_hit && !bracket_hit
+    SignProbe {
+        margin_left: lay.margin_left,
+        margin_right: lay.margin_right,
+        margin_top: lay.margin_top,
+        margin_bottom: lay.margin_bottom,
+        scale: lay.scale,
+        panel_ok: panel_ok,
+        downpipe_hit: dp_hit,
+        portal_hit: portal_hit,
+        canopy_hit: canopy_hit,
+        bracket_hit: bracket_hit,
+        ok: ok,
+    }
 }

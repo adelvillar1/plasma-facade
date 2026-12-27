@@ -8,7 +8,7 @@ geometry extras (cornice, parapet, balconies, bay windows, corner quoins and
 downpipes, entrance steps/canopy, roof units, pitched roofs) — without any
 model files or textures shipped with the app.
 
-Status: **v0.4.0** (Blood 0.0.19; Wave 9 Phase 3a realism pass). Pure library:
+Status: **v0.4.1** (Blood 0.0.19; Wave 9 Phase 3a.1 fix round). Pure library:
 no services (`grep -n "needs\s*{" src/` is empty), deterministic, no
 rendering/GPU types, no sky or app vocabulary. Depends on `geom` (`Vec3`) and
 `png` (`png.encode` / `png.Image` for PNG helpers and fixtures). gpu3d v0.12
@@ -146,6 +146,64 @@ equals `door_bay(style)`), `warehouse_form(variant) -> 0..3`,
 `pick_variant_for_building(style, seed, index)` (cycles all four variants in a
 row of four). `tests/fixtures/layout_variants.tsv` pins the family table.
 
+### v0.4.1 fix-round APIs (additive)
+
+- **Signage placement/tenants:** `sign_tenant(style, seed, bay)` is now a
+  deterministic permutation of the 16-entry pool per building (a per-seed
+  affine rotation + stride over the tenant index), so adjacent bays and the
+  whole facade carry distinct names for every `(style, seed)`; `SIGN_PANEL_MARGIN
+  = 4` px;  `sign_layout(tenant, gstyle, x0, y0, w, h, scale_in) -> SignLayout`
+  (`x0,y0,x1,y1, tx,ty,tw,th, scale, gstyle, margin_left, margin_right`),
+  `sign_bay_probe(style, seed, bay, variant) -> SignProbe` (margins, scale,
+  `panel_ok`, `downpipe_hit`/`portal_hit`/`canopy_hit`/`bracket_hit` clearance
+  flags), `sign_tenant_unique(style, seed, bays) -> bool`, and
+  `storefront_sign_panel(style, variant, bay) -> SignPanel` (the single source
+  for both albedo and emissive sign rects).
+  Panels reserve >= 4 px left/right and >= 2 px top/bottom ink margins (5 px in
+  the 58 px civic entablature panel); fit-scale shrinks long names and the
+  render/civic portal/canopy/brackets/downpipes are outside the lettering bbox
+  (`sign_probes.tsv`, 96 rows, all ok). Civic pilasters narrowed to 3 px so
+  `STUDIO 9` renders in full (never `STUDI`).
+- **Lettered hanging signs:** `hanging_sign(style, seed)` / `hanging_sign_png`
+  carry a 3-glyph code (`hanging_sign_code(style, seed)` = `HANGING_CODES[tenant_index(style, seed, 0)]`,
+  `hanging_signs.tsv`; 369–531 fg pixels per 64×40 board) drawn with
+  `glyph_rows` and a frame on the warm board; 3D blade meshes carry per-pixel
+  glyph bars through both faces of the framed perpendicular board.
+- **Lit sign lightboxes:** `facade_storefront_lights` draws the sign lightbox
+  from `storefront_sign_panel` + `sign_layout` + `sign_tenant`; `sign_light_mask_probe
+  (style, variant, bay) -> LitSignProbe` (`glyph_px, bg_px, panel_px,
+  glyph_mean, bg_mean, contrast, bright_px, bright_on_glyph, precision,
+  recall, max_channel, ok`; `lit_sign_probes.tsv`, all 96 rows ok: min
+  precision/recall 1.000, min contrast 311.6, max channel 236, glyph pixels
+  58–366 of 840 px panel) proves the glow is glyph-shaped, not a blank pale
+  square.
+- **Shaped corbels & glazed bay cheeks:** balcony and bay-window brackets use
+  6-face tapered prisms (`add_corbel`: 0.15 m wall plate tapering to 0.084 m
+  front, 0.15 m tall, 0.30–0.34 m deep) instead of cubic blocks; bay-window
+  cheeks carry two-band glazed panes (upper `SLOT_GLASS_DARK`, lower
+  `SLOT_SHUTTER_BLUE`) matching the front lites, and slabs meet the wall plane
+  (`BAY_TRIS` 188 -> 192).
+- **World-metric variant families:** `style_spec_variant(style, variant) ->
+  StyleSpec` and `wall_fit_style_variant(wall_len, height, style, variant) ->
+  WallFit` apply variant `bay_m`/`floor_m`/`parapet_h` for render/grid/glass
+  (variant 0 = base spec): render v1 2.6 m bays / 3.9 m floors / 1.30 m parapet
+  with tall narrow 104×170 px unshuttered windows and raised stepped parapet;
+  grid v1 2.1 m bays / 2.4 m floors / 0.65 m parapet; glass v1 1.7/2.8/1.35.
+  `layout_variants.tsv` includes `variant_bay_m`, `variant_floor_m`,
+  `bays_7m`, `floors_12_2m`.
+- **Curtain-wall sky reflections:** `glass_pane_phase` bounded to ±1.5% and
+  `glass_sky_top`/`glass_sky_bottom`/`glass_sky_luma` shared vertical sky
+  gradient (`glass_reflection_probe(style, variant) -> GlassReflectionProbe`:
+  monotonic top→bottom, max adjacent pane delta < 10 luma units, |phase| ≤
+  0.0151; `glass_reflections.tsv` all 4 variants ok). Variant colour schemes
+  unchanged.
+- **Roof calm:** warehouse pitched roof uses mode 4 galvanised standing-seam
+  metal (mid-grey 330–520 luma band, seam contrast ≤ 150, sd < 25); render
+  roof-wash noise halved and clamped 0.45–0.92 (`roof_luma.tsv`, all ok).
+- **Probes:** `sign_bay_probe`, `sign_light_mask_probe`, `glass_reflection_probe`
+  are public; fixtures `sign_probes.tsv`, `hanging_signs.tsv`,
+  `lit_sign_probes.tsv`, `glass_reflections.tsv`, `roof_luma.tsv`.
+
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
 Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
@@ -196,8 +254,10 @@ Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
 - `facade_storefront_texture(style, variant) -> TexRgba` — 256×128 albedo
   strip, 4 bays × 1 ground floor: one continuous framed fascia band with one
   background colour per style and a legible tenant name in the variant's glyph
-  style on **every** bay (curated list, no blank/patchwork panels; warehouse
-  gets a compact top fascia strip above its shutters/doors). Daytime display
+  style on **every** bay (curated 16-name pool permuted per building seed, so
+  the four bays of a strip are distinct; no blank/patchwork panels; warehouse
+  gets a compact top fascia strip above its shutters/doors; v0.4.1 margins >= 4
+  px and occluder clearance). Daytime display
   glass now carries a sky-gradient reflection (cool top → lighter horizon band
   → darker street-level bottom), mullion/transom frames, door push bars and
   kickplates, subtle interior shelf/counter/poster silhouettes and per-bay
@@ -207,16 +267,20 @@ Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
 - `facade_storefront_lights(style, variant) -> TexRgba` — 256×128 emissive
   strip: shop-window panes with silhouette, door/fanlight, warehouse wall
   lamps and a warm **sign lightbox** per lit bay (dim panel backlight + lit
-  tenant lettering + accent underline matching the albedo tenant/glyph style);
-  pair-correlated lit gate so runs vary bay to bay; every channel clamped ≤
-  236 (fixtures max R 221–228, clip 0.0000). Component helpers:
-  `draw_storefront_lights_bay`, `draw_storefront_lights_bay_variant`.
+  tenant lettering + accent underline matching the albedo tenant/glyph style
+  and sharing `storefront_sign_panel` + `sign_layout`, so the night glow is a
+  glyph-shaped mask rather than a blank pale square); pair-correlated lit gate
+  so runs vary bay to bay; every channel clamped ≤ 236 (fixtures max R 236,
+  clip 0.0000). Component helpers: `draw_storefront_lights_bay`,
+  `draw_storefront_lights_bay_variant`.
 - `roof_texture(variant) -> TexRgba` — 256² flat-roof gravel/tar luminance map
   (seamless 128 px seams, patches, pebbles); multiply by `StyleSpec.roof_tone`.
 - `roof_pitched_texture(style, variant) -> TexRgba` — 256² pitched-roof
   luminance map: terracotta shingle (brick), grey shingle (render), slate
-  (warehouse, civic), tar membrane (glass, grid); 16 px courses, 32 px tabs
-  staggered half a tab, shadow lines, per-tab tone; multiply by
+  (civic), tar membrane (glass, grid), galvanised standing-seam metal mode 4
+  (warehouse, v0.4.1: mid-grey 64 px vertical seams + 128 px laps, calm
+  ~434 mean luma, contrast ≤ 150); 16 px courses, 32 px tabs staggered half a
+  tab, shadow lines, per-tab tone (non-warehouse modes); multiply by
   `StyleSpec.roof_tone`.
 - `wall_base_pixel(style, x, y, seed)` / `wall_base_pixel_variant(style, x, y, seed, variant)`
   and `fill_wall_base` / `fill_wall_base_variant` — per-pixel wall base pattern,
@@ -344,14 +408,17 @@ CityMesh { upper: Vec<MeshBuf>, front: Vec<MeshBuf>, roofs: Vec<MeshBuf>,
     (`BALCONY_BOXES`, `BALCONY_TRIS`); placed on upper floors starting
     0.20 m above the storefront band so the slab clears the fascia;
   - projecting bay windows (brick/render, variant-selected bay + floor span):
-    0.72 m deep prism with 45° side cheeks, 15 boxes + 4 cheek quads =
-    **188 tris** (`BAY_TRIS`): overhanging cap, sill slab, shadow reveals,
-    two corbel brackets, framed front panel, 3 glazed front lites (centre +
-    sides), two mullions + transom + corner posts, outward normals, angled
-    cheek frame/glazing quads;
-  - every style: clean hanging blade sign at a bay edge (metal arm + two
-    hangers + warm sign board) + door push bars; storefront door/fascia
-    geometry follows `door_bay_variant`;
+    0.72 m deep prism with 45° side cheeks (two-band glazing upper glass /
+    lower spandrel), shaped 6-face tapered corbel pair (0.15 m wall plate ->
+    0.084 m front), 15 boxes + 4 cheek quads + 4 corbel quads = **192 tris**
+    (`BAY_TRIS`): overhanging cap, sill slab, shadow reveals, two corbel
+    brackets, framed front panel, 3 glazed front lites (centre + sides), two
+    mullions + transom + corner posts, outward normals, angled cheek
+    frame/glazing quads;
+  - every style: lettered hanging blade sign at a bay edge (metal arm + two
+    hangers + framed warm perpendicular board + 3-glyph code bars through both
+    faces) + door push bars; storefront door/fascia geometry follows
+    `door_bay_variant`;
   Extras attach to the +Z face (front) only; the box is four plain walls.
   `spec.pitched` / `.balconies` / `.awning` are ANDed with the style flags.
 - `door_bay(style) -> u64` — baseline storefront bay holding the entrance
@@ -413,11 +480,15 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
 - Signs are **pseudo-lettering** (5×7 pixel font, readable generic tenant
   names, four glyph styles) on the 256×128 storefront strip — legible at
   close/medium range but plainly bitmap/jagged up close; no kerning beyond
-  fixed advance, only A–Z/0–9/`&`/`-`/`.`/space. Hanging blade sign geometry
-  is still a tint-only box (its board has no lettering texture).
+  fixed advance, only A–Z/0–9/`&`/`-`/`.`/space. Hanging blade signs carry a
+  3-glyph code in 3D bar lettering on both faces of the warm board (fixture
+  64×40 `hanging_sign`), readable in closeups but small in the city lineup.
+  Normal-map relief at very narrow camera views is attenuated by the gpu3d
+  derivative TBN epsilon (see known-issues KI-27); the brick-scale sheet
+  compensates with normal_strength.
 - Lit-window density is stylistic and seeded per (style, variant); it is not
   an occupancy simulation. Wall lights are clamped ≤ 246 (max R 231–238),
-  storefront lights ≤ 236 (max R 221–228): clipped fraction (R ≥ 250) is
+  storefront lights ≤ 236 (fixtures max R 236): clipped fraction (R ≥ 250) is
   0.0000 for every style.
 - Extras are front-face (+Z) features; side and back walls are plain fitted
   walls (roofs/parapets/cornice wrap all four faces). Downpipes sit proud of
@@ -490,7 +561,7 @@ tiers stay below).
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-71 tests in `tests/facade_tests.blood` (v0.4.0):
+78 tests in `tests/facade_tests.blood` (v0.4.1; 71 at v0.4.0 + 7 fix-round):
 
 - style table: metrics/palette sanity, pairwise distinctness, flag policy,
   name/id mapping, 17 tint slots, `style_table.tsv` agreement;
@@ -549,13 +620,27 @@ blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
   glow softness (monotonic multi-level falloff + many luma levels in a pane),
   dim/normal/hot tier ratio test (~55/35/10, clear separation), storefront
   emissive stats (no clipping, max channel ≤ 245, recomputed totals);
+- v0.4.1 fix-round tests: sign tenant permutation (24 seeds/style),
+  `sign_probes.tsv` (every style/variant/bay: margins >= 4 px, scale >= 1, no
+  downpipe/portal/canopy/bracket hit, rendered fg columns inside layout box,
+  `STUDIO 9` full glyphs including final `9`); `hanging_signs.tsv` + 3D blade
+  glyph bars on both ±X faces; `lit_sign_probes.tsv` (96 rows: glyph mask
+  precision/recall 1.000, contrast >= 311, max channel 236, >= 3 luminance
+  levels in lit panel); corbel taper (front narrower & higher underside than
+  wall plate), bay cheek two-band glazing, balcony slab meets wall plane;
+  render/grid/glass variant structural metrics + render v1 raised parapet
+  block vertex probe; `glass_reflections.tsv` probe per variant (monotonic
+  top→bottom, max adjacent pane delta < 10, phase <= 0.0151) + rendered pane
+  adjacency smoothness; `roof_luma.tsv` (warehouse mean 330–520, contrast <=
+  150, sd < 25, subtle seam, all rows ok); layout_variants variant metrics;
 - geometry: `mesh_cases.tsv` (tri/vertex counts, bounds, slot usage,
   balconies/units/dormers) for 10 cases, full mesh validity (finite buffers,
   unit normals, winding/normal agreement, no degenerate tris, index range,
   counter agreement), 25-building city totals vs `city_totals.tsv` + budget
-  (59,442 tris ≤ 150,000; all 17 extras slots used), balcony rebuild (slab
+  (74,350 tris ≤ 150,000; all 17 extras slots used), balcony rebuild (slab
   0.90 m, wood door, dark glass, toggling balconies removes exactly 276 tris
-  each), bay windows (0.72 m projection, cheek glazing, headers, 188 tris),
+  each), bay windows (0.72 m projection, two-band glazed cheeks, tapered
+  corbels, headers, 192 tris),
   quoins covering every floor from <0.45 m to near roof, corner downpipes at
   the corners with shoe/hopper and no shopfront-bay intrusion, wall-backed
   continuous gutter span, roof units (5 forms incl. chiller fan slab and
@@ -572,25 +657,36 @@ list, SHA-256 digests, memory and lit-window tables). `lit_stats.tsv` /
 `materials.tsv` / `layout_variants.tsv` record actual generated values; tests
 regenerate and compare.
 
-Measured fixture numbers (v0.4.0): 25-building test city **59,442 tris**
-(walls 400, flat roofs 32, pitched 36, extras 58,956, gables 18; 64% extras
-share; ≤ 150k budget; richer balconies/bays/downpipes/roof units). Wall
-lighting aggregate over 16 variants per style (256 cells): lit fractions brick
-32.8%, render 39.1%, glass 44.9%, grid 40.6%, warehouse 19.9%, civic 30.1%
-(same density bands); runs 2–4; cool pixel share 27.2–32.4% (per-column
-19.3–39.8%); dim cool 8–26 cells/style; blind 1/4, 1/2, 3/4 classes all
-present (17/6/7 brick, 15/8/18 render, 11/12/13 glass, 14/9/11 grid, 2/3/8
-warehouse, 9/9/6 civic), blind_other 0; clipped (R ≥ 250) fraction 0.0000,
-max R 231–238; storefront emissive max R 221–228 (clamped ≤ 236), clip 0.
+Measured fixture numbers (v0.4.1): 25-building test city **74,350 tris**
+(walls 400, flat roofs 32, pitched 36, extras 73,864, gables 18; 99.3%
+extras share; ≤ 150k budget; extras grow from v0.4.0's 58,956 mainly through
+shaped corbels, bay cheek panes, civic pilaster/door shaping and hanging-sign
+glyph bars). Wall lighting aggregate is unchanged from v0.4.0 (lit fractions
+brick 32.8%, render 39.1%, glass 44.9%, grid 40.6%, warehouse 19.9%, civic
+30.1% over 16 variants; runs 2–4; cool share 27.2–32.4%; dim cool 8–26
+cells/style; blind 1/4, 1/2, 3/4 classes all present; blind_other 0; clipped
+(R ≥ 250) fraction 0.0000, max R 231–238). Storefront emissive max R 236
+(clamped ≤ 236), clip 0. Sign clearance: all 96 sign probes ok, min left/right
+ink margin 4 px, max fit scale 2, zero occluder hit. Lit-sign mask: 96/96 ok,
+precision/recall 1.000, min contrast 311.6, max channel 236.
+Curtain-wall reflections: all 4 variants monotonic, adjacent pane delta
+6.5–9.5 luma units (≤ 10), |phase| ≤ 0.015. Roof luma: warehouse pitched mean
+433.9, contrast 109.0 (calm band), flat roof contrast ≤ 300.
 Texture memory per style **7,602,176 B (7.25 MiB)**; six styles one variant
 **45,613,056 B (43.5 MiB, ≤ 48 MB)**; all variants 174 MiB. Scratch gpu3d
 v0.12 material-v2 renders at 1280×880 (normal map strength 1.35, StyleMaterial
-scalars, analytic sky env, 24-sample mip textures; see KI-16/KI-24): brick
-closeup realism ~6–6.5/10 (whole building framed, brick relief strong but
-noisy/aliased at oblique angles, flat daylight without AO/shadows); warehouse
-6.5–7/10 with legible fascia strip; civic 6/10; 6-style × 2-variant single-row
-lineup 8.5/10 coherence (all 12 framed, signs small at distance); dusk city
-~7–7.5/10 vibe (warm windows + lightboxes read, no bloom/light spill — flat
-ambient, scratch staging). Not photoreal by design.
+scalars, analytic sky env, 24-sample mip textures; see KI-16/KI-24/KI-27):
+v0.4.1 vision verdicts — brick closeup signs unique/readable, no clipping,
+`STUDIO 9` renders in full (civic), hanging sign lettered though small at
+distance; lineup render/glass/grid pairs structurally distinct (render least
+radical, industrial/classical closest families); dusk lightboxes glyph-shaped
+rather than blank squares (tiny corner blade signs still low legibility at
+city scale); brick-scale raking-light strip `closeup_brick_scale.png`
+**remains FAIL** on real-world brick microrelief: courses/bond readable and
+per-brick bevel shading visible in later iterations, but the 1024² tile gives
+only ~15×6 texels per brick, so closeups read soft/pillowed and mortar recess
+is not convincingly physical; recorded honestly. Overall architectural
+asset realism still ~6–7/10 (noise/aliasing, flat daylight without AO/shadows,
+stylised texture detail); not photoreal by design.
 
 Known limits and accepted issues are tracked in `docs/known-issues.md`.

@@ -205,15 +205,161 @@ priv fn gen_materials() -> str {
 /// per-building variant cycle sample (pick_variant_for_building index 0..7).
 priv fn gen_layout_variants() -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("style\tvariant\tmullion\tlintel\tsill\tground_plan\tdoor_bay\tsign_glyph\twarehouse_form\ttenant\n")
+    out.push_str("style\tvariant\tmullion\tlintel\tsill\tground_plan\tdoor_bay\tsign_glyph\twarehouse_form\ttenant\tvariant_bay_m\tvariant_floor_m\tbays_7m\tfloors_12_2m\n")
     let s = 0u64
     while s < STYLE_COUNT {
         let v = 0u64
         while v < VARIANTS {
-            out.push_str("${s}\t${v}\t${mullion_pattern(s, v)}\t${lintel_family(s, v)}\t${sill_family(s, v)}\t${ground_plan(s, v)}\t${door_bay_variant(s, v)}\t${sign_glyph_style(s, v)}\t${warehouse_form(v)}\t${sign_tenant(s, 1000u64 + s * 97u64 + v * 13u64, 0u64)}\n")
+            let sv = style_spec_variant(s, v)
+            let fit = wall_fit_style_variant(7.0, 12.2, s, v)
+            out.push_str("${s}\t${v}\t${mullion_pattern(s, v)}\t${lintel_family(s, v)}\t${sill_family(s, v)}\t${ground_plan(s, v)}\t${door_bay_variant(s, v)}\t${sign_glyph_style(s, v)}\t${warehouse_form(v)}\t${sign_tenant(s, 1000u64 + s * 97u64 + v * 13u64, 0u64)}\t${fmt_dec(sv.bay_m, 3)}\t${fmt_dec(sv.floor_m, 3)}\t${fit.bays}\t${fit.floors}\n")
             v += 1u64
         }
         s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn tex_luma_at(t: TexRgba, x: u64, y: u64) -> f64 {
+    let p = rgba_at(t, x, y)
+    p[0].to_f64() + p[1].to_f64() + p[2].to_f64()
+}
+
+/// Storefront sign clearance probe table (v0.4.1): per style/variant/bay the
+/// resolved tenant, glyph style, margins, scale and occluder intersections.
+priv fn gen_sign_probes() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tvariant\tseed\tbay\ttenant\tglyph\tmargin_l\tmargin_r\tmargin_t\tmargin_b\tscale\tok\tdownpipe\tportal\tcanopy\tbracket\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let v = 0u64
+        while v < VARIANTS {
+            let seed = 1000u64 + s * 97u64 + v * 13u64
+            let b = 0u64
+            while b < STRIP_BAYS {
+                let pr = sign_bay_probe(s, seed, b, v)
+                out.push_str("${s}\t${v}\t${seed}\t${b}\t${sign_tenant(s, seed, b)}\t${sign_glyph_style(s, v)}\t${pr.margin_left}\t${pr.margin_right}\t${pr.margin_top}\t${pr.margin_bottom}\t${pr.scale}\t${yn(pr.ok)}\t${yn(pr.downpipe_hit)}\t${yn(pr.portal_hit)}\t${yn(pr.canopy_hit)}\t${yn(pr.bracket_hit)}\n")
+                b += 1u64
+            }
+            v += 1u64
+        }
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// Hanging blade-sign glyph probe table (v0.4.1): 3-letter code + lettering
+/// ink pixel count in the 64x40 hanging_sign texture per style/seed.
+priv fn gen_hanging_signs() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tseed\tcode\tfg_px\tink_px\tok\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let seed = 1000u64 + s * 97u64
+        let hg = hanging_sign(s, seed)
+        let (bg, fg) = sign_palette(s)
+        let mut_fg = 0u64
+        let mut_ink = 0u64
+        let y = 0u64
+        while y < hg.h {
+            let x = 0u64
+            while x < hg.w {
+                let p = rgba_at(hg, x, y)
+                if p[0] == fg[0] && p[1] == fg[1] && p[2] == fg[2] { mut_fg += 1u64 }
+                if !(p[0] == bg[0] && p[1] == bg[1] && p[2] == bg[2]) { mut_ink += 1u64 }
+                x += 1u64
+            }
+            y += 1u64
+        }
+        let code = hanging_sign_code(s, seed)
+        let ok = code.len() == 3u64 && mut_fg >= 25u64
+        out.push_str("${s}\t${seed}\t${code}\t${mut_fg}\t${mut_ink}\t${yn(ok)}\n")
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// Lit sign lightbox mask probe table (v0.4.1): glyph-mask alignment and
+/// contrast between the albedo lettering mask and the emissive strip.
+priv fn gen_lit_sign_probes() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tvariant\tbay\tglyph_px\tbg_px\tpanel_px\tbg_mean\tglyph_mean\tcontrast\tprecision\trecall\tmax_channel\tok\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let v = 0u64
+        while v < VARIANTS {
+            let b = 0u64
+            while b < STRIP_BAYS {
+                let pr = sign_light_mask_probe(s, v, b)
+                out.push_str("${s}\t${v}\t${b}\t${pr.glyph_px}\t${pr.bg_px}\t${pr.panel_px}\t${fmt_dec(pr.bg_mean, 2)}\t${fmt_dec(pr.glyph_mean, 2)}\t${fmt_dec(pr.contrast, 2)}\t${fmt_dec(pr.precision, 3)}\t${fmt_dec(pr.recall, 3)}\t${pr.max_channel}\t${yn(pr.ok)}\n")
+                b += 1u64
+            }
+            v += 1u64
+        }
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// Curtain-wall sky reflection smoothness table (v0.4.1), every variant.
+priv fn gen_glass_reflections() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tvariant\tpanes\tmax_adjacent_delta\tmax_phase\tmonotonic\ttop_luma\tbottom_luma\tok\n")
+    let v = 0u64
+    while v < VARIANTS {
+        let pr = glass_reflection_probe(STYLE_GLASS, v)
+        out.push_str("${STYLE_GLASS}\t${v}\t${pr.panes}\t${fmt_dec(pr.max_adjacent_delta, 3)}\t${fmt_dec(pr.max_phase, 4)}\t${yn(pr.monotonic)}\t${fmt_dec(pr.top_luma, 2)}\t${fmt_dec(pr.bottom_luma, 2)}\t${yn(pr.ok)}\n")
+        v += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// Roof luma-band table (v0.4.1): pitched roof tile per style (default
+/// variant) and the flat roof tile variants, with calm-band check.
+priv fn gen_roof_luma() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("surface\tstyle\tvariant\tmean\tmin\tmax\tcontrast\tok\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let (dv, _dw) = default_variant_wear(s)
+        let t = roof_pitched_texture(s, dv)
+        let mut_sum = 0.0
+        let mut_min = 10000.0
+        let mut_max = 0.0
+        let n = t.w * t.h
+        let i = 0u64
+        while i < n {
+            let l = tex_luma_at(t, i % t.w, i / t.w)
+            mut_sum += l
+            if l < mut_min { mut_min = l }
+            if l > mut_max { mut_max = l }
+            i += 1u64
+        }
+        let mean = mut_sum / n.to_f64()
+        let contrast = mut_max - mut_min
+        let ok = if s == STYLE_WAREHOUSE { mean >= 330.0 && mean <= 520.0 && contrast <= 150.0 } else { contrast <= 700.0 }
+        out.push_str("pitched\t${s}\t${dv}\t${fmt_dec(mean, 1)}\t${fmt_dec(mut_min, 1)}\t${fmt_dec(mut_max, 1)}\t${fmt_dec(contrast, 1)}\t${yn(ok)}\n")
+        s += 1u64
+    }
+    let tv = 0u64
+    while tv < 2u64 {
+        let t2 = roof_texture(tv)
+        let mut_sum2 = 0.0
+        let mut_min2 = 10000.0
+        let mut_max2 = 0.0
+        let n2 = t2.w * t2.h
+        let i2 = 0u64
+        while i2 < n2 {
+            let l2 = tex_luma_at(t2, i2 % t2.w, i2 / t2.w)
+            mut_sum2 += l2
+            if l2 < mut_min2 { mut_min2 = l2 }
+            if l2 > mut_max2 { mut_max2 = l2 }
+            i2 += 1u64
+        }
+        let mean2 = mut_sum2 / n2.to_f64()
+        let contrast2 = mut_max2 - mut_min2
+        out.push_str("flat\t-1\t${tv}\t${fmt_dec(mean2, 1)}\t${fmt_dec(mut_min2, 1)}\t${fmt_dec(mut_max2, 1)}\t${fmt_dec(contrast2, 1)}\t${yn(contrast2 <= 300.0)}\n")
+        tv += 1u64
     }
     out.to_str() ?? ""
 }
@@ -691,7 +837,7 @@ priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
 
 priv fn build_notes() -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("# Fixture provenance (`facade` v0.4.0)\n\n")
+    b.push_str("# Fixture provenance (`facade` v0.4.1)\n\n")
     b.push_str("Everything in this directory is produced by running the library itself through\n")
     b.push_str("`examples/gen_fixtures.blood` (namespace `facade`, root `facade.main`):\n\n")
     b.push_str("```sh\nblood run --release facade.main\n```\n\n")
@@ -711,7 +857,12 @@ priv fn build_notes() -> str {
     b.push_str("- `hashes.tsv` — SHA-256 of every texture of every style x 4 variants (24 sets x 8 textures incl. wall_normal)\n")
     b.push_str("- `png_hashes.tsv` — SHA-256 + byte size of the committed PNG fixtures (48 style PNGs + 6 sign panels + roof_v0)\n")
     b.push_str("- `materials.tsv` — `style_material(style)` PBR parameter table for gpu3d material v2 (v0.4.0)\n")
-    b.push_str("- `layout_variants.tsv` — per style x variant structural families (mullion/lintel/sill/ground plan/door bay/sign glyph/warehouse form/tenant; v0.4.0)\n")
+    b.push_str("- `layout_variants.tsv` — per style x variant structural families (mullion/lintel/sill/ground plan/door bay/sign glyph/warehouse form/tenant plus v0.4.1 variant bay_m/floor_m/bays_7m/floors_12_2m; v0.4.0)\n")
+    b.push_str("- `sign_probes.tsv` — per style x variant x bay sign tenant, glyph style, ink margins, fit scale and occluder hit flags (downpipe/portal/canopy/bracket; v0.4.1)\n")
+    b.push_str("- `hanging_signs.tsv` — per style 3-glyph hanging blade-sign code and texture ink pixel counts (v0.4.1)\n")
+    b.push_str("- `lit_sign_probes.tsv` — per style x variant x bay lit-sign lightbox mask alignment (glyph/bg/panel pixels, means, contrast, precision, recall, max channel; v0.4.1)\n")
+    b.push_str("- `glass_reflections.tsv` — per glass variant curtain-wall pane sky-reflection probe (panes, max adjacent delta, max phase, monotonic, top/bottom luma; v0.4.1)\n")
+    b.push_str("- `roof_luma.tsv` — roof tile luma band per pitched style and flat-roof variants (mean/min/max/contrast; v0.4.1)\n")
     b.push_str("- `probes.tsv` — pixel probes at fixed wall/storefront coordinates\n")
     b.push_str("- `lit_stats.tsv` — room-run / intensity / clipping statistics per style x 16 variants and aggregate (variant 99)\n")
     b.push_str("- `emissive_probes.tsv` — per-style aggregate over 16 variants: run-length histogram, cool share, dim cool cells, blind cover fractions (1/4, 1/2, 3/4), curtains/furniture/clear counts, clipping fraction, per-column cool share range\n")
@@ -800,6 +951,8 @@ priv fn build_notes() -> str {
     b.push_str("- v0.4.0 variant families: each variant also selects structural differences (mullion pattern 0..3, lintel family 0..2, sill family 0..2, ground plan, entrance bay/door room, sign glyph style 0..3, warehouse sub-form 0..3) recorded in `layout_variants.tsv`; `style_material(style)` gives PBR parameters in `materials.tsv`.\n")
     b.push_str("- v0.4.0 signs: deterministic 5x7 pixel font (A-Z, 0-9, &, -, ., space) in four glyph styles (block, drop-shadow, condensed, slab-serif), 16 curated generic tenant names, framed fascia boards on every storefront bay (dark or light palette per style) and an emissive sign lightbox at night; hanging blade sign geometry remains a tint-only board.\n")
     b.push_str("- v0.4.0 normal maps: 512² linear RGB tangent-space normals (`0.5n+0.5`) from analytic per-style height fields (brick mortar recess/brick bevel/face offsets, render trowel noise, glass frame/spandrel, grid panel joints, warehouse corrugated ribs, civic ashlar joints, recessed glass panes with 2 px bevel); flat pane interiors decode to (128,128,255); encode gain 2.6.\n")
+    b.push_str("- v0.4.1 signage: per-building tenant permutation (16-name pool + the 16 numbered variants; distinct per bay, deterministic from the building seed), sign panel layout reserves >= 4 px ink margin and clears downpipe/portal/canopy/bracket occluder rects, fit-scale shrink for long names (STUDIO 9 renders in full), lettered hanging blade signs (3-glyph code on both faces of the framed board), and lit sign lightboxes derived from the same sign panel rect/glyph mask (glyph-shaped brightness, not blank squares).\n")
+    b.push_str("- v0.4.1 structure/glass/roof: shaped tapered-prism corbels (0.15 m wall plate tapering to 0.084 m front, 0.15 m tall), bay-window cheeks as two-band glazed cheek panes (upper glass / lower spandrel), variant structural families enforced in world metrics for render/grid/glass (bay_m / floor_m / parapet_h via style_spec_variant and wall_fit_style_variant; render v1 tall narrow 104x170 windows without shutters + raised stepped parapet), coherent curtain-wall sky-gradient reflections with small per-pane phase, and a calmer galvanised warehouse pitched roof (mode 4 standing seam) with reduced render roof wash noise.\n")
     b.push_str("\n## Regenerating\n\n")
     b.push_str("Run the command above from the repo root; it rewrites every fixture and this file.\n")
     b.to_str() ?? ""
@@ -816,6 +969,11 @@ priv fn write_all() -> bool needs { std.sys.Fs } {
     if !save_text("tests/fixtures/storefront_stats.tsv", gen_storefront_stats()) { mut_ok = false }
     if !save_text("tests/fixtures/materials.tsv", gen_materials()) { mut_ok = false }
     if !save_text("tests/fixtures/layout_variants.tsv", gen_layout_variants()) { mut_ok = false }
+    if !save_text("tests/fixtures/sign_probes.tsv", gen_sign_probes()) { mut_ok = false }
+    if !save_text("tests/fixtures/hanging_signs.tsv", gen_hanging_signs()) { mut_ok = false }
+    if !save_text("tests/fixtures/lit_sign_probes.tsv", gen_lit_sign_probes()) { mut_ok = false }
+    if !save_text("tests/fixtures/glass_reflections.tsv", gen_glass_reflections()) { mut_ok = false }
+    if !save_text("tests/fixtures/roof_luma.tsv", gen_roof_luma()) { mut_ok = false }
     if !save_text("tests/fixtures/mesh_cases.tsv", gen_mesh_cases()) { mut_ok = false }
     if !save_text("tests/fixtures/city_totals.tsv", gen_city_totals()) { mut_ok = false }
     if !write_png_fixtures() { mut_ok = false }
@@ -855,11 +1013,11 @@ priv fn write_default_tiles(dir: str) -> bool needs { std.sys.Fs } {
     }
     if !save_text(std.path.join(dir.clone(), "manifest.tsv".clone()), mf.to_str() ?? "") { mut_ok = false }
     let notes = std.bytes.Bytes.new()
-    notes.push_str("# Baked default facade tiles (`facade` v0.4.0)\n\n")
+    notes.push_str("# Baked default facade tiles (`facade` v0.4.1)\n\n")
     notes.push_str("Generated by the library itself — do not hand-edit. Written from the repo\nroot by `blood run --release facade.main -- --tiles-dir <dir>` (or the same\ncommand in a consumer workspace that lists `plasma/facade` as a member):\n\n")
     notes.push_str("```sh\nblood run --release facade.main -- --tiles-dir data/assets/facade_tiles\n```\n\n")
     notes.push_str("One default `(variant, wear)` per style from `default_variant_wear(style)`:\n")
-    notes.push_str("brick (0, clean), render (1, weathered), glass (0, clean), grid (1, clean),\nwarehouse (3, weathered), civic (3, weathered). Eight PNGs per style: 1024²\nwall albedo, 512² wall lights, 256x128 storefront, 256x128 storefront lights,\n256² flat roof, 256² pitched roof, 512x256 gable-end masonry tile and the\n512² tangent-space wall normal map (`0.5n+0.5` linear RGB, alpha 255; v0.4.0).\nEach PNG decodes to the exact `TexSet` RGBA bytes the runtime generator would\nbuild (lossless PNG); `manifest.tsv` pins style, variant, wear, byte size and\nsha256 for every file (48 PNGs + manifest).\n")
+    notes.push_str("brick (0, clean), render (1, weathered), glass (0, clean), grid (1, clean),\nwarehouse (3, weathered), civic (3, weathered). Eight PNGs per style: 1024²\nwall albedo, 512² wall lights, 256x128 storefront, 256x128 storefront lights,\n256² flat roof, 256² pitched roof, 512x256 gable-end masonry tile and the\n512² tangent-space wall normal map (`0.5n+0.5` linear RGB, alpha 255; v0.4.1).\nEach PNG decodes to the exact `TexSet` RGBA bytes the runtime generator would\nbuild (lossless PNG); `manifest.tsv` pins style, variant, wear, byte size and\nsha256 for every file (48 PNGs + manifest).\n")
     if !save_text(std.path.join(dir.clone(), "NOTES.md".clone()), notes.to_str() ?? "") { mut_ok = false }
     mut_ok
 }

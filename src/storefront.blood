@@ -4,47 +4,51 @@ namespace facade
 // ---------------------------------------------------------------- sign helpers
 
 /// Paints the coherent framed fascia panel for bay `bay` of a storefront
-/// strip into `t` at bay x0 (band y 4..26): single style palette, framed
-/// reveal/underside/dividers and the bay's tenant name in the variant's glyph
-/// style (legible 5x7 pseudo-lettering, v0.4.0). Every bay shares the style
-/// background colour so the band reads as one sign panel system.
+/// strip into `t` (panel rect from `storefront_sign_panel`: full-width fascia
+/// x0..x0+64 y 4..26, civic entablature x0+5..59 y 2..22, warehouse top strip
+/// y 0..12): single style palette, framed reveal/underside/dividers and the
+/// bay's tenant name in the variant's glyph style (v0.4.1: margin-reserved
+/// shrink-to-fit lettering laid out by `sign_layout`). Every bay shares the
+/// style background colour so the band reads as one sign panel system.
 priv fn draw_sign_for(mut t: TexRgba, x0: i64, style: u64, seed: u64, bay: u64, variant: u64) -> () {
+    let _ = x0
+    let p = storefront_sign_panel(style, variant, bay)
     let gstyle = sign_glyph_style(style, variant)
     let tenant = sign_tenant(style, seed, bay)
-    draw_sign_panel_at(mut t, style, tenant, gstyle, x0, 4i64, 64i64, 22i64, 0u64)
+    draw_sign_panel_at(mut t, style, tenant, gstyle, p.x0, p.y0, p.w, p.h, 0u64)
 }
 
-/// Emissive lightbox for bay `bay` at bay x0: warm panel backlight over the
-/// fascia field plus the lit tenant lettering and accent underline (additive
-/// on the black emissive strip; the strip is clamped below clipping after
-/// drawing). The glyph style/tenant match `draw_sign_for`.
+/// Emissive lightbox for bay `bay`: the exact same sign panel the albedo
+/// carries (same rect, tenant, glyph style, scale and layout), rendered as a
+/// warm backlit panel with bright glyph lettering and accent underline on the
+/// black emissive strip (v0.4.1 — the text mask is a glyph-shaped brightness
+/// variation, not a blank pale square). Clamped below clipping by
+/// `facade_storefront_lights`.
 priv fn draw_sign_glow(mut t: TexRgba, x0: i64, style: u64, seed: u64, bay: u64, variant: u64, level: f64) -> () {
+    let _ = x0
     let lv = clamp01(level)
-    // dim warm backlit panel
-    let pr = 46.0 + 48.0 * lv
-    let pg = 36.0 + 36.0 * lv
-    let pb = 22.0 + 22.0 * lv
-    let pc = rgb_u8(pr, pg, pb)
-    blend_rect(mut t, x0 + 1i64, 5i64, x0 + 63i64, 25i64, pc, 0.55)
+    let p = storefront_sign_panel(style, variant, bay)
     let gstyle = sign_glyph_style(style, variant)
     let tenant = sign_tenant(style, seed, bay)
-    let sc = sign_fit_scale(tenant, gstyle, 48u64, 14u64)
-    let tw = sign_text_width(tenant, gstyle, sc).to_i64()
-    let th = 7i64 * sc.to_i64()
-    let tx = x0 + (64i64 - tw) / 2i64
-    let ty = 4i64 + (22i64 - th) / 2i64 - 1i64
-    let mut_ty = if ty < 6i64 { 6i64 } else { ty }
-    let glow = rgb_u8(172.0 + 68.0 * lv, 142.0 + 58.0 * lv, 96.0 + 44.0 * lv)
-    let shd = rgb_u8(96.0 + 40.0 * lv, 78.0 + 32.0 * lv, 52.0 + 22.0 * lv)
-    draw_sign_text(mut t, tx, mut_ty, tenant, gstyle, sc, glow, shd)
-    if gstyle == 1u64 {
-        // keep shadow pixels warm-dim rather than dark on the emissive map
-        draw_sign_text(mut t, tx + sc.to_i64(), mut_ty + sc.to_i64(), tenant, 0u64, sc, shd, shd)
+    let lay = sign_layout(tenant, gstyle, p.x0, p.y0, p.w, p.h, 0u64)
+    let x1 = p.x0 + p.w
+    let y1 = p.y0 + p.h
+    // dim warm backlit panel (moderate, not white)
+    let pc = rgb_u8(72.0 + 56.0 * lv, 56.0 + 44.0 * lv, 34.0 + 28.0 * lv)
+    fill_rect(mut t, p.x0 + 2i64, p.y0 + 2i64, x1 - 2i64, y1 - 2i64, pc)
+    // frame rims: bright warm top reveal, dim underside
+    fill_rect(mut t, p.x0 + 1i64, p.y0 + 1i64, x1 - 1i64, p.y0 + 3i64, rgb_u8(118.0 + 78.0 * lv, 96.0 + 64.0 * lv, 62.0 + 42.0 * lv))
+    fill_rect(mut t, p.x0 + 1i64, y1 - 3i64, x1 - 1i64, y1 - 1i64, rgb_u8(54.0 + 38.0 * lv, 42.0 + 30.0 * lv, 26.0 + 20.0 * lv))
+    // bright glyph mask (matches the albedo lettering pixel-for-pixel)
+    let glow = rgb_u8(fmin(255.0, 206.0 + 44.0 * lv), fmin(255.0, 180.0 + 40.0 * lv), fmin(255.0, 128.0 + 34.0 * lv))
+    let shd = rgb_u8(118.0 + 40.0 * lv, 96.0 + 32.0 * lv, 64.0 + 22.0 * lv)
+    let _ = draw_sign_text(mut t, lay.tx, lay.ty, tenant, gstyle, lay.scale, glow, shd)
+    // accent underline inside the reserved band
+    if p.h >= 16i64 {
+        let mx = clampi(p.w / 12i64, 4i64, 8i64)
+        let ul_y = y1 - 4i64
+        fill_rect(mut t, p.x0 + mx, ul_y, x1 - mx, ul_y + 1i64, rgb_u8(190.0 + 46.0 * lv, 162.0 + 38.0 * lv, 110.0 + 30.0 * lv))
     }
-    let ul_y = 4i64 + 22i64 - 3i64
-    fill_rect(mut t, x0 + 8i64, ul_y, x0 + 56i64, ul_y + 1i64, rgb_u8(150.0 + 60.0 * lv, 122.0 + 48.0 * lv, 80.0 + 32.0 * lv))
-    // top rim highlight
-    fill_rect(mut t, x0 + 1i64, 5i64, x0 + 63i64, 6i64, rgb_u8(120.0 + 50.0 * lv, 100.0 + 40.0 * lv, 70.0 + 28.0 * lv))
 }
 
 // ---------------------------------------------------------------- shop interiors (albedo)
@@ -313,26 +317,21 @@ pub fn draw_storefront_bay_variant(mut t: TexRgba, style: u64, b: u64, seed: u64
             fill_rect(mut t, x0 + 14i64, 44i64, x0 + 50i64, 46i64, [20u8, 28u8, 36u8])
             fill_rect(mut t, x0 + 8i64, 76i64, x0 + 56i64, 82i64, [108u8, 114u8, 120u8])
         }
-        // coherent sign fascia above the doors / shutters (v0.4.0): dark
+        // coherent sign fascia above the doors / shutters (v0.4.1): dark
         // lettering on the style ochre board, tenant per bay
-        let wg = sign_glyph_style(style, variant)
-        let wt = sign_tenant(style, seed, b)
-        draw_sign_panel_at(mut t, style, wt, wg, x0, 0i64, 64i64, 12i64, 0u64)
+        draw_sign_for(mut t, x0, style, seed, b, variant)
         fill_rect(mut t, x0, 122i64, x0 + 64i64, 128i64, [112u8, 108u8, 100u8])
     } else {
         // civic: pilasters + entablature with carved sign, portal bay 1
-        fill_rect(mut t, x0, 0i64, x0 + 5i64, 124i64, [210u8, 200u8, 178u8])
-        fill_rect(mut t, x0 + 59i64, 0i64, x0 + 64i64, 124i64, [210u8, 200u8, 178u8])
-        fill_rect(mut t, x0 + 3i64, 0i64, x0 + 5i64, 124i64, [168u8, 158u8, 138u8])
-        fill_rect(mut t, x0 + 59i64, 0i64, x0 + 61i64, 124i64, [232u8, 222u8, 200u8])
-        fill_rect(mut t, x0 + 5i64, 2i64, x0 + 59i64, 22i64, [214u8, 204u8, 182u8])
-        fill_rect(mut t, x0 + 5i64, 2i64, x0 + 59i64, 4i64, [232u8, 222u8, 200u8])
-        fill_rect(mut t, x0 + 5i64, 20i64, x0 + 59i64, 24i64, [122u8, 112u8, 92u8])
-        let (_, fg) = sign_palette(style)
-        let tenant = sign_tenant(style, seed, b)
-        let gstyle = sign_glyph_style(style, variant)
-        draw_sign_panel_at(mut t, style, tenant, gstyle, x0 + 5i64, 2i64, 54i64, 20i64, 0u64)
-        let _ = fg
+        fill_rect(mut t, x0, 0i64, x0 + 3i64, 124i64, [210u8, 200u8, 178u8])
+        fill_rect(mut t, x0 + 61i64, 0i64, x0 + 64i64, 124i64, [210u8, 200u8, 178u8])
+        fill_rect(mut t, x0 + 2i64, 0i64, x0 + 3i64, 124i64, [168u8, 158u8, 138u8])
+        fill_rect(mut t, x0 + 61i64, 0i64, x0 + 62i64, 124i64, [232u8, 222u8, 200u8])
+        fill_rect(mut t, x0 + 3i64, 2i64, x0 + 61i64, 22i64, [214u8, 204u8, 182u8])
+        fill_rect(mut t, x0 + 3i64, 2i64, x0 + 61i64, 4i64, [232u8, 222u8, 200u8])
+        fill_rect(mut t, x0 + 3i64, 20i64, x0 + 61i64, 24i64, [122u8, 112u8, 92u8])
+        let _ = sign_palette(style)
+        draw_sign_for(mut t, x0, style, seed, b, variant)
         if b == door_b {
             // portal: columns, fanlight, double doors
             fill_rect(mut t, x0 + 6i64, 22i64, x0 + 58i64, 124i64, [202u8, 192u8, 170u8])
@@ -428,7 +427,7 @@ pub fn draw_storefront_lights_bay_variant(mut t: TexRgba, style: u64, b: u64, se
     let h = clamp01(hraw * pair_on)
 
     if style == STYLE_BRICK {
-        if h2 < 0.60 { draw_sign_glow(mut t, x0, style, seed, b, variant, 0.55 + 0.16 * h3) }
+        draw_sign_glow(mut t, x0, style, seed, b, variant, 0.62 + 0.22 * h3)
         if b == door_b {
             if h < 0.82 { light_pane(mut t, x0 + 18i64, 35i64, x0 + 46i64, 44i64, 0, 0.74 + 0.12 * h2, false) }
             if h < 0.74 { light_pane(mut t, x0 + 22i64, 52i64, x0 + 42i64, 78i64, 0, 0.50 + 0.18 * h2, true) }
@@ -437,7 +436,7 @@ pub fn draw_storefront_lights_bay_variant(mut t: TexRgba, style: u64, b: u64, se
             light_pane(mut t, x0 + 34i64, 36i64, x0 + 54i64, 108i64, 0, bright * 0.94, true)
         }
     } else if style == STYLE_RENDER {
-        if h2 < 0.60 { draw_sign_glow(mut t, x0, style, seed, b, variant, 0.52 + 0.16 * h3) }
+        draw_sign_glow(mut t, x0, style, seed, b, variant, 0.62 + 0.22 * h3)
         if b == door_b {
             if h < 0.80 { light_pane(mut t, x0 + 21i64, 38i64, x0 + 43i64, 66i64, 0, 0.58 + 0.18 * h2, true) }
         } else if h < 0.76 {
@@ -445,7 +444,7 @@ pub fn draw_storefront_lights_bay_variant(mut t: TexRgba, style: u64, b: u64, se
             light_pane(mut t, x0 + 34i64, 36i64, x0 + 52i64, 106i64, 0, bright, true)
         }
     } else if style == STYLE_GLASS {
-        if h2 < 0.66 { draw_sign_glow(mut t, x0, style, seed, b, variant, 0.56 + 0.16 * h3) }
+        draw_sign_glow(mut t, x0, style, seed, b, variant, 0.62 + 0.22 * h3)
         if b == door_b {
             if h < 0.85 { light_pane(mut t, x0 + 22i64, 32i64, x0 + 42i64, 118i64, 0, 0.52 + 0.20 * h2, true) }
             if h < 0.70 {
@@ -458,7 +457,7 @@ pub fn draw_storefront_lights_bay_variant(mut t: TexRgba, style: u64, b: u64, se
             light_pane(mut t, x0 + 35i64, 28i64, x0 + 60i64, 118i64, k, 0.44 + 0.22 * h3, true)
         }
     } else if style == STYLE_GRID {
-        if h2 < 0.62 { draw_sign_glow(mut t, x0, style, seed, b, variant, 0.58 + 0.16 * h3) }
+        draw_sign_glow(mut t, x0, style, seed, b, variant, 0.62 + 0.22 * h3)
         if b == door_b {
             if h < 0.72 { light_pane(mut t, x0 + 22i64, 38i64, x0 + 42i64, 76i64, 0, 0.54 + 0.18 * h2, true) }
         } else if h < 0.80 {
@@ -466,7 +465,7 @@ pub fn draw_storefront_lights_bay_variant(mut t: TexRgba, style: u64, b: u64, se
             light_pane(mut t, x0 + 34i64, 38i64, x0 + 54i64, 106i64, 0, bright * 0.93, true)
         }
     } else if style == STYLE_WAREHOUSE {
-        if h2 < 0.62 { draw_sign_glow(mut t, x0, style, seed, b, variant, 0.50 + 0.14 * h3) }
+        draw_sign_glow(mut t, x0, style, seed, b, variant, 0.62 + 0.22 * h3)
         let form = warehouse_form(variant)
         let is_roll = if form == 0u64 { b == 0u64 || b == 2u64 }
             else if form == 1u64 { b == 1u64 || b == 3u64 }
@@ -495,7 +494,7 @@ pub fn draw_storefront_lights_bay_variant(mut t: TexRgba, style: u64, b: u64, se
         }
     } else {
         // civic: warm interior + portal fanlight + lit sign lightbox
-        if h2 < 0.58 { draw_sign_glow(mut t, x0, style, seed, b, variant, 0.42 + 0.14 * h3) }
+        draw_sign_glow(mut t, x0, style, seed, b, variant, 0.62 + 0.22 * h3)
         if b == door_b {
             if h < 0.86 { light_pane(mut t, x0 + 16i64, 26i64, x0 + 31i64, 40i64, 0, 0.72 + 0.14 * h2, false) }
             if h < 0.86 { light_pane(mut t, x0 + 33i64, 26i64, x0 + 48i64, 40i64, 0, 0.72 + 0.14 * h2, false) }
@@ -513,7 +512,7 @@ pub fn draw_storefront_lights_bay_variant(mut t: TexRgba, style: u64, b: u64, se
 /// sign lightboxes); channels clamped below clipping (<= 236).
 pub fn facade_storefront_lights(style: u64, variant: u64) -> TexRgba {
     let mut_t = tex_new(STRIP_W, STRIP_H)
-    let seed = 5000u64 + style * 89u64 + variant * 17u64
+    let seed = 1000u64 + style * 97u64 + variant * 13u64
     let b = 0u64
     while b < STRIP_BAYS {
         draw_storefront_lights_bay_variant(mut mut_t, style, b, seed, variant)
@@ -530,6 +529,117 @@ pub fn facade_storefront_lights(style: u64, variant: u64) -> TexRgba {
         i += 1u64
     }
     mut_t
+}
+
+// ---------------------------------------------------------------- lit sign probe
+
+priv fn lit_sum_rgb(p: [u8; 4]) -> f64 {
+    p[0].to_f64() + p[1].to_f64() + p[2].to_f64()
+}
+
+/// Probe of one bay's night sign lightbox: compares the emissive strip's
+/// brightness mask against the albedo sign's lettering mask. Proves the
+/// lightbox is the actual sign panel (glyph-shaped bright mask on a dimmer
+/// backlit field), not a blank pale square.
+@derive(Copy, Eq)
+pub struct LitSignProbe {
+    pub glyph_px: u64
+    pub bg_px: u64
+    pub panel_px: u64
+    pub glyph_mean: f64
+    pub bg_mean: f64
+    pub contrast: f64
+    pub bright_px: u64
+    pub bright_on_glyph: u64
+    pub precision: f64
+    pub recall: f64
+    pub max_channel: u64
+    pub ok: bool
+}
+
+/// Computes the lit-sign mask probe for `(style, variant, bay)` from the
+/// storefront albedo (`fg` lettering mask) and emissive strips.
+pub fn sign_light_mask_probe(style: u64, variant: u64, bay: u64) -> LitSignProbe {
+    let alb = facade_storefront_texture(style, variant)
+    let lit = facade_storefront_lights(style, variant)
+    let (_, fg) = sign_palette(style)
+    let p = storefront_sign_panel(style, variant, bay)
+    let x1 = p.x0 + p.w
+    let y1 = p.y0 + p.h
+    // interior probe window: skip frame rims and the underline accent row
+    let rx0 = p.x0 + 2i64
+    let rx1 = x1 - 2i64
+    let ry0 = p.y0 + if p.h >= 16i64 { 4i64 } else { 3i64 }
+    let ry1 = if p.h >= 16i64 { y1 - 4i64 } else { y1 - 2i64 }
+    let mut_glyph_n = 0u64
+    let mut_bg_n = 0u64
+    let mut_glyph_sum = 0.0
+    let mut_bg_sum = 0.0
+    let mut_maxc = 0u64
+    // first pass: albedo masks + mean emissive levels
+    let y = ry0
+    while y < ry1 {
+        let x = rx0
+        while x < rx1 {
+            let a = rgba_at(alb, x.to_u64(), y.to_u64())
+            let l = rgba_at(lit, x.to_u64(), y.to_u64())
+            let is_glyph = a[0] == fg[0] && a[1] == fg[1] && a[2] == fg[2]
+            if l[0].to_u64() > mut_maxc { mut_maxc = l[0].to_u64() }
+            if l[1].to_u64() > mut_maxc { mut_maxc = l[1].to_u64() }
+            if l[2].to_u64() > mut_maxc { mut_maxc = l[2].to_u64() }
+            if is_glyph {
+                mut_glyph_n += 1u64
+                mut_glyph_sum += lit_sum_rgb(l)
+            } else {
+                mut_bg_n += 1u64
+                mut_bg_sum += lit_sum_rgb(l)
+            }
+            x += 1i64
+        }
+        y += 1i64
+    }
+    let glyph_mean = if mut_glyph_n > 0u64 { mut_glyph_sum / mut_glyph_n.to_f64() } else { 0.0 }
+    let bg_mean = if mut_bg_n > 0u64 { mut_bg_sum / mut_bg_n.to_f64() } else { 0.0 }
+    let thresh = (glyph_mean + bg_mean) * 0.5
+    // second pass: bright-pixel mask (should follow the glyph mask)
+    let mut_bright = 0u64
+    let mut_on_glyph = 0u64
+    let y2 = ry0
+    while y2 < ry1 {
+        let x2 = rx0
+        while x2 < rx1 {
+            let a = rgba_at(alb, x2.to_u64(), y2.to_u64())
+            let l = rgba_at(lit, x2.to_u64(), y2.to_u64())
+            let is_glyph = a[0] == fg[0] && a[1] == fg[1] && a[2] == fg[2]
+            if lit_sum_rgb(l) > thresh {
+                mut_bright += 1u64
+                if is_glyph { mut_on_glyph += 1u64 }
+            }
+            x2 += 1i64
+        }
+        y2 += 1i64
+    }
+    let panel_px = (rx1 - rx0).to_u64() * (ry1 - ry0).to_u64()
+    let contrast = glyph_mean - bg_mean
+    let precision = if mut_bright > 0u64 { mut_on_glyph.to_f64() / mut_bright.to_f64() } else { 0.0 }
+    let recall = if mut_glyph_n > 0u64 { mut_on_glyph.to_f64() / mut_glyph_n.to_f64() } else { 0.0 }
+    let ok = mut_glyph_n >= 25u64 && mut_bg_n >= 100u64
+        && contrast > 60.0 && precision >= 0.85 && recall >= 0.85
+        && mut_maxc <= 236u64 && mut_glyph_n * 100u64 <= panel_px * 55u64
+    LitSignProbe {
+        glyph_px: mut_glyph_n,
+        bg_px: mut_bg_n,
+        panel_px: panel_px,
+        glyph_mean: glyph_mean,
+        bg_mean: bg_mean,
+        contrast: contrast,
+        bright_px: mut_bright,
+        bright_on_glyph: mut_on_glyph,
+        precision: precision,
+        recall: recall,
+        max_channel: mut_maxc,
+        ok: ok,
+    }
 }
 
 // ---------------------------------------------------------------- roof tiles
@@ -549,10 +659,10 @@ pub fn roof_texture(variant: u64) -> TexRgba {
             let n2 = periodic_noise_xy(xf, yf, 32i64, 32i64, seed + 7u64)
             let n3 = periodic_noise_xy(xf, yf, 96i64, 96i64, seed + 13u64)
             let peb = hash_unit(x / 2u64, y / 2u64, seed + 21u64)
-            let seam = if x % 128u64 < 2u64 || y % 128u64 < 2u64 { 0.84 } else { 1.0 }
-            let patch = 0.94 + 0.10 * hash_unit(x / 128u64, y / 128u64, seed + 33u64)
-            let v = (0.60 + 0.22 * n1 + 0.16 * (n2 - 0.5) + 0.10 * (n3 - 0.5) + 0.16 * (peb - 0.5)) * seam * patch
-            let vc = clamp(v, 0.25, 1.0)
+            let seam = if x % 128u64 < 2u64 || y % 128u64 < 2u64 { 0.86 } else { 1.0 }
+            let patch = 0.95 + 0.06 * hash_unit(x / 128u64, y / 128u64, seed + 33u64)
+            let v = (0.68 + 0.10 * n1 + 0.06 * (n2 - 0.5) + 0.04 * (n3 - 0.5) + 0.04 * (peb - 0.5)) * seam * patch
+            let vc = clamp(v, 0.45, 0.92)
             let at = (y * ROOF_W + x) * 4u64
             t.rgba[at] = byte_from_unit(vc * 0.97)
             t.rgba[at + 1u64] = byte_from_unit(vc * 0.96)
@@ -572,7 +682,8 @@ pub fn roof_pitched_texture(style: u64, variant: u64) -> TexRgba {
     let seed = 9000u64 + style * 41u64 + variant * 19u64
     let mode = if style == STYLE_BRICK { 0u64 }       // terracotta shingle
         else if style == STYLE_RENDER { 1u64 }         // grey shingle
-        else if style == STYLE_WAREHOUSE || style == STYLE_CIVIC { 2u64 } // slate
+        else if style == STYLE_WAREHOUSE { 4u64 }      // galvanised standing-seam metal (calm)
+        else if style == STYLE_CIVIC { 2u64 }          // slate
         else { 3u64 }                                   // tar membrane
     let y = 0u64
     while y < ROOF_H {
@@ -624,6 +735,19 @@ pub fn roof_pitched_texture(style: u64, variant: u64) -> TexRgba {
                 t.rgba[at] = byte_from_unit(clamp(mut_v * 0.94, 0.1, 1.0))
                 t.rgba[at + 1u64] = byte_from_unit(clamp(mut_v * 0.96, 0.1, 1.0))
                 t.rgba[at + 2u64] = byte_from_unit(clamp(mut_v * 0.99, 0.1, 1.0))
+                t.rgba[at + 3u64] = 255u8
+            } else if mode == 4u64 {
+                // galvanised standing-seam metal (v0.4.1): calm mid-grey sheet
+                // with 64 px vertical standing seams and subtle 128 px panel laps
+                let seam_v = if x % 64u64 < 2u64 { 0.90 } else if x % 64u64 == 2u64 { 1.04 } else { 1.0 }
+                let lap = if y % 128u64 < 2u64 { 0.94 } else { 1.0 }
+                let panel = 0.96 + 0.05 * hash_unit(x / 64u64, y / 128u64, seed + 27u64)
+                let grain = (hash_unit(x / 2u64, y / 2u64, seed + 31u64) - 0.5) * 0.025
+                let ppv = (0.58 + grain) * seam_v * lap * panel
+                let at = (y * ROOF_W + x) * 4u64
+                t.rgba[at] = byte_from_unit(clamp(ppv * 0.98, 0.3, 0.85))
+                t.rgba[at + 1u64] = byte_from_unit(clamp(ppv * 0.99, 0.3, 0.85))
+                t.rgba[at + 2u64] = byte_from_unit(clamp(ppv * 1.01, 0.3, 0.85))
                 t.rgba[at + 3u64] = 255u8
             } else {
                 // tar membrane: 64 px panels, lap seams, blisters
