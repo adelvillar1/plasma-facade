@@ -180,6 +180,37 @@ priv fn gen_hashes() -> str {
             out.push_str("${s}\t${v}\troof\t${set.roof.w}\t${set.roof.h}\t${set.roof.rgba.len()}\t${sha_hex(set.roof.rgba)}\n")
             out.push_str("${s}\t${v}\tpitched\t${set.roof_pitched.w}\t${set.roof_pitched.h}\t${set.roof_pitched.rgba.len()}\t${sha_hex(set.roof_pitched.rgba)}\n")
             out.push_str("${s}\t${v}\tgable\t${set.gable.w}\t${set.gable.h}\t${set.gable.rgba.len()}\t${sha_hex(set.gable.rgba)}\n")
+            out.push_str("${s}\t${v}\twall_normal\t${set.wall_normal.w}\t${set.wall_normal.h}\t${set.wall_normal.rgba.len()}\t${sha_hex(set.wall_normal.rgba)}\n")
+            v += 1u64
+        }
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn gen_materials() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tname\tmasonry_roughness\tmasonry_specular\tmasonry_env\tglass_roughness\tglass_specular\tglass_env\tglass_metallic\tstorefront_roughness\tstorefront_env\troof_roughness\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let m = style_material(s)
+        out.push_str("${s}\t${style_name(s)}\t${fmt_dec(m.masonry_roughness, 3)}\t${fmt_dec(m.masonry_specular, 3)}\t${fmt_dec(m.masonry_env, 3)}\t${fmt_dec(m.glass_roughness, 3)}\t${fmt_dec(m.glass_specular, 3)}\t${fmt_dec(m.glass_env, 3)}\t${fmt_dec(m.glass_metallic, 3)}\t${fmt_dec(m.storefront_roughness, 3)}\t${fmt_dec(m.storefront_env, 3)}\t${fmt_dec(m.roof_roughness, 3)}\n")
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// Layout family table: per style x variant the structural families, door
+/// bay, sign glyph style and tenant name, plus warehouse sub-form and the
+/// per-building variant cycle sample (pick_variant_for_building index 0..7).
+priv fn gen_layout_variants() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tvariant\tmullion\tlintel\tsill\tground_plan\tdoor_bay\tsign_glyph\twarehouse_form\ttenant\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let v = 0u64
+        while v < VARIANTS {
+            out.push_str("${s}\t${v}\t${mullion_pattern(s, v)}\t${lintel_family(s, v)}\t${sill_family(s, v)}\t${ground_plan(s, v)}\t${door_bay_variant(s, v)}\t${sign_glyph_style(s, v)}\t${warehouse_form(v)}\t${sign_tenant(s, 1000u64 + s * 97u64 + v * 13u64, 0u64)}\n")
             v += 1u64
         }
         s += 1u64
@@ -635,20 +666,20 @@ priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
         let sl = storefront_lights_png(s, 0u64)
         let pp = roof_pitched_png(s, 0u64)
         let gp = gable_png(s, 0u64)
-        let files: [str; 6] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png", "gable_${name}.png"]
-        let comps: [str; 6] = ["wall", "wall_lights", "storefront", "storefront_lights", "pitched", "gable"]
-        if !save_bytes("tests/fixtures/${files[0]}", wb) { mut_ok = false }
-        out.push_str("${files[0]}\t${s}\t0\t${comps[0]}\t${wb.len()}\t${sha_hex(wb)}\n")
-        if !save_bytes("tests/fixtures/${files[1]}", wl) { mut_ok = false }
-        out.push_str("${files[1]}\t${s}\t0\t${comps[1]}\t${wl.len()}\t${sha_hex(wl)}\n")
-        if !save_bytes("tests/fixtures/${files[2]}", sb) { mut_ok = false }
-        out.push_str("${files[2]}\t${s}\t0\t${comps[2]}\t${sb.len()}\t${sha_hex(sb)}\n")
-        if !save_bytes("tests/fixtures/${files[3]}", sl) { mut_ok = false }
-        out.push_str("${files[3]}\t${s}\t0\t${comps[3]}\t${sl.len()}\t${sha_hex(sl)}\n")
-        if !save_bytes("tests/fixtures/${files[4]}", pp) { mut_ok = false }
-        out.push_str("${files[4]}\t${s}\t0\t${comps[4]}\t${pp.len()}\t${sha_hex(pp)}\n")
-        if !save_bytes("tests/fixtures/${files[5]}", gp) { mut_ok = false }
-        out.push_str("${files[5]}\t${s}\t0\t${comps[5]}\t${gp.len()}\t${sha_hex(gp)}\n")
+        let wn = wall_normal_png(s, 0u64)
+        let files: [str; 7] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png", "gable_${name}.png", "wall_normal_${name}.png"]
+        let comps: [str; 7] = ["wall", "wall_lights", "storefront", "storefront_lights", "pitched", "gable", "wall_normal"]
+        let datas: [Vec<u8>; 7] = [wb, wl, sb, sl, pp, gp, wn]
+        let k = 0u64
+        while k < 7u64 {
+            if !save_bytes("tests/fixtures/${files[k]}", datas[k].clone()) { mut_ok = false }
+            out.push_str("${files[k]}\t${s}\t0\t${comps[k]}\t${datas[k].len()}\t${sha_hex(datas[k])}\n")
+            k += 1u64
+        }
+        // sign panel fixture (256x64) per style, seed 0
+        let sp = sign_panel_png(s, 0u64)
+        if !save_bytes("tests/fixtures/sign_${name}.png", sp.clone()) { mut_ok = false }
+        out.push_str("sign_${name}.png\t${1000u64 + s}\t0\tsign\t${sp.len()}\t${sha_hex(sp)}\n")
         s += 1u64
     }
     let rb = roof_png(0u64)
@@ -660,7 +691,7 @@ priv fn write_png_fixtures() -> bool needs { std.sys.Fs } {
 
 priv fn build_notes() -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("# Fixture provenance (`facade` v0.3.1)\n\n")
+    b.push_str("# Fixture provenance (`facade` v0.4.0)\n\n")
     b.push_str("Everything in this directory is produced by running the library itself through\n")
     b.push_str("`examples/gen_fixtures.blood` (namespace `facade`, root `facade.main`):\n\n")
     b.push_str("```sh\nblood run --release facade.main\n```\n\n")
@@ -673,10 +704,14 @@ priv fn build_notes() -> str {
     b.push_str("- `store_<style>.png`, `store_lights_<style>.png` — 256x128 storefront albedo / emissive strips\n")
     b.push_str("- `pitched_<style>.png` — 256² pitched roof detail tile; `roof_v0.png` — 256² flat roof tile\n")
     b.push_str("- `gable_<style>.png` — 512x256 plain-masonry gable-end tile (v0.3.1 wall-base crop)\n")
+    b.push_str("- `wall_normal_<style>.png` — 512² tangent-space wall normal map (linear RGB 0.5n+0.5, alpha 255; v0.4.0)\n")
+    b.push_str("- `sign_<style>.png` — 256x64 legible pseudo-lettering sign panel fixture (seed 0; v0.4.0)\n")
     b.push_str("- `style_table.tsv` — every `StyleSpec` field per style\n")
     b.push_str("- `wall_fit_cases.tsv` — `wall_fit` outputs for 7 wall/height pairs x 6 styles (incl. tiny/odd/tall)\n")
-    b.push_str("- `hashes.tsv` — SHA-256 of every texture of every style x 4 variants (24 sets x 7 textures)\n")
-    b.push_str("- `png_hashes.tsv` — SHA-256 + byte size of the committed PNG fixtures (variant 0)\n")
+    b.push_str("- `hashes.tsv` — SHA-256 of every texture of every style x 4 variants (24 sets x 8 textures incl. wall_normal)\n")
+    b.push_str("- `png_hashes.tsv` — SHA-256 + byte size of the committed PNG fixtures (48 style PNGs + 6 sign panels + roof_v0)\n")
+    b.push_str("- `materials.tsv` — `style_material(style)` PBR parameter table for gpu3d material v2 (v0.4.0)\n")
+    b.push_str("- `layout_variants.tsv` — per style x variant structural families (mullion/lintel/sill/ground plan/door bay/sign glyph/warehouse form/tenant; v0.4.0)\n")
     b.push_str("- `probes.tsv` — pixel probes at fixed wall/storefront coordinates\n")
     b.push_str("- `lit_stats.tsv` — room-run / intensity / clipping statistics per style x 16 variants and aggregate (variant 99)\n")
     b.push_str("- `emissive_probes.tsv` — per-style aggregate over 16 variants: run-length histogram, cool share, dim cool cells, blind cover fractions (1/4, 1/2, 3/4), curtains/furniture/clear counts, clipping fraction, per-column cool share range\n")
@@ -684,7 +719,7 @@ priv fn build_notes() -> str {
     b.push_str("- `mesh_cases.tsv` — per-building tri counts, vertex/index counts, bounds and slot usage\n")
     b.push_str("- `city_totals.tsv` — 25-building `test_city_specs()` totals per style\n\n")
     b.push_str("## Texture memory\n\n")
-    b.push_str("- Per style: 1024² wall + 512² lights + 256x128 x2 strips + 256² x2 roofs + 512x256 gable = ${texture_bytes_per_style()} bytes (${fmt_dec(texture_bytes_per_style().to_f64() / 1048576.0, 3)} MiB)\n")
+    b.push_str("- Per style: 1024² wall + 512² lights + 256x128 x2 strips + 256² x2 roofs + 512x256 gable + 512² wall normal = ${texture_bytes_per_style()} bytes (${fmt_dec(texture_bytes_per_style().to_f64() / 1048576.0, 3)} MiB)\n")
     b.push_str("- All 6 styles, one variant each: ${texture_bytes_all_styles()} bytes (${fmt_dec(texture_bytes_all_styles().to_f64() / 1048576.0, 3)} MiB; <= 48 MB ceiling)\n")
     b.push_str("- All 6 styles x 4 variants: ${texture_bytes_all_variants()} bytes (${fmt_dec(texture_bytes_all_variants().to_f64() / 1048576.0, 3)} MiB); pick variant + wear per building with `pick_variant_wear` and upload only needed variants\n\n")
     b.push_str("## PNG fixture digests (variant 0)\n\n")
@@ -692,13 +727,15 @@ priv fn build_notes() -> str {
     let s = 0u64
     while s < STYLE_COUNT {
         let name = style_name(s)
-        let files: [str; 6] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png", "gable_${name}.png"]
-        let datas: [Vec<u8>; 6] = [wall_png(s, 0u64), wall_lights_png(s, 0u64), storefront_png(s, 0u64), storefront_lights_png(s, 0u64), roof_pitched_png(s, 0u64), gable_png(s, 0u64)]
+        let files: [str; 7] = ["wall_${name}.png", "lights_${name}.png", "store_${name}.png", "store_lights_${name}.png", "pitched_${name}.png", "gable_${name}.png", "wall_normal_${name}.png"]
+        let datas: [Vec<u8>; 7] = [wall_png(s, 0u64), wall_lights_png(s, 0u64), storefront_png(s, 0u64), storefront_lights_png(s, 0u64), roof_pitched_png(s, 0u64), gable_png(s, 0u64), wall_normal_png(s, 0u64)]
         let k = 0u64
-        while k < 6u64 {
+        while k < 7u64 {
             b.push_str("| `${files[k]}` | ${datas[k].len()} | `${sha_hex(datas[k])}` |\n")
             k += 1u64
         }
+        let sp = sign_panel_png(s, 0u64)
+        b.push_str("| `sign_${name}.png` | ${sp.len()} | `${sha_hex(sp)}` |\n")
         s += 1u64
     }
     let rb = roof_png(0u64)
@@ -747,7 +784,7 @@ priv fn build_notes() -> str {
     b.push_str("\n## 25-building test city totals (`city_totals.tsv`)\n\n")
     b.push_str("```\n${gen_city_totals()}```\n")
     b.push_str("\n## Emissive probe aggregates (`emissive_probes.tsv`)\n\n")
-    b.push_str("Room runs are 2–3 bays for glass and grid (no full-width 4-bay rows), 2–4 with occasional 4 on masonry/warehouse; cool (blue) pixel share 28.5–32.2% spread across all four columns; dim cool cells present; blind cover fractions measured from the pixel luminance transition on each lit pane; clipping 0.\n\n```\n")
+    b.push_str("Room runs are 2–3 bays for glass and grid (no full-width 4-bay rows), 2–4 with occasional 4 on masonry/warehouse; cool (blue) pixel share 27.2–32.4% spread across all four columns; dim cool cells present; blind cover fractions measured from the pixel luminance transition on each lit pane; clipping 0 (wall lights clamped <= 246).\n\n```\n")
     b.push_str(gen_emissive_probes())
     b.push_str("```\n")
     b.push_str("\n## Material scale (1024² wall albedo, 256 px cells, derived from bay/floor metrics)\n\n")
@@ -759,7 +796,10 @@ priv fn build_notes() -> str {
     b.push_str("- glass: 256 px curtain-wall bay, 2 vision panes + spandrel + slab band, mullions/transom depth shadows, variant-tinted reflections per pane, blinds/curtains per cell (blue/green/bronze/slate variants).\n")
     b.push_str("\n## Variants & wear\n\n")
     b.push_str("- 4 variants per style select distinct colour schemes: brick red/brown/buff/dark-red; render cream/grey/pale-green/sand; glass blue/green/bronze/slate; grid light/dark/warm/cool concrete; warehouse grey/blue-grey/rust/olive; civic cream/stone/grey/sandstone.\n")
-    b.push_str("- wear (`WEAR_CLEAN` / `WEAR_WEATHERED`) selects weathering intensity in the 1024² detail overlay (rain streaks, soot, efflorescence, bottom-row grime); `pick_variant_wear(style, seed)` picks both from a building seed; `facade_texture_set_wear(style, variant, wear)` builds it.\n")
+    b.push_str("- wear (`WEAR_CLEAN` / `WEAR_WEATHERED`) selects weathering intensity in the 1024² detail overlay (rain streaks, soot, efflorescence, bottom-row grime); `pick_variant_wear(style, seed)` picks both from a building seed, `pick_variant_for_building(style, seed, index)` cycles variants across a block; `facade_texture_set_wear(style, variant, wear)` builds the set (8 textures incl. `wall_normal`).\n")
+    b.push_str("- v0.4.0 variant families: each variant also selects structural differences (mullion pattern 0..3, lintel family 0..2, sill family 0..2, ground plan, entrance bay/door room, sign glyph style 0..3, warehouse sub-form 0..3) recorded in `layout_variants.tsv`; `style_material(style)` gives PBR parameters in `materials.tsv`.\n")
+    b.push_str("- v0.4.0 signs: deterministic 5x7 pixel font (A-Z, 0-9, &, -, ., space) in four glyph styles (block, drop-shadow, condensed, slab-serif), 16 curated generic tenant names, framed fascia boards on every storefront bay (dark or light palette per style) and an emissive sign lightbox at night; hanging blade sign geometry remains a tint-only board.\n")
+    b.push_str("- v0.4.0 normal maps: 512² linear RGB tangent-space normals (`0.5n+0.5`) from analytic per-style height fields (brick mortar recess/brick bevel/face offsets, render trowel noise, glass frame/spandrel, grid panel joints, warehouse corrugated ribs, civic ashlar joints, recessed glass panes with 2 px bevel); flat pane interiors decode to (128,128,255); encode gain 2.6.\n")
     b.push_str("\n## Regenerating\n\n")
     b.push_str("Run the command above from the repo root; it rewrites every fixture and this file.\n")
     b.to_str() ?? ""
@@ -774,6 +814,8 @@ priv fn write_all() -> bool needs { std.sys.Fs } {
     if !save_text("tests/fixtures/lit_stats.tsv", gen_lit_stats()) { mut_ok = false }
     if !save_text("tests/fixtures/emissive_probes.tsv", gen_emissive_probes()) { mut_ok = false }
     if !save_text("tests/fixtures/storefront_stats.tsv", gen_storefront_stats()) { mut_ok = false }
+    if !save_text("tests/fixtures/materials.tsv", gen_materials()) { mut_ok = false }
+    if !save_text("tests/fixtures/layout_variants.tsv", gen_layout_variants()) { mut_ok = false }
     if !save_text("tests/fixtures/mesh_cases.tsv", gen_mesh_cases()) { mut_ok = false }
     if !save_text("tests/fixtures/city_totals.tsv", gen_city_totals()) { mut_ok = false }
     if !write_png_fixtures() { mut_ok = false }
@@ -798,11 +840,11 @@ priv fn write_default_tiles(dir: str) -> bool needs { std.sys.Fs } {
         let (v, w) = default_variant_wear(s)
         let ts = facade_texture_set_wear(s, v, w)
         let name = style_name(s)
-        let files: [str; 7] = ["${name}_wall.png", "${name}_wall_lights.png", "${name}_storefront.png", "${name}_storefront_lights.png", "${name}_roof.png", "${name}_roof_pitched.png", "${name}_gable.png"]
-        let comps: [str; 7] = ["wall", "wall_lights", "storefront", "storefront_lights", "roof", "roof_pitched", "gable"]
-        let texs: [TexRgba; 7] = [ts.wall.clone(), ts.wall_lights.clone(), ts.storefront.clone(), ts.storefront_lights.clone(), ts.roof.clone(), ts.roof_pitched.clone(), ts.gable.clone()]
+        let files: [str; 8] = ["${name}_wall.png", "${name}_wall_lights.png", "${name}_storefront.png", "${name}_storefront_lights.png", "${name}_roof.png", "${name}_roof_pitched.png", "${name}_gable.png", "${name}_wall_normal.png"]
+        let comps: [str; 8] = ["wall", "wall_lights", "storefront", "storefront_lights", "roof", "roof_pitched", "gable", "wall_normal"]
+        let texs: [TexRgba; 8] = [ts.wall.clone(), ts.wall_lights.clone(), ts.storefront.clone(), ts.storefront_lights.clone(), ts.roof.clone(), ts.roof_pitched.clone(), ts.gable.clone(), ts.wall_normal.clone()]
         let k = 0u64
-        while k < 7u64 {
+        while k < 8u64 {
             let bytes = to_png(texs[k].clone())
             let path = std.path.join(dir.clone(), files[k].clone())
             if !save_bytes(path, bytes.clone()) { mut_ok = false }
@@ -813,11 +855,11 @@ priv fn write_default_tiles(dir: str) -> bool needs { std.sys.Fs } {
     }
     if !save_text(std.path.join(dir.clone(), "manifest.tsv".clone()), mf.to_str() ?? "") { mut_ok = false }
     let notes = std.bytes.Bytes.new()
-    notes.push_str("# Baked default facade tiles (`facade` v0.3.1)\n\n")
+    notes.push_str("# Baked default facade tiles (`facade` v0.4.0)\n\n")
     notes.push_str("Generated by the library itself — do not hand-edit. Written from the repo\nroot by `blood run --release facade.main -- --tiles-dir <dir>` (or the same\ncommand in a consumer workspace that lists `plasma/facade` as a member):\n\n")
     notes.push_str("```sh\nblood run --release facade.main -- --tiles-dir data/assets/facade_tiles\n```\n\n")
     notes.push_str("One default `(variant, wear)` per style from `default_variant_wear(style)`:\n")
-    notes.push_str("brick (0, clean), render (1, weathered), glass (0, clean), grid (1, clean),\nwarehouse (3, weathered), civic (3, weathered). Seven PNGs per style: 1024²\nwall albedo, 512² wall lights, 256x128 storefront, 256x128 storefront lights,\n256² flat roof, 256² pitched roof, 512x256 gable-end masonry tile. Each PNG\ndecodes to the exact `TexSet` RGBA bytes the runtime generator would build\n(lossless PNG); `manifest.tsv` pins style, variant, wear, byte size and\nsha256 for every file.\n")
+    notes.push_str("brick (0, clean), render (1, weathered), glass (0, clean), grid (1, clean),\nwarehouse (3, weathered), civic (3, weathered). Eight PNGs per style: 1024²\nwall albedo, 512² wall lights, 256x128 storefront, 256x128 storefront lights,\n256² flat roof, 256² pitched roof, 512x256 gable-end masonry tile and the\n512² tangent-space wall normal map (`0.5n+0.5` linear RGB, alpha 255; v0.4.0).\nEach PNG decodes to the exact `TexSet` RGBA bytes the runtime generator would\nbuild (lossless PNG); `manifest.tsv` pins style, variant, wear, byte size and\nsha256 for every file (48 PNGs + manifest).\n")
     if !save_text(std.path.join(dir.clone(), "NOTES.md".clone()), notes.to_str() ?? "") { mut_ok = false }
     mut_ok
 }

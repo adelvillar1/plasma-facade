@@ -383,6 +383,64 @@ pub fn pick_variant_wear(style: u64, seed: u64) -> (u64, u64) {
     (vi, if w { WEAR_CLEAN } else { WEAR_WEATHERED })
 }
 
+/// Deterministic per-building variant cycle (v0.4.0): walks variants 0..3
+/// across a street/block starting at a style+seed hash offset, so adjacent
+/// same-style buildings get different structural families instead of the
+/// same palette. `index` is the building's ordinal within its style.
+pub fn pick_variant_for_building(style: u64, seed: u64, index: u64) -> u64 {
+    (index + (hash_u(style + 3u64, seed, 0xFACADEu64) % VARIANTS)) % VARIANTS
+}
+
+/// Structural lintel family per style/variant (0 dressed stone + keystone,
+/// 1 soldier/header course or plain band, 2 two-piece split stone lintel;
+/// styles without lintels map to family 0). At least 3 families per style
+/// across variants 0..3.
+pub fn lintel_family(style: u64, variant: u64) -> u64 {
+    (variant + style) % 3u64
+}
+
+/// Structural sill family per style/variant (0 flat projecting sill,
+/// 1 bracketed sill with two corbel blocks, 2 deep drip-nosed sill).
+pub fn sill_family(style: u64, variant: u64) -> u64 {
+    (variant + style * 2u64 + 1u64) % 3u64
+}
+
+/// Window mullion pattern per style/variant (0 = the v0.3.1 baseline sash;
+/// 1..3 alternate structurally distinct muntin layouts drawn into both the
+/// 1024² wall albedo and the 512² lights frame cuts).
+pub fn mullion_pattern(style: u64, variant: u64) -> u64 {
+    let _ = style
+    variant % 4u64
+}
+
+/// Ground-floor plan family per style/variant (0 = baseline storefront bay
+/// plan; 1..3 alternate door bay / display rhythm; warehouse maps to
+/// `warehouse_form`).
+pub fn ground_plan(style: u64, variant: u64) -> u64 {
+    let _ = style
+    variant % 4u64
+}
+
+/// Storefront entrance bay index for `(style, variant)`: variant 0 keeps the
+/// shipped `door_bay(style)`, each later variant cycles the entrance to the
+/// next bay so the four variants place the door in four different bays.
+pub fn door_bay_variant(style: u64, variant: u64) -> u64 {
+    (door_bay(style) + variant) % STRIP_BAYS
+}
+
+/// Warehouse sub-form per variant (0 = standard shutters bays 0/2 + personnel
+/// door bay 1 + strip bay 3; 1 = wide roll doors bays 1/3 + strip bays 0/2;
+/// 2 = twin personnel doors bays 0/2 + strip bays 1/3; 3 = glazed loading
+/// hall: three strip bays + wide door bay 1).
+pub fn warehouse_form(variant: u64) -> u64 {
+    variant % 4u64
+}
+
+/// Number of distinct flat-roof unit forms (`roof_unit_kinds` bits 0..4).
+pub fn roof_unit_forms() -> u64 {
+    5u64
+}
+
 /// Shipped default `(variant, wear)` per style (v0.3.1): the single variant
 /// each style's pre-baked tile set ships (see `bake_default_tiles`). The
 /// variant/wear picks are the ones the Wave 8 app fixtures were tuned with:

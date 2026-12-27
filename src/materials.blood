@@ -1,0 +1,115 @@
+/// Renderer-agnostic PBR material parameters per facade style (v0.4.0):
+/// feeds a material-v2 renderer's GGX/IBL uniforms (gpu3d v0.12 `MeshOpts`
+/// `roughness`/`specular`/`metallic`/`env_reflect`). Pure numbers only — the
+/// library never touches a renderer; consumers apply them per draw group.
+namespace facade
+
+/// Material parameter block for one facade style. Field meanings mirror the
+/// gpu3d v0.12 material model (scalar roughness only; no roughness texture):
+///
+/// - `masonry_*`: wall albedo meshes (`CityMesh.upper`, `gables`).
+/// - `glass_*`: upper-facade glazing (curtain wall / window-heavy styles:
+///   reflective, low roughness, dielectric-to-metal sky reflection).
+/// - `storefront_roughness` / `storefront_env`: ground-floor shop glass strip
+///   (day sky sheen + emissive at night).
+/// - `roof_roughness`: flat and pitched roof meshes (matte gravel/shingle/slate).
+pub struct StyleMaterial {
+    pub masonry_roughness: f64
+    pub masonry_specular: f64
+    pub masonry_env: f64
+    pub glass_roughness: f64
+    pub glass_specular: f64
+    pub glass_env: f64
+    pub glass_metallic: f64
+    pub storefront_roughness: f64
+    pub storefront_env: f64
+    pub roof_roughness: f64
+}
+
+/// Material parameters for `style` (0..STYLE_COUNT; unknown ids fall back to
+/// the civic palette like `style_spec`). Deterministic fixed table per style;
+/// glass values sit in the 0.08–0.20 roughness / 0.75–1.0 specular /
+/// 0.60–0.95 env / 0.25–0.60 metallic band, masonry is matte (roughness
+/// 0.62–0.88, low specular/env), storefront glass is glossy (roughness
+/// 0.08–0.20, env 0.70–0.95) and roofs are matte (roughness 0.75–0.95).
+pub fn style_material(style: u64) -> StyleMaterial {
+    if style == STYLE_BRICK {
+        StyleMaterial {
+            masonry_roughness: 0.82
+            masonry_specular: 0.06
+            masonry_env: 0.03
+            glass_roughness: 0.14
+            glass_specular: 0.86
+            glass_env: 0.76
+            glass_metallic: 0.36
+            storefront_roughness: 0.12
+            storefront_env: 0.86
+            roof_roughness: 0.90
+        }
+    } else if style == STYLE_RENDER {
+        StyleMaterial {
+            masonry_roughness: 0.86
+            masonry_specular: 0.05
+            masonry_env: 0.02
+            glass_roughness: 0.12
+            glass_specular: 0.90
+            glass_env: 0.80
+            glass_metallic: 0.40
+            storefront_roughness: 0.12
+            storefront_env: 0.86
+            roof_roughness: 0.88
+        }
+    } else if style == STYLE_GLASS {
+        StyleMaterial {
+            masonry_roughness: 0.36
+            masonry_specular: 0.34
+            masonry_env: 0.24
+            glass_roughness: 0.10
+            glass_specular: 0.95
+            glass_env: 0.85
+            glass_metallic: 0.50
+            storefront_roughness: 0.10
+            storefront_env: 0.90
+            roof_roughness: 0.80
+        }
+    } else if style == STYLE_GRID {
+        StyleMaterial {
+            masonry_roughness: 0.72
+            masonry_specular: 0.10
+            masonry_env: 0.05
+            glass_roughness: 0.13
+            glass_specular: 0.88
+            glass_env: 0.78
+            glass_metallic: 0.38
+            storefront_roughness: 0.12
+            storefront_env: 0.86
+            roof_roughness: 0.86
+        }
+    } else if style == STYLE_WAREHOUSE {
+        StyleMaterial {
+            masonry_roughness: 0.48
+            masonry_specular: 0.30
+            masonry_env: 0.14
+            glass_roughness: 0.16
+            glass_specular: 0.80
+            glass_env: 0.70
+            glass_metallic: 0.30
+            storefront_roughness: 0.14
+            storefront_env: 0.80
+            roof_roughness: 0.80
+        }
+    } else {
+        StyleMaterial {
+            masonry_roughness: 0.80
+            masonry_specular: 0.07
+            masonry_env: 0.03
+            glass_roughness: 0.12
+            glass_specular: 0.90
+            glass_env: 0.80
+            glass_metallic: 0.40
+            storefront_roughness: 0.12
+            storefront_env: 0.85
+            roof_roughness: 0.85
+        }
+    }
+}

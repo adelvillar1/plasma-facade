@@ -397,18 +397,20 @@ test "texture set sizes and memory budget" {
     assert ts.roof.w == 256u64 && ts.roof.h == 256u64
     assert ts.roof_pitched.w == 256u64 && ts.roof_pitched.h == 256u64
     assert ts.gable.w == 512u64 && ts.gable.h == 256u64 && ts.gable.rgba.len() == 524288u64
+    assert ts.wall_normal.w == 512u64 && ts.wall_normal.h == 512u64 && ts.wall_normal.rgba.len() == 1048576u64
     assert ts.sizes.wall_w == 1024u64 && ts.sizes.wall_h == 1024u64
     assert ts.sizes.strip_w == 256u64 && ts.sizes.strip_h == 128u64
     assert ts.sizes.roof_w == 256u64 && ts.sizes.roof_h == 256u64
     assert ts.sizes.gable_w == 512u64 && ts.sizes.gable_h == 256u64
-    let per = 1024u64 * 1024u64 * 4u64 + 512u64 * 512u64 * 4u64 + 256u64 * 128u64 * 4u64 * 2u64 + 256u64 * 256u64 * 4u64 * 2u64 + 512u64 * 256u64 * 4u64
+    assert ts.sizes.wall_normal_w == 512u64 && ts.sizes.wall_normal_h == 512u64
+    let per = 1024u64 * 1024u64 * 4u64 + 512u64 * 512u64 * 4u64 + 256u64 * 128u64 * 4u64 * 2u64 + 256u64 * 256u64 * 4u64 * 2u64 + 512u64 * 256u64 * 4u64 + 512u64 * 512u64 * 4u64
     assert texture_bytes_per_style() == per
-    assert per == 6553600u64
+    assert per == 7602176u64
     assert ts.sizes.total_bytes == per
     assert texset_bytes(ts) == per
     assert rgba_len(ts.wall) == 4194304u64
     assert texture_bytes_all_styles() == per * 6u64
-    assert texture_bytes_all_styles() == 39321600u64
+    assert texture_bytes_all_styles() == 45613056u64
     assert texture_bytes_all_styles() <= 48u64 * 1024u64 * 1024u64
     assert texture_bytes_all_variants() == texture_bytes_all_styles() * VARIANTS
 }
@@ -442,7 +444,7 @@ test "textures are deterministic per (style, variant) and vary across variants/s
 test "hashes.tsv matches regenerated texture bytes for every style and variant" {
     provide { std.sys.Host } {
         let lines = load_text("hashes.tsv")?
-        assert lines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS * 7u64
+        assert lines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS * 8u64
         for i in 1..lines.lines().len() {
             let f = lines.lines()[i].split("\t")
             let s = parse_u64(f[0])
@@ -470,9 +472,14 @@ test "hashes.tsv matches regenerated texture bytes for every style and variant" 
             } else if comp == "pitched" {
                 let t = roof_pitched_texture(s, v)
                 mut_w = t.w; mut_h = t.h; mut_bytes = t.rgba.len(); mut_sha = t_sha_hex(t.rgba)
-            } else {
+            } else if comp == "gable" {
                 let t = gable_texture(s, v)
                 mut_w = t.w; mut_h = t.h; mut_bytes = t.rgba.len(); mut_sha = t_sha_hex(t.rgba)
+            } else if comp == "wall_normal" {
+                let t = wall_normal_texture(s, v)
+                mut_w = t.w; mut_h = t.h; mut_bytes = t.rgba.len(); mut_sha = t_sha_hex(t.rgba)
+            } else {
+                assert false
             }
             assert mut_w == parse_u64(f[3])
             assert mut_h == parse_u64(f[4])
@@ -486,7 +493,7 @@ test "committed PNG fixtures: file hashes match and decode to the recorded RGBA"
     provide { std.sys.Host } {
         let png_lines = load_text("png_hashes.tsv")?
         let hash_lines = load_text("hashes.tsv")?.lines()
-        assert png_lines.lines().len() == 1u64 + STYLE_COUNT * 6u64 + 1u64
+        assert png_lines.lines().len() == 1u64 + STYLE_COUNT * 7u64 + STYLE_COUNT + 1u64
         for i in 1..png_lines.lines().len() {
             let f = png_lines.lines()[i].split("\t")
             let file = f[0]
@@ -507,19 +514,29 @@ test "committed PNG fixtures: file hashes match and decode to the recorded RGBA"
                 mut_ew = 256u64; mut_eh = 256u64
             } else if comp == "gable" {
                 mut_ew = 512u64; mut_eh = 256u64
+            } else if comp == "wall_normal" {
+                mut_ew = 512u64; mut_eh = 512u64
+            } else if comp == "sign" {
+                mut_ew = 256u64; mut_eh = 64u64
             }
             assert img.w == mut_ew && img.h == mut_eh
-            // compare decoded RGBA against hashes.tsv row (roof compares to style 0)
-            let hs = if style > 1000u64 { 0u64 } else { style }
-            let mut_found = false
-            for j in 1..hash_lines.len() {
-                let hf = hash_lines[j].split("\t")
-                if parse_u64(hf[0]) == hs && parse_u64(hf[1]) == 0u64 && hf[2] == comp {
-                    assert t_sha_hex(img.rgba) == hf[6]
-                    mut_found = true
+            if comp == "sign" {
+                // sign panel fixture matches sign_panel_png(style, 0) bytes
+                let sp = sign_panel_png(style - 1000u64, 0u64)
+                assert t_sha_hex(img.rgba) == t_sha_hex(sp) || t_sha_hex(png.decode(sp)? .rgba) == t_sha_hex(img.rgba)
+            } else {
+                // compare decoded RGBA against hashes.tsv row (roof compares to style 0)
+                let hs = if style > 1000u64 { 0u64 } else { style }
+                let mut_found = false
+                for j in 1..hash_lines.len() {
+                    let hf = hash_lines[j].split("\t")
+                    if parse_u64(hf[0]) == hs && parse_u64(hf[1]) == 0u64 && hf[2] == comp {
+                        assert t_sha_hex(img.rgba) == hf[6]
+                        mut_found = true
+                    }
                 }
+                assert mut_found
             }
-            assert mut_found
         }
     }
 }
@@ -1549,7 +1566,7 @@ test "25-building test city: totals fixture, tri budget and all 17 extras slots 
             mut_e[s] += st.extra_tris
         }
         assert mut_cm.n_buildings == 25u64
-        assert city_mesh_tris(mut_cm) <= 60000u64
+        assert city_mesh_tris(mut_cm) <= 150000u64
         assert city_mesh_tris(mut_cm) >= 15000u64
         assert city_mesh_tris(mut_cm) == mut_cm.wall_tris + mut_cm.roof_tris + mut_cm.pitched_tris + mut_cm.gable_tris + mut_cm.extra_tris
         // fixture agreement: per style + total rows
@@ -1659,8 +1676,9 @@ test "style flags gate geometry: pitched vs flat, balconies and awning contribut
     assert st_f.balconies == 0u64 && st_f.dormers == 0u64
     assert c_f.roofs[STYLE_BRICK].indices.len() == 6u64
     assert c_f.pitched[STYLE_BRICK].indices.len() == 0u64
-    // removing 5 balconies x 204 tris accounts for most of the extras drop
-    let expected_drop = st_p.balconies * 204u64
+    // removing balconies accounts for exactly BALCONY_TRIS each (plus a small
+    // seed-independent slack for the roofline)
+    let expected_drop = st_p.balconies * BALCONY_TRIS
     assert st_p.extra_tris > st_f.extra_tris + expected_drop - 201u64
     assert st_p.extra_tris <= st_f.extra_tris + expected_drop + 401u64
 
@@ -1672,7 +1690,7 @@ test "style flags gate geometry: pitched vs flat, balconies and awning contribut
     let sr1 = add_building(mut cr1, r)
     let sr2 = add_building(mut cr2, r_off)
     assert sr1.balconies > 0u64 && sr2.balconies == 0u64
-    assert sr1.extra_tris - sr2.extra_tris == sr1.balconies * 204u64
+    assert sr1.extra_tris - sr2.extra_tris == sr1.balconies * BALCONY_TRIS
 
     // grid: awning toggle changes exactly 6 tris
     let g = t_mesh_case_specs()[3]
@@ -2548,7 +2566,7 @@ test "bay windows: light frame + glazed chevrons project, not black voids" {
         }
         gi += 1u64
     }
-    assert mut_gmax_z > hd + 0.30 && mut_gmax_z <= hd + 0.60
+    assert mut_gmax_z > hd + 0.60 && mut_gmax_z <= hd + 0.85
     assert mut_gmin_z >= hd - 0.02
     assert mut_gmax_y - mut_gmin_y > 1.5
     let mut_fmax_z = -1.0e9
@@ -2624,7 +2642,10 @@ test "storefront fascia is one coherent framed sign panel; glass albedo is dark"
             let x3 = 128u64 + rs[q]
             while x3 < 128u64 + rs[q] + 16u64 {
                 let p = rgba_at(tb, x3, y3)
-                assert p[0] < 130u8 && p[1] < 140u8 && p[2] < 150u8
+                // v0.4.0 daylight glass: sky-gradient reflection (not dead
+                // black, not white); channels stay in a plausible daylight band
+                assert p[0] >= 16u8 && p[1] >= 24u8 && p[2] >= 28u8
+                assert p[0] < 230u8 && p[1] < 235u8 && p[2] < 240u8
                 x3 += 1u64
             }
             y3 += 1u64
@@ -2828,7 +2849,7 @@ test "roof units: four distinct forms by seed; thin quoins; downpipe; planters" 
         assert (m & 4u64) != 0u64
         let mut_bits = 0u64
         let b = 0u64
-        while b < 4u64 {
+        while b < roof_unit_forms() {
             if (m & (1u64 << b)) != 0u64 { mut_bits += 1u64 }
             b += 1u64
         }
@@ -2836,11 +2857,12 @@ test "roof units: four distinct forms by seed; thin quoins; downpipe; planters" 
         mut_or = mut_or | m
         seed += 1u64
     }
-    assert (mut_or & 15u64) == 15u64
+    assert roof_unit_forms() == 5u64
+    assert (mut_or & 31u64) == 31u64
     let mut_allseed = 0u64
     let k = 1u64
     while k <= 80u64 {
-        if roof_unit_kinds(k) == 15u64 { mut_allseed = k }
+        if roof_unit_kinds(k) == 31u64 { mut_allseed = k }
         k += 1u64
     }
     assert mut_allseed > 0u64
@@ -2864,7 +2886,7 @@ test "roof units: four distinct forms by seed; thin quoins; downpipe; planters" 
         qi += 1u64
     }
     assert mut_qmax_z <= hd + 0.16 && mut_qmax_z > hd + 0.05
-    // downpipe geometry at bay 2|3 edge (brick: x = -7.5 + 3*3.75 = 3.75)
+    // corner downpipes at both front corners: base shoe low + hopper at top
     let mut_pipe = 0u64
     let mm = cb.extras[SLOT_METAL]
     let pi = 0u64
@@ -2872,10 +2894,21 @@ test "roof units: four distinct forms by seed; thin quoins; downpipe; planters" 
         let x = mm.positions[pi * 3u64].to_f64()
         let y = mm.positions[pi * 3u64 + 1u64].to_f64()
         let z = mm.positions[pi * 3u64 + 2u64].to_f64()
-        if (x - 3.75).abs() < 0.25 && y < 2.0 && z > hd && z < hd + 0.3 { mut_pipe += 1u64 }
+        if (std.f64.abs(x) - 7.36).abs() < 0.30 && y < 0.35 && z > hd && z < hd + 0.35 { mut_pipe += 1u64 }
         pi += 1u64
     }
     assert mut_pipe > 0u64
+    // no downpipe geometry intrudes into the shopfront bay span at low height
+    let mut_mid = 0u64
+    let mi2 = 0u64
+    while mi2 < mm.positions.len() / 3u64 {
+        let x = mm.positions[mi2 * 3u64].to_f64()
+        let y = mm.positions[mi2 * 3u64 + 1u64].to_f64()
+        let z = mm.positions[mi2 * 3u64 + 2u64].to_f64()
+        if std.f64.abs(x) < 6.5 && y < 1.2 && z > hd + 0.03 && z < hd + 0.13 { mut_mid += 1u64 }
+        mi2 += 1u64
+    }
+    assert mut_mid == 0u64
     // balcony slab uses the mid-tone stone slot; handrail slot is light
     assert cb.extras[SLOT_STONE_MID].positions.len() > 0u64
     let trim = extra_tint(SLOT_TRIM)
@@ -3045,8 +3078,8 @@ test "plinth slab uses concrete SLOT_PLINTH, not the bright trim tint (v0.3.1)" 
     }
 }
 
-test "default_variant_wear ships one baked variant/wear per style; version 0.3.1" {
-    assert version() == "0.3.1"
+test "default_variant_wear ships one baked variant/wear per style; version 0.4.0" {
+    assert version() == "0.4.0"
     assert default_variant_wear(STYLE_BRICK) == (0u64, WEAR_CLEAN)
     assert default_variant_wear(STYLE_RENDER) == (1u64, WEAR_WEATHERED)
     assert default_variant_wear(STYLE_GLASS) == (0u64, WEAR_CLEAN)
@@ -3062,6 +3095,833 @@ test "default_variant_wear ships one baked variant/wear per style; version 0.3.1
         assert ts.sizes.total_bytes == texture_bytes_per_style()
         let g = gable_texture(s, v)
         assert g.rgba.len() == 524288u64
+        s += 1u64
+    }
+}
+
+// ---------------------------------------------------------------- v0.4.0 tests
+
+test "normal maps: 512² per style/variant, deterministic, unit length, energy, PNG roundtrip" {
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let t = wall_normal_texture(s, 0u64)
+        assert t.w == 512u64 && t.h == 512u64 && t.rgba.len() == 1048576u64
+        let h0 = t_sha_hex(t.rgba)
+        assert h0 == t_sha_hex(wall_normal_texture(s, 0u64).rgba)
+        assert h0 != t_sha_hex(wall_normal_texture(s, 1u64).rgba)
+        // decode: unit-length normals, mean z > 0.75, mixed flat + sloped pixels
+        let mut_zsum = 0.0
+        let mut_n = 0u64
+        let mut_sloped = 0u64
+        let mut_flat = 0u64
+        let y = 0u64
+        while y < 512u64 {
+            let x = 0u64
+            while x < 512u64 {
+                let p = rgba_at(t, x, y)
+                assert p[3] == 255u8
+                let nx = (p[0].to_f64() / 255.0) * 2.0 - 1.0
+                let ny = (p[1].to_f64() / 255.0) * 2.0 - 1.0
+                let nz = (p[2].to_f64() / 255.0) * 2.0 - 1.0
+                let len = std.f64.sqrt(nx * nx + ny * ny + nz * nz)
+                assert len > 0.985 && len < 1.015
+                assert nz > 0.15
+                mut_zsum += nz
+                mut_n += 1u64
+                if std.f64.abs(nx) + std.f64.abs(ny) > 0.05 { mut_sloped += 1u64 }
+                if std.f64.abs(nx) < 0.02 && std.f64.abs(ny) < 0.02 { mut_flat += 1u64 }
+                x += 2u64
+            }
+            y += 2u64
+        }
+        let mean_z = mut_zsum / mut_n.to_f64()
+        assert mean_z > 0.78 && mean_z < 0.999
+        let sloped_frac = mut_sloped.to_f64() / mut_n.to_f64()
+        assert sloped_frac > 0.15 && sloped_frac < 0.95
+        assert mut_flat > 0u64
+        // PNG helper decodes back to the exact RGBA bytes
+        let png_bytes = wall_normal_png(s, 0u64)
+        let img = png.decode(png_bytes)?
+        assert img.w == 512u64 && img.h == 512u64
+        assert t_sha_hex(img.rgba) == h0
+        s += 1u64
+    }
+}
+
+test "normal maps: brick mortar recess sign probe, flat glass pane interior, mullion relief" {
+    let nb = wall_normal_texture(STYLE_BRICK, 0u64)
+    // along a vertical column inside the brick field: the normal Y component
+    // flips sign across each recessed horizontal mortar groove (rising out of
+    // the recess G<128, falling into the next recess G>128)
+    let mut_pos_g = 0u64
+    let mut_neg_g = 0u64
+    let y = 0u64
+    while y < 64u64 {
+        let p = rgba_at(nb, 20u64, y)
+        if p[1].to_i64() < 119i64 { mut_pos_g += 1u64 }
+        if p[1].to_i64() > 137i64 { mut_neg_g += 1u64 }
+        y += 1u64
+    }
+    assert mut_pos_g >= 6u64 && mut_neg_g >= 6u64
+    // horizontal scan across a brick course shows both sides of vertical joints
+    let mut_pos_r = 0u64
+    let mut_neg_r = 0u64
+    let x = 0u64
+    while x < 200u64 {
+        let p = rgba_at(nb, x, 12u64)
+        if p[0].to_i64() < 122i64 { mut_pos_r += 1u64 }
+        if p[0].to_i64() > 134i64 { mut_neg_r += 1u64 }
+        x += 1u64
+    }
+    assert mut_pos_r >= 4u64 && mut_neg_r >= 4u64
+    // brick pane interior is flat (0,0,1) -> (128,128,255)
+    let flat = rgba_at(nb, 42u64, 38u64)
+    assert approx(flat[0].to_f64(), 128.0, 1.0)
+    assert approx(flat[1].to_f64(), 128.0, 1.0)
+    assert flat[2] >= 253u8
+    // glass style: pane interiors flat, mullions/transom carry relief
+    let ng = wall_normal_texture(STYLE_GLASS, 0u64)
+    let gp = rgba_at(ng, 12u64, 12u64)
+    assert approx(gp[0].to_f64(), 128.0, 1.0) && approx(gp[1].to_f64(), 128.0, 1.0)
+    assert gp[2] >= 253u8
+    let gp2 = rgba_at(ng, 40u64, 30u64)
+    assert approx(gp2[0].to_f64(), 128.0, 1.0) && approx(gp2[1].to_f64(), 128.0, 1.0)
+    // mullion at the pane edge (x 61..63) is raised: strong X relief
+    let mut_mmax = 0.0
+    let mx = 58u64
+    while mx < 68u64 {
+        let mm = rgba_at(ng, mx, 20u64)
+        let d = (mm[0].to_f64() - 128.0).abs()
+        if d > mut_mmax { mut_mmax = d }
+        mx += 1u64
+    }
+    assert mut_mmax > 20.0
+    // warehouse ribs show periodic X relief across x
+    let nw = wall_normal_texture(STYLE_WAREHOUSE, 0u64)
+    let wr = rgba_at(nw, 2u64, 12u64)
+    assert (wr[0].to_f64() - 128.0).abs() > 15.0
+}
+
+test "style materials: glass/masonry/storefront/roof parameter bands + materials.tsv" {
+    provide { std.sys.Host } {
+        let s = 0u64
+        while s < STYLE_COUNT {
+            let m = style_material(s)
+            assert m.glass_roughness >= 0.08 && m.glass_roughness <= 0.20
+            assert m.glass_specular >= 0.75 && m.glass_specular <= 1.0
+            assert m.glass_env >= 0.60 && m.glass_env <= 0.95
+            assert m.glass_metallic >= 0.25 && m.glass_metallic <= 0.60
+            assert m.masonry_roughness >= 0.34 && m.masonry_roughness <= 0.90
+            assert m.masonry_specular >= 0.0 && m.masonry_specular <= 0.40
+            assert m.masonry_env >= 0.0 && m.masonry_env <= 0.30
+            assert m.storefront_roughness >= 0.08 && m.storefront_roughness <= 0.20
+            assert m.storefront_env >= 0.70 && m.storefront_env <= 0.95
+            assert m.roof_roughness >= 0.75 && m.roof_roughness <= 0.95
+            // masonry is matte relative to glass
+            assert m.masonry_roughness > m.glass_roughness + 0.20
+            assert m.glass_env > m.masonry_env + 0.40
+            s += 1u64
+        }
+        // glass curtain wall is the most reflective masonry palette
+        assert style_material(STYLE_GLASS).masonry_roughness < style_material(STYLE_BRICK).masonry_roughness
+        // fixture table matches the live table
+        let lines = load_text("materials.tsv")?
+        assert lines.lines().len() == 1u64 + STYLE_COUNT
+        for i in 1..lines.lines().len() {
+            let f = lines.lines()[i].split("\t")
+            let s2 = parse_u64(f[0])
+            let m2 = style_material(s2)
+            assert f[1] == style_name(s2)
+            assert approx(parse_f64(f[2]), m2.masonry_roughness, 0.001)
+            assert approx(parse_f64(f[3]), m2.masonry_specular, 0.001)
+            assert approx(parse_f64(f[4]), m2.masonry_env, 0.001)
+            assert approx(parse_f64(f[5]), m2.glass_roughness, 0.001)
+            assert approx(parse_f64(f[6]), m2.glass_specular, 0.001)
+            assert approx(parse_f64(f[7]), m2.glass_env, 0.001)
+            assert approx(parse_f64(f[8]), m2.glass_metallic, 0.001)
+            assert approx(parse_f64(f[9]), m2.storefront_roughness, 0.001)
+            assert approx(parse_f64(f[10]), m2.storefront_env, 0.001)
+            assert approx(parse_f64(f[11]), m2.roof_roughness, 0.001)
+        }
+    }
+}
+
+test "sign glyph system: A-Z, 0-9, &, -, . coverage and four glyph styles" {
+    let glyph_hashes = Vec.with_capacity<u64>(48u64)
+    let chars: [u8; 39] = [65u8, 66u8, 67u8, 68u8, 69u8, 70u8, 71u8, 72u8, 73u8, 74u8, 75u8, 76u8, 77u8, 78u8, 79u8, 80u8, 81u8, 82u8, 83u8, 84u8, 85u8, 86u8, 87u8, 88u8, 89u8, 90u8, 48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 38u8, 45u8, 46u8]
+    let i = 0u64
+    while i < 39u64 {
+        let rows = glyph_rows(chars[i])
+        let mut_ink = 0u64
+        let mut_sig = 0x9E3779B9u64
+        let r = 0u64
+        while r < 7u64 {
+            assert rows[r] <= 31u8
+            let mut_b = 0u64
+            while mut_b < 5u64 {
+                if (rows[r].to_u16() & (1u16 << (4u64 - mut_b).to_u16())) != 0u16 { mut_ink += 1u64 }
+                mut_b += 1u64
+            }
+            mut_sig = (mut_sig.wrapping_mul(31u64) + rows[r].to_u64()) % 1000000007u64
+            r += 1u64
+        }
+        // every supported glyph has visible ink (dots/dash have fewer pixels)
+        assert mut_ink >= 2u64 && mut_ink <= 24u64
+        glyph_hashes.push(mut_sig)
+        i += 1u64
+    }
+    assert count_distinct(glyph_hashes) >= 37u64
+    // space and unknown chars are blank
+    let sp = glyph_rows(32u8)
+    let r2 = 0u64
+    while r2 < 7u64 {
+        assert sp[r2] == 0u8
+        r2 += 1u64
+    }
+    // advances vary per glyph style: block 6, shadow 7, condensed 5, slab 7
+    assert glyph_advance(0u64) == 6u64 && glyph_advance(1u64) == 7u64
+    assert glyph_advance(2u64) == 5u64 && glyph_advance(3u64) == 7u64
+    // sign_text_width scales linearly with the glyph count and scale
+    assert sign_text_width("BAKERY", 0u64, 1u64) == 6u64 * 5u64 + 1u64
+    assert sign_text_width("BAKERY", 2u64, 1u64) == 6u64 * 4u64 + 1u64
+    assert sign_text_width("BAKERY", 0u64, 2u64) == (6u64 * 5u64 + 1u64) * 2u64
+    assert sign_fit_scale("HARDWARE", 0u64, 48u64, 14u64) == 1u64
+    assert sign_fit_scale("DELI", 0u64, 120u64, 28u64) == 4u64
+}
+
+test "sign panels: deterministic tenant lettering, contrast, hanging lightbox" {
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let p = sign_panel(s, 1234u64, 256u64, 64u64)
+        assert p.w == 256u64 && p.h == 64u64 && p.rgba.len() == 65536u64
+        assert t_sha_hex(p.rgba) == t_sha_hex(sign_panel(s, 1234u64, 256u64, 64u64).rgba)
+        assert t_sha_hex(p.rgba) != t_sha_hex(sign_panel(s, 1235u64, 256u64, 64u64).rgba)
+        let (bg, fg) = sign_palette(s)
+        let mut_bg_px = 0u64
+        let mut_fg_px = 0u64
+        let y = 0u64
+        while y < 64u64 {
+            let x = 0u64
+            while x < 256u64 {
+                let q = rgba_at(p, x, y)
+                assert q[3] == 255u8
+                if q[0] == bg[0] && q[1] == bg[1] && q[2] == bg[2] { mut_bg_px += 1u64 }
+                if q[0] == fg[0] && q[1] == fg[1] && q[2] == fg[2] { mut_fg_px += 1u64 }
+                x += 1u64
+            }
+            y += 1u64
+        }
+        assert mut_bg_px > 4096u64
+        assert mut_fg_px > 200u64
+        // high-contrast palette (per-channel abs diff summed)
+        let diff = std.f64.abs(bg[0].to_f64() - fg[0].to_f64()) + std.f64.abs(bg[1].to_f64() - fg[1].to_f64()) + std.f64.abs(bg[2].to_f64() - fg[2].to_f64())
+        assert diff > 110.0
+        // hanging blade sign is a separate 64x40 board with lettering
+        let hg = hanging_sign(s, 77u64)
+        assert hg.w == 64u64 && hg.h == 40u64
+        assert t_sha_hex(hg.rgba) == t_sha_hex(hanging_sign(s, 77u64).rgba)
+        let mut_hfg = 0u64
+        let yy = 0u64
+        while yy < 40u64 {
+            let xx = 0u64
+            while xx < 64u64 {
+                let q = rgba_at(hg, xx, yy)
+                if q[0] == fg[0] && q[1] == fg[1] && q[2] == fg[2] { mut_hfg += 1u64 }
+                xx += 1u64
+            }
+            yy += 1u64
+        }
+        assert mut_hfg > 30u64
+        s += 1u64
+    }
+    // tenant list: 16 curated names, max 8 chars, varied across seeds
+    let names = Vec.with_capacity<u64>(64u64)
+    let k = 0u64
+    while k < 64u64 {
+        let n = sign_tenant(0u64, 4000u64 + k * 13u64, 0u64)
+        assert n.len() >= 3u64 && n.len() <= 8u64
+        names.push(n.len() + (std.bytes.of_str(n)[0].to_u64() << 8u64))
+        k += 1u64
+    }
+    assert count_distinct(names) >= 8u64
+    // glyph style varies with style and variant and covers all four styles
+    let mask = Vec.with_capacity<u64>(4u64)
+    let v = 0u64
+    while v < VARIANTS {
+        let g = sign_glyph_style(STYLE_BRICK, v)
+        assert g < 4u64
+        mask.push(g)
+        v += 1u64
+    }
+    assert count_distinct(mask) == 4u64
+}
+
+test "storefront fascia: every bay carries tenant lettering on one coherent palette" {
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let st = facade_storefront_texture(s, 0u64)
+        let (bg, fg) = sign_palette(s)
+        let mut_bg_total = 0u64
+        // warehouse's board is a top fascia strip above the shutter, so its
+        // sign band is narrower than the full fascia of the other styles;
+        // civic's carved entablature leaves pilaster/entablature strips out
+        // of the panel band, so compare the sign board interior only
+        let ylo = if s == STYLE_WAREHOUSE { 2i64 } else { 5i64 }
+        let yhi = if s == STYLE_WAREHOUSE { 11i64 } else if s == STYLE_CIVIC { 20i64 } else { 25i64 }
+        let b = 0u64
+        while b < STRIP_BAYS {
+            let x0 = (b * 64u64).to_i64()
+            let xlo = if s == STYLE_CIVIC { x0 + 7i64 } else { x0 }
+            let xhi = if s == STYLE_CIVIC { x0 + 57i64 } else { x0 + 64i64 }
+            let mut_fg_px = 0u64
+            let mut_cols = Vec.with_capacity<u64>(256u64)
+            let yy = ylo
+            while yy < yhi {
+                let xx = xlo
+                while xx < xhi {
+                    let p = rgba_at(st, xx.to_u64(), yy.to_u64())
+                    if p[0] == fg[0] && p[1] == fg[1] && p[2] == fg[2] { mut_fg_px += 1u64 }
+                    let key = (p[0].to_u64() << 16u64) | (p[1].to_u64() << 8u64) | p[2].to_u64()
+                    let mut_seen = false
+                    for j in 0..mut_cols.len() {
+                        if mut_cols[j] == key { mut_seen = true }
+                    }
+                    if !mut_seen && mut_cols.len() < 250u64 { mut_cols.push(key) }
+                    xx += 1i64
+                }
+                yy += 1i64
+            }
+            // legible lettering ink present in every bay (no blank fascia)
+            assert mut_fg_px >= 25u64
+            // flat palette: sign board + frame colours only (no speckle or
+            // patchwork)
+            assert mut_cols.len() <= 14u64
+            // tenant name for this bay is a non-empty curated name
+            let tn = sign_tenant(s, 1000u64 + s * 97u64, b)
+            assert tn.len() >= 3u64
+            b += 1u64
+        }
+        // background dominates the band overall and is the style palette bg
+        let mut_bg_px = 0u64
+        let mut_n = 0u64
+        let band_y = ylo
+        while band_y < yhi {
+            let band_x = 0u64
+            while band_x < 256u64 {
+                let p = rgba_at(st, band_x, band_y.to_u64())
+                if p[0] == bg[0] && p[1] == bg[1] && p[2] == bg[2] { mut_bg_px += 1u64 }
+                mut_n += 1u64
+                band_x += 1u64
+            }
+            band_y += 1i64
+        }
+        assert mut_bg_px * 100u64 >= mut_n * 35u64
+        mut_bg_total += mut_bg_px
+        s += 1u64
+    }
+    // warehouse strip also has lettering (dark fg on ochre bg)
+    let w = facade_storefront_texture(STYLE_WAREHOUSE, 0u64)
+    let (wbg, wfg) = sign_palette(STYLE_WAREHOUSE)
+    let mut_wfg = 0u64
+    let yy = 2u64
+    while yy < 11u64 {
+        let xx = 0u64
+        while xx < 64u64 {
+            let p = rgba_at(w, xx, yy)
+            if p[0] == wfg[0] && p[1] == wfg[1] && p[2] == wfg[2] { mut_wfg += 1u64 }
+            xx += 1u64
+        }
+        yy += 1u64
+    }
+    assert mut_wfg >= 25u64
+    let _ = wbg
+}
+
+test "storefront daylight glass: sky gradient, horizon band, interior hints, per-bay variety" {
+    let s = 0u64
+    while s < STYLE_COUNT {
+        if s != STYLE_WAREHOUSE {
+            let st = facade_storefront_texture(s, 0u64)
+            // pick a non-door display bay (all styles glazed there)
+            let bay = if door_bay_variant(s, 0u64) != 2u64 { 2u64 } else { 0u64 }
+            let xbase = (bay * 64u64 + 12u64).to_i64()
+            let row_means = Vec.with_capacity<f64>(80u64)
+            let mut_min_ch = 255u64
+            let y = 44i64
+            while y < 100i64 {
+                let mut_sum = 0.0
+                let mut_n = 0u64
+                let x = xbase
+                while x < xbase + 30i64 {
+                    let p = rgba_at(st, x.to_u64(), y.to_u64())
+                    let l = (p[0].to_u64() + p[1].to_u64() + p[2].to_u64()).to_f64() / 3.0
+                    mut_sum += l
+                    mut_n += 1u64
+                    let mc = fmin(p[0].to_f64(), fmin(p[1].to_f64(), p[2].to_f64())).to_u64()
+                    if mc < mut_min_ch { mut_min_ch = mc }
+                    x += 1i64
+                }
+                row_means.push(mut_sum / mut_n.to_f64())
+                y += 1i64
+            }
+            let mut_rmax = 0.0
+            let mut_rmax_i = 0u64
+            for i in 0..row_means.len() {
+                if row_means[i] > mut_rmax { mut_rmax = row_means[i]; mut_rmax_i = i }
+            }
+            // horizon band is lighter than the top rows and the street-level bottom
+            assert mut_rmax > row_means[0] + 4.0
+            assert mut_rmax > row_means[row_means.len() - 1u64] + 4.0
+            assert mut_rmax_i > 1u64 && mut_rmax_i < row_means.len() - 2u64
+            // not dead black anywhere in the display glass
+            assert mut_min_ch >= 14u64
+        }
+        s += 1u64
+    }
+    // brick display panes in bays 2 and 3 differ (per-bay sky tint/phase)
+    let tb = facade_storefront_texture(STYLE_BRICK, 0u64)
+    let mut_l2 = 0.0
+    let mut_l3 = 0.0
+    let mut_n2 = 0u64
+    let yy = 48u64
+    while yy < 100u64 {
+        let xx = 0u64
+        while xx < 24u64 {
+            let p2 = rgba_at(tb, 128u64 + 16u64 + xx, yy)
+            let p3 = rgba_at(tb, 192u64 + 16u64 + xx, yy)
+            mut_l2 += luma(p2).to_f64()
+            mut_l3 += luma(p3).to_f64()
+            mut_n2 += 1u64
+            xx += 1u64
+        }
+        yy += 1u64
+    }
+    assert std.f64.abs(mut_l2 - mut_l3) / mut_n2.to_f64() > 2.0
+}
+
+test "storefront sign lightboxes glow at night (emissive fascia + lettering, clamped)" {
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let t = facade_storefront_lights(s, 1u64)
+        let mut_maxc = 0u64
+        let mut_fascia_lit = 0u64
+        let mut_fascia_warm = 0u64
+        let mut_fascia_n = 0u64
+        let y = 5u64
+        while y < 25u64 {
+            let x = 0u64
+            while x < 256u64 {
+                let p = rgba_at(t, x, y)
+                let mx = fmax(p[0].to_f64(), fmax(p[1].to_f64(), p[2].to_f64())).to_u64()
+                if mx > mut_maxc { mut_maxc = mx }
+                if p[0] > 0u8 || p[1] > 0u8 || p[2] > 0u8 { mut_fascia_lit += 1u64 }
+                if p[0] > p[2] { mut_fascia_warm += 1u64 }
+                mut_fascia_n += 1u64
+                x += 1u64
+            }
+            y += 1u64
+        }
+        // at least two bays have lit lightbox panels/lettering, warm-toned
+        assert mut_fascia_lit > 400u64
+        assert mut_fascia_warm * 100u64 >= mut_fascia_lit * 60u64
+        assert mut_maxc <= 236u64
+        // whole strip stays clamped <= 236
+        let mut_allmax = 0u64
+        let n = t.w * t.h
+        let i = 0u64
+        while i < n {
+            let at = i * 4u64
+            if t.rgba[at].to_u64() > mut_allmax { mut_allmax = t.rgba[at].to_u64() }
+            if t.rgba[at + 1u64].to_u64() > mut_allmax { mut_allmax = t.rgba[at + 1u64].to_u64() }
+            if t.rgba[at + 2u64].to_u64() > mut_allmax { mut_allmax = t.rgba[at + 2u64].to_u64() }
+            i += 1u64
+        }
+        assert mut_allmax <= 236u64 && mut_allmax >= 180u64
+        // variants differ (door bay / warehouse form / glyph style)
+        assert t_sha_hex(t.rgba) != t_sha_hex(facade_storefront_lights(s, 2u64).rgba)
+        s += 1u64
+    }
+}
+
+test "balcony rebuild: slab 0.9 m + brackets + rail/balusters + door, 276 tris each" {
+    assert BALCONY_BOXES == 23u64 && BALCONY_TRIS == 276u64
+    let mut_cb = city_mesh_new()
+    let st = add_building(mut mut_cb, building_spec(0.0, 0.0, 15.0, 12.0, 14.4, STYLE_BRICK, 0u64, 9001u64))
+    assert st.balconies >= 4u64
+    let hd = 6.0
+    // stone slab reaches the 0.90 m projection
+    let sm = mut_cb.extras[SLOT_STONE_MID]
+    let mut_max_z = -1.0e9
+    let mut_min_z = 1.0e9
+    let mut_max_y = -1.0e9
+    let mut_wood_hi = 0u64
+    let mut_glass_door = 0u64
+    let mi = 0u64
+    while mi < sm.positions.len() / 3u64 {
+        let z = sm.positions[mi * 3u64 + 2u64].to_f64()
+        let y = sm.positions[mi * 3u64 + 1u64].to_f64()
+        if z > mut_max_z { mut_max_z = z }
+        if z < mut_min_z { mut_min_z = z }
+        if y > mut_max_y { mut_max_y = y }
+        mi += 1u64
+    }
+    assert mut_max_z > hd + 0.85 && mut_max_z <= hd + 0.95
+    let mm = mut_cb.extras[SLOT_WOOD]
+    let wi = 0u64
+    while wi < mm.positions.len() / 3u64 {
+        let y = mm.positions[wi * 3u64 + 1u64].to_f64()
+        let z = mm.positions[wi * 3u64 + 2u64].to_f64()
+        if y > 3.0 && y < 14.0 && z > hd { mut_wood_hi += 1u64 }
+        wi += 1u64
+    }
+    assert mut_wood_hi > 8u64
+    let gm = mut_cb.extras[SLOT_GLASS_DARK]
+    let gi = 0u64
+    while gi < gm.positions.len() / 3u64 {
+        let z = gm.positions[gi * 3u64 + 2u64].to_f64()
+        let y = gm.positions[gi * 3u64 + 1u64].to_f64()
+        if z > hd && y > 3.5 { mut_glass_door += 1u64 }
+        gi += 1u64
+    }
+    assert mut_glass_door > 8u64
+    // toggling balconies removes exactly BALCONY_TRIS per balcony
+    let off = BuildingSpec { x: 0.0, z: 0.0, w: 15.0, d: 12.0, h: 14.4, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 9001u64, pitched: true, balconies: false, awning: true }
+    let mut_c2 = city_mesh_new()
+    let st2 = add_building(mut mut_c2, off)
+    assert st.extra_tris - st2.extra_tris == st.balconies * BALCONY_TRIS
+}
+
+test "bay windows: 0.72 m prism, 45-degree cheek glazing, corbels, frame + glass slots" {
+    assert BAY_DEPTH >= 0.6 && BAY_DEPTH <= 0.8
+    assert BAY_TRIS == 188u64
+    let mut_c = city_mesh_new()
+    let _ = add_building(mut mut_c, building_spec(0.0, 0.0, 15.0, 12.0, 14.4, STYLE_BRICK, 0u64, 9001u64))
+    let hd = 6.0
+    // cheek glazing (SLOT_SHUTTER_BLUE) sits on the angled cheeks beyond the wall
+    let blue = mut_c.extras[SLOT_SHUTTER_BLUE]
+    let mut_cheek = 0u64
+    let mut_cheek_max_z = -1.0e9
+    let bi = 0u64
+    while bi < blue.positions.len() / 3u64 {
+        let z = blue.positions[bi * 3u64 + 2u64].to_f64()
+        if z > hd + 0.25 && z < hd + BAY_DEPTH + 0.1 { mut_cheek += 1u64 }
+        if z > mut_cheek_max_z { mut_cheek_max_z = z }
+        bi += 1u64
+    }
+    assert mut_cheek > 0u64 && mut_cheek_max_z > hd + 0.55
+    // frame cap projects past the bay glass front
+    let frame = mut_c.extras[SLOT_BAY_FRAME]
+    let mut_fmax_z = -1.0e9
+    let mut_fmax_y = -1.0e9
+    let fi = 0u64
+    while fi < frame.positions.len() / 3u64 {
+        let z = frame.positions[fi * 3u64 + 2u64].to_f64()
+        let y = frame.positions[fi * 3u64 + 1u64].to_f64()
+        if z > mut_fmax_z { mut_fmax_z = z }
+        if y > mut_fmax_y { mut_fmax_y = y }
+        fi += 1u64
+    }
+    assert mut_fmax_z > hd + BAY_DEPTH + 0.05
+    // corbels: metal supports below the sill line (y < 6.0) projecting forward
+    let metal = mut_c.extras[SLOT_METAL]
+    let mut_corbel = 0u64
+    let mi = 0u64
+    while mi < metal.positions.len() / 3u64 {
+        let z = metal.positions[mi * 3u64 + 2u64].to_f64()
+        let y = metal.positions[mi * 3u64 + 1u64].to_f64()
+        let x = std.f64.abs(metal.positions[mi * 3u64].to_f64())
+        if y > 3.3 && y < 4.1 && z > hd + 0.25 && z < hd + 0.60 { mut_corbel += 1u64 }
+        mi += 1u64
+    }
+    assert mut_corbel > 0u64
+    // full-frame-only building: glass slot carries bay panes (not empty)
+    assert mut_c.extras[SLOT_GLASS_DARK].positions.len() > 0u64
+}
+
+test "quoins full-height per floor; corner downpipes with shoe/hopper; gutter attached" {
+    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 15.0, d: 12.0, h: 14.4, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 9001u64, pitched: false, balconies: false, awning: false }
+    let mut_cb = city_mesh_new()
+    let st = add_building(mut mut_cb, sp)
+    let hd = 6.0
+    let hw = 7.5
+    // quoins: corner blocks at both front corners covering every floor
+    let qm = mut_cb.extras[SLOT_BRICK_DARK]
+    let mut_min_y = 1.0e9
+    let mut_max_y = -1.0e9
+    let qi = 0u64
+    while qi < qm.positions.len() / 3u64 {
+        let y = qm.positions[qi * 3u64 + 1u64].to_f64()
+        let x = qm.positions[qi * 3u64].to_f64()
+        if std.f64.abs(x) > hw - 0.75 {
+            if y < mut_min_y { mut_min_y = y }
+            if y > mut_max_y { mut_max_y = y }
+        }
+        qi += 1u64
+    }
+    assert mut_min_y < 0.45 && mut_max_y > 14.4 - 0.35
+    let fit = wall_fit_style(15.0, 14.4, STYLE_BRICK)
+    let f = 0u64
+    while f < fit.floors {
+        let y0 = f.to_f64() * fit.floor_h
+        let y1 = (f + 1u64).to_f64() * fit.floor_h
+        let mut_hit = 0u64
+        let qj = 0u64
+        while qj < qm.positions.len() / 3u64 {
+            let y = qm.positions[qj * 3u64 + 1u64].to_f64()
+            let x = qm.positions[qj * 3u64].to_f64()
+            if std.f64.abs(x) > hw - 0.75 && y > y0 && y < y1 { mut_hit += 1u64 }
+            qj += 1u64
+        }
+        assert mut_hit > 0u64
+        f += 1u64
+    }
+    // corner downpipes: vertical run + shoe + hopper on both corners
+    let mm = mut_cb.extras[SLOT_METAL]
+    let mut_pipe_hi = 0u64
+    let mut_shoe = 0u64
+    let mut_hopper = 0u64
+    let mut_gutter = 0u64
+    let mut_gutter_xmin = 1.0e9
+    let mut_gutter_xmax = -1.0e9
+    let mut_gutter_zmin = 1.0e9
+    let mut_gutter_zmax = -1.0e9
+    let mi = 0u64
+    while mi < mm.positions.len() / 3u64 {
+        let x = mm.positions[mi * 3u64].to_f64()
+        let y = mm.positions[mi * 3u64 + 1u64].to_f64()
+        let z = mm.positions[mi * 3u64 + 2u64].to_f64()
+        let ac = std.f64.abs(x)
+        if (ac - (hw - 0.14)).abs() < 0.25 && z > hd && z < hd + 0.30 {
+            if y > 1.0 && y < 14.0 { mut_pipe_hi += 1u64 }
+            if y < 0.30 { mut_shoe += 1u64 }
+            if y > 14.4 - 0.55 { mut_hopper += 1u64 }
+        }
+        // gutter: continuous wall-backed box just under the roof line
+        if y > 14.4 - 0.30 && y < 14.4 - 0.02 && z > hd - 0.02 && z < hd + 0.22 {
+            mut_gutter += 1u64
+            if x < mut_gutter_xmin { mut_gutter_xmin = x }
+            if x > mut_gutter_xmax { mut_gutter_xmax = x }
+            if z < mut_gutter_zmin { mut_gutter_zmin = z }
+            if z > mut_gutter_zmax { mut_gutter_zmax = z }
+        }
+        mi += 1u64
+    }
+    assert mut_pipe_hi >= 12u64
+    assert mut_shoe >= 6u64
+    assert mut_hopper >= 6u64
+    assert mut_gutter >= 6u64
+    // continuous span across the front and flush-backed to the wall (no floating plate)
+    assert mut_gutter_xmax - mut_gutter_xmin > 12.0
+    assert mut_gutter_zmin <= hd + 0.02 && mut_gutter_zmax <= hd + 0.22
+    let _ = st
+}
+
+test "roof units: five distinct forms (incl. chiller) + penthouse setback silhouette" {
+    assert roof_unit_forms() == 5u64
+    let mut_bit4 = 0u64
+    let mut_chseed = 0u64
+    let mut_pent_t = 0u64
+    let mut_pent_f = 0u64
+    let k = 1u64
+    while k <= 120u64 {
+        let m = roof_unit_kinds(k)
+        if (m & 16u64) != 0u64 {
+            mut_bit4 += 1u64
+            if mut_chseed == 0u64 { mut_chseed = k }
+        }
+        if roof_has_penthouse(k) { mut_pent_t += 1u64 } else { mut_pent_f += 1u64 }
+        k += 1u64
+    }
+    assert mut_bit4 > 10u64
+    assert mut_chseed > 0u64
+    assert mut_pent_t > 15u64 && mut_pent_f > 15u64
+    // a seed with the chiller form carries chiller unit geometry (fan grille
+    // slab at h + 1.23)
+    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 16.0, d: 12.0, h: 15.0, yaw: 0.0, style: STYLE_GRID, variant: 0u64, seed: mut_chseed, pitched: false, balconies: false, awning: false }
+    let cm = city_mesh_new()
+    let st = add_building(mut cm, sp)
+    assert st.roof_units >= 4u64
+    let mut_fan = 0u64
+    let ti = 0u64
+    let tm = cm.extras[SLOT_SLATE]
+    while ti < tm.positions.len() / 3u64 {
+        let y = tm.positions[ti * 3u64 + 1u64].to_f64()
+        let z = tm.positions[ti * 3u64 + 2u64].to_f64()
+        // chiller fan grille slab sits at h + 1.23 +- 0.02, z within +-0.7 of vx
+        if y > 16.20 && y < 16.27 { mut_fan += 1u64 }
+        ti += 1u64
+    }
+    assert mut_fan > 0u64
+    // penthouse: seed with penthouse adds a wood door near the rear corner
+    let mut_pseed = 0u64
+    let ps = 1u64
+    while ps <= 80u64 && mut_pseed == 0u64 {
+        if roof_has_penthouse(ps) { mut_pseed = ps }
+        ps += 1u64
+    }
+    assert mut_pseed > 0u64
+    let sp2 = BuildingSpec { x: 0.0, z: 0.0, w: 16.0, d: 12.0, h: 15.0, yaw: 0.0, style: STYLE_GRID, variant: 0u64, seed: mut_pseed, pitched: false, balconies: false, awning: false }
+    let cm2 = city_mesh_new()
+    let _ = add_building(mut cm2, sp2)
+    let wm = cm2.extras[SLOT_WOOD]
+    let mut_pdoor = 0u64
+    let wi = 0u64
+    while wi < wm.positions.len() / 3u64 {
+        let x = wm.positions[wi * 3u64].to_f64()
+        let y = wm.positions[wi * 3u64 + 1u64].to_f64()
+        let z = wm.positions[wi * 3u64 + 2u64].to_f64()
+        let pw = fmin(3.0, 8.0 * 0.62)
+        let px = 8.0 - pw * 0.5 - 0.35
+        if (x - px).abs() < 0.6 && y > 15.2 && y < 16.5 && z < -2.8 && z > -4.4 { mut_pdoor += 1u64 }
+        wi += 1u64
+    }
+    assert mut_pdoor > 0u64
+}
+
+test "layout families per variant, per-building cycling and layout_variants.tsv" {
+    provide { std.sys.Host } {
+        let s = 0u64
+        while s < STYLE_COUNT {
+            let lints = Vec.with_capacity<u64>(4u64)
+            let sills = Vec.with_capacity<u64>(4u64)
+            let mulls = Vec.with_capacity<u64>(4u64)
+            let doors = Vec.with_capacity<u64>(4u64)
+            let whs = Vec.with_capacity<u64>(4u64)
+            let store_hashes = Vec.with_capacity<str>(4u64)
+            let v = 0u64
+            while v < VARIANTS {
+                lints.push(lintel_family(s, v))
+                sills.push(sill_family(s, v))
+                mulls.push(mullion_pattern(s, v))
+                let d = door_bay_variant(s, v)
+                assert d < STRIP_BAYS
+                doors.push(d)
+                whs.push(warehouse_form(v))
+                store_hashes.push(t_sha_hex(facade_storefront_texture(s, v).rgba))
+                assert lintel_family(s, v) < 3u64 && sill_family(s, v) < 3u64
+                v += 1u64
+            }
+            assert count_distinct(lints) >= 3u64
+            assert count_distinct(sills) >= 3u64
+            assert count_distinct(mulls) == 4u64
+            assert count_distinct(doors) == 4u64
+            assert count_distinct(whs) == 4u64
+            // storefront strips differ across variants (door bay + plan)
+            for a in 0..4u64 {
+                for b in a + 1u64..4u64 {
+                    assert store_hashes[a] != store_hashes[b]
+                }
+            }
+            // per-building variant cycling covers all variants in a row of 4
+            let cyc = Vec.with_capacity<u64>(4u64)
+            let i = 0u64
+            while i < 4u64 {
+                let pv = pick_variant_for_building(s, 5000u64 + s, i)
+                assert pv < VARIANTS
+                cyc.push(pv)
+                assert pick_variant_for_building(s, 5000u64 + s, i + 4u64) == pv
+                i += 1u64
+            }
+            assert count_distinct(cyc) == 4u64
+            // pick_variant_wear mixture over 64 seeds: all variants + both wear
+            let wear_v = Vec.with_capacity<u64>(64u64)
+            let mut_c = 0u64
+            let mut_w = 0u64
+            let k = 0u64
+            while k < 64u64 {
+                let (pv2, w2) = pick_variant_wear(s, 7000u64 + k * 3u64)
+                assert pv2 < VARIANTS && w2 <= WEAR_WEATHERED
+                wear_v.push(pv2)
+                if w2 == WEAR_CLEAN { mut_c += 1u64 } else { mut_w += 1u64 }
+                k += 1u64
+            }
+            assert count_distinct(wear_v) == 4u64
+            assert mut_c > 8u64 && mut_w > 8u64
+            s += 1u64
+        }
+        // fixture table agrees with live layout families
+        let lines = load_text("layout_variants.tsv")?
+        assert lines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS
+        for i in 1..lines.lines().len() {
+            let f = lines.lines()[i].split("\t")
+            let s2 = parse_u64(f[0])
+            let v2 = parse_u64(f[1])
+            assert parse_u64(f[2]) == mullion_pattern(s2, v2)
+            assert parse_u64(f[3]) == lintel_family(s2, v2)
+            assert parse_u64(f[4]) == sill_family(s2, v2)
+            assert parse_u64(f[5]) == ground_plan(s2, v2)
+            assert parse_u64(f[6]) == door_bay_variant(s2, v2)
+            assert parse_u64(f[7]) == sign_glyph_style(s2, v2)
+            assert parse_u64(f[8]) == warehouse_form(v2)
+            assert f[9] == sign_tenant(s2, 1000u64 + s2 * 97u64 + v2 * 13u64, 0u64)
+        }
+        // variant 0 keeps the v0.3.1 baseline door bay and mullion pattern
+        let s3 = 0u64
+        while s3 < STYLE_COUNT {
+            assert door_bay_variant(s3, 0u64) == door_bay(s3)
+            assert mullion_pattern(s3, 0u64) == 0u64
+            s3 += 1u64
+        }
+    }
+}
+
+test "lights interior depth: ceiling line + corner falloff on clear panes, clamp <= 246" {
+    // find a clear lit brick cell (mask probe returns kind 0) in some variant
+    let mut_found = false
+    let v = 0u64
+    while v < 8u64 && !mut_found {
+        let t = facade_wall_lights(STYLE_BRICK, v)
+        let g = glass_panes(STYLE_BRICK).r[0]
+        let cx0 = g.x0
+        let cx1 = g.x1
+        let cy0 = g.y0
+        let cy1 = g.y1
+        let c = 0u64
+        while c < TILE_COLS && !mut_found {
+            let r = 0u64
+            while r < TILE_ROWS && !mut_found {
+                if cell_lit(t, STYLE_BRICK, c, r) {
+                    let (kind, _) = lit_mask_probe(t, STYLE_BRICK, c, r)
+                    if kind == 0u64 {
+                        let bx = (c * CELL).to_i64()
+                        let by = (r * CELL).to_i64()
+                        // ceiling light line rows (cy0+2..cy0+4) brighter than
+                        // a mid room row near the centre
+                        let ceil_p = rgba_at(t, (bx + cx0 + 6i64).to_u64(), (by + cy0 + 3i64).to_u64())
+                        let mid_p = rgba_at(t, (bx + cx0 + 6i64).to_u64(), (by + cy0 + (cy1 - cy0) * 38i64 / 100i64).to_u64())
+                        assert luma(ceil_p) > luma(mid_p)
+                        // corner darker than centre on the same pane
+                        let cor_p = rgba_at(t, (bx + cx0 + 1i64).to_u64(), (by + cy1 - 2i64).to_u64())
+                        let cen_p = rgba_at(t, (bx + (cx0 + cx1) / 2i64).to_u64(), (by + cy0 + (cy1 - cy0) * 38i64 / 100i64).to_u64())
+                        assert luma(cor_p) < luma(cen_p)
+                        // top/bottom falloff: bottom row darker than middle
+                        let bot_p = rgba_at(t, (bx + (cx0 + cx1) / 2i64).to_u64(), (by + cy1 - 1i64).to_u64())
+                        assert luma(bot_p) < luma(cen_p)
+                        mut_found = true
+                    }
+                }
+                r += 1u64
+            }
+            c += 1u64
+        }
+        v += 1u64
+    }
+    assert mut_found
+    // clamp: no wall-lights channel exceeds 246 in any style/variant
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let v2 = 0u64
+        while v2 < 4u64 {
+            let t2 = facade_wall_lights(s, v2)
+            let n = t2.w * t2.h
+            let i = 0u64
+            while i < n {
+                let at = i * 4u64
+                assert t2.rgba[at] <= 246u8 && t2.rgba[at + 1u64] <= 246u8 && t2.rgba[at + 2u64] <= 246u8
+                i += 1u64
+            }
+            v2 += 1u64
+        }
         s += 1u64
     }
 }

@@ -1,0 +1,226 @@
+/// Tangent-space normal maps for `facade` walls (v0.4.0): 512² linear RGB
+/// normal textures (`0.5 * n + 0.5`, alpha 255) matching the 1024² wall
+/// albedo's UV layout (same 4x4 cell grid, 128 px cells at half albedo detail
+/// resolution). Relief is derived from an analytic periodic height field per
+/// style — mortar recess + brick face bevel, stucco micro relief, curtain-wall
+/// mullion/transom/spandrel relief, precast panel joints/bevels, corrugated
+/// metal ribs, civic ashlar joints — plus recessed glass panes with a 2 px
+/// bevel so pane interiors are flat (0, 0, 1) and frames read as raised.
+///
+/// Encoding matches gpu3d material-v2 derivative TBN: on a front-facing +Z
+/// quad with v-down UVs `T = -X`, `B = +Y`, tangent-space normal
+/// `n = normalize(-dh/du, -dh/dv, 1)`.
+namespace facade
+
+/// 512 px wall normal tile side.
+pub const NORMAL_W: u64 = 512
+pub const NORMAL_H: u64 = 512
+
+priv fn wrap512(v: f64) -> f64 {
+    let r = v - std.f64.floor(v / 512.0) * 512.0
+    if r < 0.0 { r + 512.0 } else { r }
+}
+
+priv fn smooth01(e0: f64, e1: f64, x: f64) -> f64 {
+    if e1 <= e0 {
+        if x >= e1 { 1.0 } else { 0.0 }
+    } else {
+        let t = clamp01((x - e0) / (e1 - e0))
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// Brick relief: 160 courses (3.2 px) x 56 bricks (9.143 px) running bond;
+/// 0 in the mortar joints rising to 1 on the brick face over a ~1.1 px bevel,
+/// plus a small per-brick height offset so faces catch slightly different
+/// light.
+priv fn brick_relief(x: f64, y: f64, seed: u64) -> f64 {
+    let cp = 512.0 / 160.0
+    let bp = 512.0 / 56.0
+    let row = std.f64.floor(y / cp)
+    let ly = y - row * cp
+    let row_i = row.to_i64()
+    let odd = (row_i % 2i64) != 0i64
+    let sx = x + (if odd { bp * 0.5 } else { 0.0 })
+    let col = std.f64.floor(sx / bp)
+    let lx = sx - col * bp
+    let dy = fmin(ly, cp - ly)
+    let dx = fmin(lx, bp - lx)
+    let face = smooth01(0.0, 1.15, dy) * smooth01(0.0, 1.15, dx)
+    let row_m = ((row_i % 160i64) + 160i64) % 160i64
+    let col_m = ((col.to_i64() % 56i64) + 56i64) % 56i64
+    let off = 0.88 + 0.16 * hash_unit(row_m.to_u64(), col_m.to_u64(), seed + 3u64)
+    // slight convex brick face (higher in the middle, falls toward joints)
+    let bulge = face * (0.06 * smooth01(0.0, 2.5, dy) * smooth01(0.0, 2.5, dx))
+    face * off + bulge
+}
+
+/// Civic ashlar relief: 32 courses (16 px) x 14 blocks (36.57 px) half-block
+/// stagger; joints recessed to 0, raised chamfered block faces.
+priv fn civic_relief(x: f64, y: f64, seed: u64) -> f64 {
+    let cp = 512.0 / 32.0
+    let bp = 512.0 / 14.0
+    let row = std.f64.floor(y / cp)
+    let ly = y - row * cp
+    let row_i = row.to_i64()
+    let odd = (row_i % 2i64) != 0i64
+    let sx = x + (if odd { bp * 0.5 } else { 0.0 })
+    let col = std.f64.floor(sx / bp)
+    let lx = sx - col * bp
+    let dy = fmin(ly, cp - ly)
+    let dx = fmin(lx, bp - lx)
+    let face = smooth01(0.0, 2.4, dy) * smooth01(0.0, 2.4, dx)
+    let row_m = ((row_i % 32i64) + 32i64) % 32i64
+    let col_m = ((col.to_i64() % 14i64) + 14i64) % 14i64
+    let off = 0.86 + 0.22 * hash_unit(row_m.to_u64(), col_m.to_u64(), seed + 7u64)
+    face * off
+}
+
+/// Precast grid panel relief: 128 px modules with a 2 px recessed sealant
+/// joint, 4 px chamfered bevel and lightly pored face.
+priv fn grid_relief(x: f64, y: f64, seed: u64) -> f64 {
+    let cx = x - std.f64.floor(x / 128.0) * 128.0
+    let cy = y - std.f64.floor(y / 128.0) * 128.0
+    let dx = fmin(cx, 128.0 - cx)
+    let dy = fmin(cy, 128.0 - cy)
+    let d = fmin(dx, dy)
+    let face = smooth01(1.6, 6.0, d)
+    let n = periodic_noise_xy(x / 512.0, y / 512.0, 128i64, 128i64, seed + 11u64)
+    face * (0.85 + 0.20 * n)
+}
+
+/// Warehouse corrugated metal: 8 px rib period (sinusoid, 64 ribs across),
+/// horizontal girt seams every 64 px, vertical lap every 256 px.
+priv fn warehouse_relief(x: f64, y: f64, seed: u64) -> f64 {
+    let rx = x - std.f64.floor(x / 8.0) * 8.0
+    let rib = 0.55 + 0.45 * std.f64.cos(((rx - 4.0) / 8.0) * TAU)
+    let sy = y - std.f64.floor(y / 64.0) * 64.0
+    let mut_k = rib
+    if sy < 1.8 { mut_k *= 0.42 } else if sy < 3.2 { mut_k *= 0.82 }
+    let sx = x - std.f64.floor(x / 256.0) * 256.0
+    if sx < 1.6 { mut_k *= 0.65 }
+    let n = periodic_noise_xy(x / 512.0, y / 512.0, 32i64, 32i64, seed + 13u64)
+    mut_k * (0.94 + 0.08 * n)
+}
+
+/// Stucco render relief: trowel-scale noise + fine grain + floor-line groove.
+priv fn render_relief(x: f64, y: f64, seed: u64) -> f64 {
+    let xf = x / 512.0
+    let yf = y / 512.0
+    let n1 = periodic_noise_xy(xf, yf, 24i64, 24i64, seed + 5u64)
+    let n2 = periodic_noise_xy(xf, yf, 96i64, 96i64, seed + 9u64)
+    let sy = y - std.f64.floor(y / 128.0) * 128.0
+    let groove = if sy < 4.0 { smooth01(0.0, 4.0, sy) * 0.30 - 0.30 } else { 0.0 }
+    let sx = x - std.f64.floor(x / 128.0) * 128.0
+    let vj = if sx < 2.5 { -0.18 } else { 0.0 }
+    0.5 + 0.24 * (n1 - 0.5) + 0.12 * (n2 - 0.5) + groove + vj
+}
+
+/// Curtain-wall base relief (frame/mullion/transom/spandrel field). Glass
+/// panes themselves are carved out by the generic recessed-pane pass.
+priv fn glass_relief(x: f64, y: f64, seed: u64) -> f64 {
+    let cx = x - std.f64.floor(x / 128.0) * 128.0
+    let cy = y - std.f64.floor(y / 128.0) * 128.0
+    // mullions at cell edges and the centre mullion (62..66)
+    let mut_k: f64 = 0.25
+    if cx < 4.0 || cx >= 124.0 || (cx >= 62.0 && cx < 66.0) { mut_k = 0.78 }
+    // transom bar at 44..50
+    if cy >= 44.0 && cy < 50.0 { mut_k = fmax(mut_k, 0.74) }
+    // spandrel panel below the vision glass (88..124) is recessed with a joint
+    if cy >= 88.0 {
+        mut_k = -0.28
+        if cy < 92.0 { mut_k = -0.52 }
+    }
+    let n = periodic_noise_xy(x / 512.0, y / 512.0, 64i64, 64i64, seed + 17u64)
+    mut_k + 0.04 * (n - 0.5)
+}
+
+/// Raw wall relief (before pane recess) for `style`.
+priv fn wall_relief(style: u64, x: f64, y: f64, seed: u64) -> f64 {
+    if style == STYLE_BRICK { brick_relief(x, y, seed) }
+    else if style == STYLE_RENDER { render_relief(x, y, seed) }
+    else if style == STYLE_GLASS { glass_relief(x, y, seed) }
+    else if style == STYLE_GRID { grid_relief(x, y, seed) }
+    else if style == STYLE_WAREHOUSE { warehouse_relief(x, y, seed) }
+    else { civic_relief(x, y, seed) }
+}
+
+/// Complete periodic height field at tile coordinates `(x, y)` in 512-grid
+/// pixels: wall relief plus recessed glass panes (2 px bevel, flat interior
+/// at -0.55) and the glass curtain-wall transom bar.
+priv fn height_at(style: u64, variant: u64, x_in: f64, y_in: f64) -> f64 {
+    let seed = 8100u64 + style * 59u64 + variant * 11u64
+    let x = wrap512(x_in)
+    let y = wrap512(y_in)
+    let mut_h = wall_relief(style, x, y, seed)
+    let cx = x - std.f64.floor(x / 128.0) * 128.0
+    let cy = y - std.f64.floor(y / 128.0) * 128.0
+    let panes = glass_panes(style)
+    let i = 0u64
+    while i < panes.n {
+        let g = panes.r[i]
+        let x0 = g.x0.to_f64()
+        let x1 = g.x1.to_f64()
+        let y0 = g.y0.to_f64()
+        let y1 = g.y1.to_f64()
+        if cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1 {
+            let dx = fmin(cx - x0, x1 - cx)
+            let dy = fmin(cy - y0, y1 - cy)
+            let d = fmin(dx, dy)
+            // recessed glass: bevel from wall height at the pane edge down to
+            // a flat glass plane (-0.55) 2 px inside
+            let k = smooth01(0.0, 2.2, d)
+            mut_h = mixf(mut_h, -0.55, k)
+            return mut_h
+        }
+        i += 1u64
+    }
+    // glass curtain-wall transom bar raised across the panes
+    if style == STYLE_GLASS && cy >= 43.0 && cy <= 50.0 {
+        let rel = if cy < 46.5 { cy - 43.0 } else { 50.0 - cy }
+        let bar = smooth01(0.0, 1.6, rel)
+        mut_h = fmax(mut_h, -0.55 + 1.10 * bar)
+    }
+    mut_h
+}
+
+/// 512² tangent-space wall normal map for `(style, variant)` (RGBA8, RGB =
+/// `0.5 * n + 0.5` linear, alpha 255). Derived from `height_at` with periodic
+/// central differences (`n = normalize(-dh/dx * gain, -dh/dy * gain, 1)`,
+/// gain 1.5); pane interiors and flat faces decode to `(0, 0, 1)` ->
+/// `(128, 128, 255)`.
+pub fn wall_normal_texture(style: u64, variant: u64) -> TexRgba {
+    let t = tex_new(NORMAL_W, NORMAL_H)
+    let gain = 2.6
+    let y = 0u64
+    while y < NORMAL_H {
+        let yf = y.to_f64()
+        let x = 0u64
+        while x < NORMAL_W {
+            let xf = x.to_f64()
+            let hx1 = height_at(style, variant, xf + 1.0, yf)
+            let hx0 = height_at(style, variant, xf - 1.0, yf)
+            let hy1 = height_at(style, variant, xf, yf + 1.0)
+            let hy0 = height_at(style, variant, xf, yf - 1.0)
+            let nx = -(hx1 - hx0) * 0.5 * gain
+            let ny = -(hy1 - hy0) * 0.5 * gain
+            let len = std.f64.sqrt(nx * nx + ny * ny + 1.0)
+            let ux = nx / len
+            let uy = ny / len
+            let uz = 1.0 / len
+            let at = (y * NORMAL_W + x) * 4u64
+            t.rgba[at] = byte_from_unit(ux * 0.5 + 0.5)
+            t.rgba[at + 1u64] = byte_from_unit(uy * 0.5 + 0.5)
+            t.rgba[at + 2u64] = byte_from_unit(uz * 0.5 + 0.5)
+            t.rgba[at + 3u64] = 255u8
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+/// PNG bytes of the 512² wall normal map for `(style, variant)`.
+pub fn wall_normal_png(style: u64, variant: u64) -> Vec<u8> {
+    to_png(wall_normal_texture(style, variant))
+}

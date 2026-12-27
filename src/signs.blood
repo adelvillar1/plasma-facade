@@ -1,0 +1,295 @@
+/// Legible pseudo-lettering sign system for `facade` (v0.4.0): a deterministic
+/// 5x7 pixel font (A-Z, 0-9, &, -, . , space) rendered in four glyph styles
+/// (block, drop-shadow, condensed, slab-serif) into framed sign panels,
+/// hanging lightboxes and storefront fascia bays. Tenant names come from a
+/// curated list of plausible generic shop names/numbers — no real brands.
+namespace facade
+
+// ---------------------------------------------------------------- glyph table
+
+/// 5x7 bitmap rows for ASCII `ch` (uppercase letters A-Z, digits 0-9, `&`,
+/// `-`, `.`, space). Each of the 7 rows is a 5-bit mask: bit 4 = leftmost
+/// column, bit 0 = rightmost. Unknown characters map to space (all zero).
+pub fn glyph_rows(ch: u8) -> [u8; 7] {
+    if ch == 65u8 { [14u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8] }          // A
+    else if ch == 66u8 { [30u8, 17u8, 17u8, 30u8, 17u8, 17u8, 30u8] }     // B
+    else if ch == 67u8 { [14u8, 17u8, 16u8, 16u8, 16u8, 17u8, 14u8] }     // C
+    else if ch == 68u8 { [30u8, 17u8, 17u8, 17u8, 17u8, 17u8, 30u8] }     // D
+    else if ch == 69u8 { [31u8, 16u8, 16u8, 30u8, 16u8, 16u8, 31u8] }     // E
+    else if ch == 70u8 { [31u8, 16u8, 16u8, 30u8, 16u8, 16u8, 16u8] }     // F
+    else if ch == 71u8 { [14u8, 17u8, 16u8, 23u8, 17u8, 17u8, 15u8] }     // G
+    else if ch == 72u8 { [17u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8] }     // H
+    else if ch == 73u8 { [14u8, 4u8, 4u8, 4u8, 4u8, 4u8, 14u8] }          // I
+    else if ch == 74u8 { [7u8, 2u8, 2u8, 2u8, 2u8, 18u8, 12u8] }          // J
+    else if ch == 75u8 { [17u8, 18u8, 20u8, 24u8, 20u8, 18u8, 17u8] }     // K
+    else if ch == 76u8 { [16u8, 16u8, 16u8, 16u8, 16u8, 16u8, 31u8] }     // L
+    else if ch == 77u8 { [17u8, 27u8, 21u8, 21u8, 17u8, 17u8, 17u8] }     // M
+    else if ch == 78u8 { [17u8, 25u8, 21u8, 19u8, 17u8, 17u8, 17u8] }     // N
+    else if ch == 79u8 { [14u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8] }     // O
+    else if ch == 80u8 { [30u8, 17u8, 17u8, 30u8, 16u8, 16u8, 16u8] }     // P
+    else if ch == 81u8 { [14u8, 17u8, 17u8, 17u8, 21u8, 18u8, 13u8] }     // Q
+    else if ch == 82u8 { [30u8, 17u8, 17u8, 30u8, 20u8, 18u8, 17u8] }     // R
+    else if ch == 83u8 { [15u8, 16u8, 16u8, 14u8, 1u8, 1u8, 30u8] }       // S
+    else if ch == 84u8 { [31u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8] }           // T
+    else if ch == 85u8 { [17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8] }     // U
+    else if ch == 86u8 { [17u8, 17u8, 17u8, 17u8, 17u8, 10u8, 4u8] }      // V
+    else if ch == 87u8 { [17u8, 17u8, 17u8, 21u8, 21u8, 27u8, 17u8] }     // W
+    else if ch == 88u8 { [17u8, 17u8, 10u8, 4u8, 10u8, 17u8, 17u8] }      // X
+    else if ch == 89u8 { [17u8, 17u8, 10u8, 4u8, 4u8, 4u8, 4u8] }         // Y
+    else if ch == 90u8 { [31u8, 1u8, 2u8, 4u8, 8u8, 16u8, 31u8] }         // Z
+    else if ch == 48u8 { [14u8, 17u8, 19u8, 21u8, 25u8, 17u8, 14u8] }     // 0
+    else if ch == 49u8 { [4u8, 12u8, 4u8, 4u8, 4u8, 4u8, 14u8] }          // 1
+    else if ch == 50u8 { [14u8, 17u8, 1u8, 2u8, 4u8, 8u8, 31u8] }         // 2
+    else if ch == 51u8 { [31u8, 2u8, 4u8, 2u8, 1u8, 17u8, 14u8] }         // 3
+    else if ch == 52u8 { [2u8, 6u8, 10u8, 18u8, 31u8, 2u8, 2u8] }         // 4
+    else if ch == 53u8 { [31u8, 16u8, 30u8, 1u8, 1u8, 17u8, 14u8] }       // 5
+    else if ch == 54u8 { [6u8, 8u8, 16u8, 30u8, 17u8, 17u8, 14u8] }       // 6
+    else if ch == 55u8 { [31u8, 1u8, 2u8, 4u8, 8u8, 8u8, 8u8] }           // 7
+    else if ch == 56u8 { [14u8, 17u8, 17u8, 14u8, 17u8, 17u8, 14u8] }     // 8
+    else if ch == 57u8 { [14u8, 17u8, 17u8, 15u8, 1u8, 2u8, 12u8] }       // 9
+    else if ch == 38u8 { [12u8, 18u8, 20u8, 8u8, 21u8, 18u8, 13u8] }      // &
+    else if ch == 45u8 { [0u8, 0u8, 0u8, 31u8, 0u8, 0u8, 0u8] }           // -
+    else if ch == 46u8 { [0u8, 0u8, 0u8, 0u8, 0u8, 12u8, 12u8] }          // .
+    else { [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] }
+}
+
+/// Glyph cell geometry for `gstyle` (0 block 5x7 advance 6, 1 drop-shadow
+/// 5x7 advance 7, 2 condensed 4x7 advance 5, 3 slab-serif 6x7 advance 7).
+pub fn glyph_advance(gstyle: u64) -> u64 {
+    if gstyle == 1u64 { 7u64 }
+    else if gstyle == 2u64 { 5u64 }
+    else if gstyle == 3u64 { 7u64 }
+    else { 6u64 }
+}
+
+/// Curated tenant-name list (16 plausible generic shop names/numbers; no real
+/// brands). Maximum length 8 characters fits a 64 px storefront bay at 1x.
+const TENANT_NAMES: [str; 16] = [
+    "BAKERY", "CAFE 27", "HARDWARE", "BOOKS", "PHARMACY", "STUDIO 9", "MARKET", "TAILOR",
+    "OPTICS", "DELI", "FLORIST", "HOTEL", "CINEMA", "GARAGE", "LAUNDRY", "CLINIC"
+]
+
+/// Tenant name for sign slot `bay` of a style/building seed.
+pub fn sign_tenant(style: u64, seed: u64, bay: u64) -> str {
+    let idx = hash_u(style * 131u64 + bay * 17u64, seed, 0x51A7u64) % 16u64
+    TENANT_NAMES[idx]
+}
+
+/// Glyph style index (0 block, 1 drop-shadow, 2 condensed, 3 slab-serif) for
+/// a style/variant; varies per variant so a city block mixes lettering.
+pub fn sign_glyph_style(style: u64, variant: u64) -> u64 {
+    (style + variant * 3u64 + 1u64) % 4u64
+}
+
+/// Sign palette `(bg, fg)` in sRGB bytes for a style (single background +
+/// foreground colour per style, independent of bay so the band is coherent).
+pub fn sign_palette(style: u64) -> ([u8; 3], [u8; 3]) {
+    if style == STYLE_GLASS { ([28u8, 32u8, 38u8], [120u8, 198u8, 222u8]) }
+    else if style == STYLE_GRID { ([40u8, 42u8, 46u8], [238u8, 218u8, 120u8]) }
+    else if style == STYLE_WAREHOUSE { ([196u8, 164u8, 52u8], [30u8, 30u8, 30u8]) }
+    else if style == STYLE_CIVIC { ([206u8, 196u8, 174u8], [104u8, 86u8, 58u8]) }
+    else if style == STYLE_RENDER { ([48u8, 72u8, 80u8], [234u8, 230u8, 216u8]) }
+    else { ([46u8, 62u8, 48u8], [232u8, 226u8, 208u8]) }
+}
+
+/// Pixel width of the string `name` at glyph style `gstyle` and `scale` (at
+/// least 1). `name` is ASCII; bytes are read via `std.bytes.of_str`.
+pub fn sign_text_width(name: str, gstyle: u64, scale: u64) -> u64 {
+    let sc = if scale < 1u64 { 1u64 } else { scale }
+    let b = std.bytes.of_str(name)
+    let n = b.len()
+    if n == 0u64 { return 0u64 }
+    let adv = glyph_advance(gstyle) - 1u64
+    let w = (n * adv + 1u64) * sc
+    if w < 1u64 { 1u64 } else { w }
+}
+
+/// Largest scale (1..4) that fits `name` into an inner box of `w` x `h` px at
+/// glyph style `gstyle`.
+pub fn sign_fit_scale(name: str, gstyle: u64, w: u64, h: u64) -> u64 {
+    let b = std.bytes.of_str(name)
+    let n = if b.len() == 0u64 { 1u64 } else { b.len() }
+    let adv = glyph_advance(gstyle) - 1u64
+    let w1 = n * adv + 1u64
+    let sw = w / w1
+    let sh = h / 7u64
+    let s = if sw < sh { sw } else { sh }
+    if s < 1u64 { 1u64 } else if s > 4u64 { 4u64 } else { s }
+}
+
+/// Paints one glyph at pixel `(px, py)` on `t` in colour `c` (clipped to `t`).
+/// Supports the four glyph styles; `enable_shadow` draws the drop shadow in
+/// `shadow` colour one pixel-cell down-right for gstyle 1.
+priv fn plot_glyph(mut t: TexRgba, px: i64, py: i64, ch: u8, gstyle: u64, scale: i64, c: [u8; 3]) -> () {
+    let sc = if scale < 1i64 { 1i64 } else { scale }
+    let rows = glyph_rows(ch)
+    let bits: [u8; 5] = [16u8, 8u8, 4u8, 2u8, 1u8]
+    if gstyle == 2u64 {
+        // condensed: 4 columns mapped from the 5 source columns
+        let mut_r = 0i64
+        while mut_r < 7i64 {
+            let row = rows[mut_r.to_u64()]
+            let b0 = row & 16u8
+            let b1 = row & 8u8
+            let b2 = row & 4u8
+            let b3 = row & 2u8
+            let b4 = row & 1u8
+            let bits: [u8; 4] = [
+                if b0 != 0u8 || b1 != 0u8 { 1u8 } else { 0u8 },
+                if b2 != 0u8 { 1u8 } else { 0u8 },
+                if b3 != 0u8 { 1u8 } else { 0u8 },
+                if b4 != 0u8 { 1u8 } else { 0u8 }
+            ]
+            let mut_c = 0i64
+            while mut_c < 4i64 {
+                if bits[mut_c.to_u64()] != 0u8 {
+                    fill_rect(mut t, px + mut_c * sc, py + mut_r * sc, px + (mut_c + 1i64) * sc, py + (mut_r + 1i64) * sc, c)
+                }
+                mut_c += 1i64
+            }
+            mut_r += 1i64
+        }
+    } else if gstyle == 3u64 {
+        // slab-serif: 6 columns, glyph in cols 0..4 with 1 px serif bars on
+        // rows 0 and 6 extending into col 0 / col 5
+        let mut_r = 0i64
+        while mut_r < 7i64 {
+            let row = rows[mut_r.to_u64()]
+            let mut_c = 0i64
+            while mut_c < 5i64 {
+                let bit = bits[mut_c.to_u64()]
+                if row & bit != 0u8 {
+                    fill_rect(mut t, px + mut_c * sc, py + mut_r * sc, px + (mut_c + 1i64) * sc, py + (mut_r + 1i64) * sc, c)
+                }
+                mut_c += 1i64
+            }
+            if mut_r == 0i64 || mut_r == 6i64 {
+                if row & 16u8 != 0u8 {
+                    fill_rect(mut t, px - sc, py + mut_r * sc, px, py + (mut_r + 1i64) * sc, c)
+                }
+                if row & 1u8 != 0u8 {
+                    fill_rect(mut t, px + 5i64 * sc, py + mut_r * sc, px + 6i64 * sc, py + (mut_r + 1i64) * sc, c)
+                }
+            }
+            mut_r += 1i64
+        }
+    } else {
+        // block (0) and drop-shadow base (1): 5x7 pixels
+        let mut_r = 0i64
+        while mut_r < 7i64 {
+            let row = rows[mut_r.to_u64()]
+            let mut_c = 0i64
+            while mut_c < 5i64 {
+                let bit = bits[mut_c.to_u64()]
+                if row & bit != 0u8 {
+                    fill_rect(mut t, px + mut_c * sc, py + mut_r * sc, px + (mut_c + 1i64) * sc, py + (mut_r + 1i64) * sc, c)
+                }
+                mut_c += 1i64
+            }
+            mut_r += 1i64
+        }
+    }
+}
+
+/// Draws an ASCII string at `(px, py)` (top-left of the 7-row cap height) in
+/// colour `c`; for gstyle 1 also paints the drop shadow in `shadow` offset
+/// by one scaled pixel right/down. Returns the advance width in pixels.
+pub fn draw_sign_text(mut t: TexRgba, px: i64, py: i64, name: str, gstyle: u64, scale: u64, c: [u8; 3], shadow: [u8; 3]) -> i64 {
+    let sc = (if scale < 1u64 { 1u64 } else { scale }).to_i64()
+    let b = std.bytes.of_str(name)
+    let adv = (glyph_advance(gstyle) - 1u64).to_i64() * sc
+    let mut_x = px
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        if gstyle == 1u64 {
+            plot_glyph(mut t, mut_x + sc, py + sc, ch, 0u64, sc, shadow)
+            plot_glyph(mut t, mut_x, py, ch, 0u64, sc, c)
+        } else {
+            plot_glyph(mut t, mut_x, py, ch, gstyle, sc, c)
+        }
+        mut_x += adv
+        i += 1u64
+    }
+    mut_x - px
+}
+
+// ---------------------------------------------------------------- panels
+
+/// Draws a framed sign panel into `t` at `[x0, x0+w) x [y0, y0+h)` (clipped)
+/// for `tenant` at glyph style `gstyle`: style palette field with light top
+/// reveal / dark underside / slim end dividers, centred pseudo-lettering and
+/// an accent underline. `scale` 0 auto-fits; otherwise clamped >= 1.
+pub fn draw_sign_panel_at(
+    mut t: TexRgba, style: u64, tenant: str, gstyle: u64,
+    x0: i64, y0: i64, w: i64, h: i64, scale_in: u64
+) -> () {
+    let (bg, fg) = sign_palette(style)
+    let x1 = x0 + w
+    let y1 = y0 + h
+    fill_rect(mut t, x0, y0, x1, y1, bg)
+    let hi = rgb_u8(fmin(255.0, bg[0].to_f64() * 1.18 + 8.0), fmin(255.0, bg[1].to_f64() * 1.18 + 8.0), fmin(255.0, bg[2].to_f64() * 1.18 + 8.0))
+    let lo = rgb_u8(bg[0].to_f64() * 0.64, bg[1].to_f64() * 0.64, bg[2].to_f64() * 0.64)
+    let div = rgb_u8(bg[0].to_f64() * 0.72, bg[1].to_f64() * 0.72, bg[2].to_f64() * 0.72)
+    let top_h = if h < 16i64 { 1i64 } else { clampi(h / 11i64, 1i64, 3i64) }
+    let bot_h = if h < 16i64 { 1i64 } else { clampi(h / 11i64, 1i64, 3i64) }
+    fill_rect(mut t, x0, y0, x1, y0 + top_h, hi)
+    fill_rect(mut t, x0, y1 - bot_h, x1, y1, lo)
+    fill_rect(mut t, x0, y0 + top_h, x0 + 2i64, y1 - bot_h, div)
+    fill_rect(mut t, x1 - 2i64, y0 + top_h, x1, y1 - bot_h, div)
+    // underline accent above the underside shadow
+    let ul_y = y1 - bot_h - 2i64
+    if ul_y > y0 + top_h + 8i64 {
+        fill_rect(mut t, x0 + 8i64, ul_y, x1 - 8i64, ul_y + 1i64, fg)
+    }
+    // fit the tenant text into the inner field (leave 8 px side margins and
+    // clear of the frame/underline; compact boards (h<16) tighten padding)
+    let avail_w = w - 16i64
+    let avail_h = h - top_h - bot_h - 2i64
+    if avail_w > 4i64 && avail_h >= 7i64 {
+        let sc = if scale_in > 0u64 { scale_in } else if avail_w > 0i64 && avail_h > 0i64 {
+            sign_fit_scale(tenant, gstyle, avail_w.to_u64(), avail_h.to_u64())
+        } else { 1u64 }
+        let tw = sign_text_width(tenant, gstyle, sc).to_i64()
+        let th = 7i64 * sc.to_i64()
+        let tx = x0 + (w - tw) / 2i64
+        let ty = y0 + (h - th) / 2i64 - 1i64
+        if ty < y0 + top_h + 1i64 { ty = y0 + top_h + 1i64 }
+        let sh = rgb_u8(bg[0].to_f64() * 0.45, bg[1].to_f64() * 0.45, bg[2].to_f64() * 0.45)
+        let _ = draw_sign_text(mut t, tx, ty, tenant, gstyle, sc, fg, sh)
+    }
+}
+
+/// Deterministic sign panel texture (`width_px` x `height_px`, RGBA8) for a
+/// style/seed: framed board with the seed's tenant name and glyph style
+/// (`sign_glyph_style(style, seed % VARIANTS)`), auto-fitted lettering.
+pub fn sign_panel(style: u64, seed: u64, width_px: u64, height_px: u64) -> TexRgba {
+    let w = if width_px < 16u64 { 16u64 } else { width_px }
+    let h = if height_px < 12u64 { 12u64 } else { height_px }
+    let t = tex_new(w, h)
+    let tenant = sign_tenant(style, seed, 0u64)
+    let gstyle = sign_glyph_style(style, seed % VARIANTS)
+    draw_sign_panel_at(mut t, style, tenant, gstyle, 0i64, 0i64, w.to_i64(), h.to_i64(), 0u64)
+    t
+}
+
+/// Hanging blade / lightbox sign texture (64x40 RGBA8): framed double-sided
+/// board with tenant lettering (block or shadow style for legibility at
+/// blade size) and a light rim line for the emissive pass.
+pub fn hanging_sign(style: u64, seed: u64) -> TexRgba {
+    let t = tex_new(64u64, 40u64)
+    let tenant = sign_tenant(style, seed, 2u64)
+    let gstyle = if sign_glyph_style(style, seed % VARIANTS) == 2u64 { 0u64 } else { sign_glyph_style(style, seed % VARIANTS) }
+    draw_sign_panel_at(mut t, style, tenant, gstyle, 0i64, 0i64, 64i64, 40i64, 0u64)
+    t
+}
+
+/// PNG bytes of `sign_panel(style, seed, 256, 64)` for a style/seed (fixture).
+pub fn sign_panel_png(style: u64, seed: u64) -> Vec<u8> {
+    to_png(sign_panel(style, seed, 256u64, 64u64))
+}
+
+/// PNG bytes of `hanging_sign(style, seed)`.
+pub fn hanging_sign_png(style: u64, seed: u64) -> Vec<u8> {
+    to_png(hanging_sign(style, seed))
+}

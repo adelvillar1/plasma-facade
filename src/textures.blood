@@ -1171,10 +1171,13 @@ priv fn draw_wall_cell_hi(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64,
     let trim = hi_trim(style, variant, 0.96 + 0.08 * ch)
     let glass_trim = hi_trim(style, variant, 0.84 + 0.08 * ch2)
 
+    let pat = mullion_pattern(style, variant)
+    let lfam = lintel_family(style, variant)
+
     if style == STYLE_BRICK {
-        // lintel: some cells get a dressed stone lintel + keystone, others a
-        // header/soldier course of vertical bricks directly above the opening
-        if ch4 < 0.42 {
+        // lintel family: 2 = always dressed stone + keystone, 1 = always
+        // header/soldier course, 0 = mixed (the v0.3.1 baseline schedule)
+        if lfam == 2u64 || (lfam == 0u64 && ch4 < 0.42) {
             let sk = 0.95 + 0.10 * ch2
             let st = hi_trim(style, variant, sk)
             fill_rect(mut t, cx + 46i64, cy + 14i64, cx + 210i64, cy + 42i64, st)
@@ -1216,17 +1219,29 @@ priv fn draw_wall_cell_hi(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64,
         fill_rect(mut t, cx + 64i64, cy + 56i64, cx + 192i64, cy + 64i64, rgb_u8(48.0, 42.0, 38.0))
         fill_rect(mut t, cx + 64i64, cy + 56i64, cx + 70i64, cy + 188i64, rgb_u8(60.0, 54.0, 48.0))
         blend_rect(mut t, cx + 64i64, cy + 64i64, cx + 192i64, cy + 76i64, [22u8, 20u8, 18u8], 0.24)
-        // 6-over-6 sash: frame, meeting rail, muntins
+        // sash frame + meeting rail
         bar_v(mut t, cx + 188i64, cy + 56i64, cx + 194i64, cy + 188i64, glass_trim)
         bar_h(mut t, cx + 64i64, cy + 56i64, cx + 194i64, cy + 64i64, glass_trim)
         bar_h(mut t, cx + 64i64, cy + 118i64, cx + 194i64, cy + 128i64, glass_trim)
         bar_h(mut t, cx + 64i64, cy + 182i64, cx + 194i64, cy + 190i64, glass_trim)
-        bar_v(mut t, cx + 104i64, cy + 64i64, cx + 109i64, cy + 122i64, glass_trim)
-        bar_v(mut t, cx + 148i64, cy + 64i64, cx + 153i64, cy + 122i64, glass_trim)
-        bar_h(mut t, cx + 66i64, cy + 87i64, cx + 188i64, cy + 91i64, glass_trim)
-        bar_v(mut t, cx + 104i64, cy + 124i64, cx + 109i64, cy + 184i64, glass_trim)
-        bar_v(mut t, cx + 148i64, cy + 124i64, cx + 153i64, cy + 184i64, glass_trim)
-        bar_h(mut t, cx + 66i64, cy + 152i64, cx + 188i64, cy + 156i64, glass_trim)
+        // muntin pattern per variant (0 = 6-over-6 baseline, 1 = 2-over-2,
+        // 2 = 4-over-4, 3 = 3-over-3 casement rails)
+        if pat == 0u64 {
+            bar_v(mut t, cx + 104i64, cy + 64i64, cx + 109i64, cy + 122i64, glass_trim)
+            bar_v(mut t, cx + 148i64, cy + 64i64, cx + 153i64, cy + 122i64, glass_trim)
+            bar_h(mut t, cx + 66i64, cy + 87i64, cx + 188i64, cy + 91i64, glass_trim)
+            bar_v(mut t, cx + 104i64, cy + 124i64, cx + 109i64, cy + 184i64, glass_trim)
+            bar_v(mut t, cx + 148i64, cy + 124i64, cx + 153i64, cy + 184i64, glass_trim)
+            bar_h(mut t, cx + 66i64, cy + 152i64, cx + 188i64, cy + 156i64, glass_trim)
+        } else if pat == 2u64 {
+            bar_v(mut t, cx + 92i64, cy + 64i64, cx + 97i64, cy + 184i64, glass_trim)
+            bar_v(mut t, cx + 160i64, cy + 64i64, cx + 165i64, cy + 184i64, glass_trim)
+            bar_h(mut t, cx + 66i64, cy + 88i64, cx + 188i64, cy + 93i64, glass_trim)
+            bar_h(mut t, cx + 66i64, cy + 152i64, cx + 188i64, cy + 157i64, glass_trim)
+        } else if pat == 3u64 {
+            bar_h(mut t, cx + 66i64, cy + 86i64, cx + 188i64, cy + 91i64, glass_trim)
+            bar_h(mut t, cx + 66i64, cy + 152i64, cx + 188i64, cy + 157i64, glass_trim)
+        }
         // glass tone + interior hints per cell
         hi_interior(mut t, cx + 70i64, cy + 64i64, cx + 188i64, cy + 182i64, ch3, seed, c, r)
         blend_rect(mut t, cx + 70i64, cy + 64i64, cx + 188i64, cy + 70i64, [190u8, 200u8, 206u8], 0.16)
@@ -1264,24 +1279,44 @@ priv fn draw_wall_cell_hi(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64,
                 mut_side += 1u64
             }
         }
-        // dressed lintel with drip shadow
-        fill_rect(mut t, cx + 64i64, cy + 42i64, cx + 192i64, cy + 58i64, trim)
-        fill_rect(mut t, cx + 64i64, cy + 42i64, cx + 192i64, cy + 45i64, rgb_u8(fmin(255.0, trim[0].to_f64() + 14.0), fmin(255.0, trim[1].to_f64() + 14.0), fmin(255.0, trim[2].to_f64() + 14.0)))
-        fill_rect(mut t, cx + 64i64, cy + 55i64, cx + 192i64, cy + 58i64, rgb_u8(trim[0].to_f64() * 0.76, trim[1].to_f64() * 0.76, trim[2].to_f64() * 0.76))
-        fill_rect(mut t, cx + 62i64, cy + 58i64, cx + 194i64, cy + 66i64, rgb_u8(56.0, 50.0, 44.0))
-        // frame
-        bar_v(mut t, cx + 64i64, cy + 66i64, cx + 78i64, cy + 196i64, trim)
-        bar_v(mut t, cx + 178i64, cy + 66i64, cx + 192i64, cy + 196i64, trim)
-        bar_h(mut t, cx + 64i64, cy + 66i64, cx + 192i64, cy + 80i64, trim)
-        // 1-over-1 sash with meeting rail; some cells get a casement muntin
-        bar_h(mut t, cx + 72i64, cy + 118i64, cx + 184i64, cy + 128i64, glass_trim)
-        bar_h(mut t, cx + 72i64, cy + 188i64, cx + 184i64, cy + 196i64, glass_trim)
-        if ch3 < 0.40 {
-            bar_v(mut t, cx + 125i64, cy + 74i64, cx + 131i64, cy + 190i64, glass_trim)
+        // dressed/split lintel with drip shadow (lintel family per variant)
+        let lk = 0.95 + 0.08 * ch4
+        let ltrim = hi_trim(style, variant, lk)
+        if lfam == 2u64 {
+            // split two-piece stone lintel with a shadowed centre joint
+            fill_rect(mut t, cx + 64i64, cy + 42i64, cx + 126i64, cy + 58i64, ltrim)
+            fill_rect(mut t, cx + 132i64, cy + 42i64, cx + 192i64, cy + 58i64, ltrim)
+            fill_rect(mut t, cx + 126i64, cy + 42i64, cx + 132i64, cy + 58i64, rgb_u8(54.0, 48.0, 42.0))
+        } else {
+            fill_rect(mut t, cx + 64i64, cy + 42i64, cx + 192i64, cy + 58i64, ltrim)
+            if lfam == 0u64 {
+                fill_rect(mut t, cx + 118i64, cy + 39i64, cx + 138i64, cy + 60i64, rgb_u8(ltrim[0].to_f64() * 1.08, ltrim[1].to_f64() * 1.08, ltrim[2].to_f64() * 1.06))
+            }
         }
-        fill_rect(mut t, cx + 72i64, cy + 74i64, cx + 184i64, cy + 82i64, rgb_u8(50.0, 44.0, 38.0))
-        fill_rect(mut t, cx + 72i64, cy + 74i64, cx + 78i64, cy + 188i64, rgb_u8(62.0, 56.0, 50.0))
-        hi_interior(mut t, cx + 78i64, cy + 82i64, cx + 178i64, cy + 186i64, ch3, seed, c, r)
+        fill_rect(mut t, cx + 64i64, cy + 42i64, cx + 192i64, cy + 45i64, rgb_u8(fmin(255.0, ltrim[0].to_f64() + 14.0), fmin(255.0, ltrim[1].to_f64() + 14.0), fmin(255.0, ltrim[2].to_f64() + 14.0)))
+        fill_rect(mut t, cx + 64i64, cy + 56i64, cx + 192i64, cy + 60i64, rgb_u8(ltrim[0].to_f64() * 0.76, ltrim[1].to_f64() * 0.76, ltrim[2].to_f64() * 0.76))
+        fill_rect(mut t, cx + 62i64, cy + 60i64, cx + 194i64, cy + 68i64, rgb_u8(56.0, 50.0, 44.0))
+        // frame
+        bar_v(mut t, cx + 64i64, cy + 68i64, cx + 78i64, cy + 196i64, trim)
+        bar_v(mut t, cx + 178i64, cy + 68i64, cx + 192i64, cy + 196i64, trim)
+        bar_h(mut t, cx + 64i64, cy + 68i64, cx + 192i64, cy + 82i64, trim)
+        // sash meeting rail + variant muntin pattern (0 baseline, 1 casement,
+        // 2 tripartite, 3 clear single pane)
+        bar_h(mut t, cx + 72i64, cy + 120i64, cx + 184i64, cy + 130i64, glass_trim)
+        bar_h(mut t, cx + 72i64, cy + 188i64, cx + 184i64, cy + 196i64, glass_trim)
+        if pat == 0u64 {
+            if ch3 < 0.40 {
+                bar_v(mut t, cx + 125i64, cy + 76i64, cx + 131i64, cy + 192i64, glass_trim)
+            }
+        } else if pat == 1u64 {
+            bar_v(mut t, cx + 125i64, cy + 76i64, cx + 131i64, cy + 192i64, glass_trim)
+        } else if pat == 2u64 {
+            bar_v(mut t, cx + 104i64, cy + 76i64, cx + 110i64, cy + 192i64, glass_trim)
+            bar_v(mut t, cx + 146i64, cy + 76i64, cx + 152i64, cy + 192i64, glass_trim)
+        }
+        fill_rect(mut t, cx + 72i64, cy + 76i64, cx + 184i64, cy + 84i64, rgb_u8(50.0, 44.0, 38.0))
+        fill_rect(mut t, cx + 72i64, cy + 76i64, cx + 78i64, cy + 190i64, rgb_u8(62.0, 56.0, 50.0))
+        hi_interior(mut t, cx + 78i64, cy + 84i64, cx + 178i64, cy + 188i64, ch3, seed, c, r)
         blend_rect(mut t, cx + 78i64, cy + 82i64, cx + 178i64, cy + 88i64, [196u8, 204u8, 208u8], 0.16)
         // sill with drip lip
         fill_rect(mut t, cx + 58i64, cy + 196i64, cx + 198i64, cy + 210i64, trim)
@@ -1299,9 +1334,18 @@ priv fn draw_wall_cell_hi(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64,
         fill_rect(mut t, cx + 56i64, cy + 46i64, cx + 204i64, cy + 54i64, rgb_u8(42.0, 40.0, 38.0))
         fill_rect(mut t, cx + 56i64, cy + 46i64, cx + 64i64, cy + 170i64, rgb_u8(54.0, 52.0, 48.0))
         blend_rect(mut t, cx + 56i64, cy + 54i64, cx + 204i64, cy + 66i64, [20u8, 20u8, 20u8], 0.22)
-        // cross muntins
-        bar_v(mut t, cx + 124i64, cy + 54i64, cx + 132i64, cy + 166i64, [98u8, 102u8, 106u8])
-        bar_h(mut t, cx + 56i64, cy + 92i64, cx + 204i64, cy + 102i64, [98u8, 102u8, 106u8])
+        // cross muntins by variant pattern (0 = 2x2 cross baseline)
+        if pat == 0u64 {
+            bar_v(mut t, cx + 124i64, cy + 54i64, cx + 132i64, cy + 166i64, [98u8, 102u8, 106u8])
+            bar_h(mut t, cx + 56i64, cy + 92i64, cx + 204i64, cy + 102i64, [98u8, 102u8, 106u8])
+        } else if pat == 1u64 {
+            bar_v(mut t, cx + 124i64, cy + 54i64, cx + 132i64, cy + 166i64, [98u8, 102u8, 106u8])
+        } else if pat == 2u64 {
+            bar_h(mut t, cx + 56i64, cy + 92i64, cx + 204i64, cy + 102i64, [98u8, 102u8, 106u8])
+        } else {
+            bar_h(mut t, cx + 56i64, cy + 82i64, cx + 204i64, cy + 89i64, [98u8, 102u8, 106u8])
+            bar_h(mut t, cx + 56i64, cy + 132i64, cx + 204i64, cy + 139i64, [98u8, 102u8, 106u8])
+        }
         // sash perimeter
         bar_v(mut t, cx + 200i64, cy + 46i64, cx + 206i64, cy + 170i64, [92u8, 96u8, 100u8])
         bar_h(mut t, cx + 56i64, cy + 162i64, cx + 204i64, cy + 170i64, [96u8, 100u8, 104u8])
@@ -1399,10 +1443,28 @@ priv fn draw_wall_cell_hi(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64,
         mul_rect(mut t, cx + 8i64, cy + 8i64, cx + 14i64, cy + 176i64, 0.68)
         mul_rect(mut t, cx + 132i64, cy + 8i64, cx + 248i64, cy + 14i64, 0.58)
         mul_rect(mut t, cx + 132i64, cy + 8i64, cx + 138i64, cy + 176i64, 0.68)
-        // transom bar + shadows
-        fill_rect(mut t, cx + 8i64, cy + 88i64, cx + 248i64, cy + 98i64, rgb_u8(94.0, 100.0, 108.0))
-        fill_rect(mut t, cx + 8i64, cy + 88i64, cx + 248i64, cy + 90i64, rgb_u8(132.0, 138.0, 146.0))
-        fill_rect(mut t, cx + 8i64, cy + 98i64, cx + 248i64, cy + 104i64, rgb_u8(28.0, 34.0, 44.0))
+        // transom bar by variant pattern (0 = baseline transom at 88..98)
+        if pat == 0u64 {
+            fill_rect(mut t, cx + 8i64, cy + 88i64, cx + 248i64, cy + 98i64, rgb_u8(94.0, 100.0, 108.0))
+            fill_rect(mut t, cx + 8i64, cy + 88i64, cx + 248i64, cy + 90i64, rgb_u8(132.0, 138.0, 146.0))
+            fill_rect(mut t, cx + 8i64, cy + 98i64, cx + 248i64, cy + 104i64, rgb_u8(28.0, 34.0, 44.0))
+        } else if pat == 1u64 {
+            fill_rect(mut t, cx + 8i64, cy + 120i64, cx + 248i64, cy + 130i64, rgb_u8(94.0, 100.0, 108.0))
+            fill_rect(mut t, cx + 8i64, cy + 120i64, cx + 248i64, cy + 122i64, rgb_u8(132.0, 138.0, 146.0))
+            fill_rect(mut t, cx + 8i64, cy + 130i64, cx + 248i64, cy + 136i64, rgb_u8(28.0, 34.0, 44.0))
+        } else if pat == 2u64 {
+            fill_rect(mut t, cx + 8i64, cy + 88i64, cx + 248i64, cy + 98i64, rgb_u8(94.0, 100.0, 108.0))
+            fill_rect(mut t, cx + 8i64, cy + 88i64, cx + 248i64, cy + 90i64, rgb_u8(132.0, 138.0, 146.0))
+            fill_rect(mut t, cx + 8i64, cy + 98i64, cx + 248i64, cy + 104i64, rgb_u8(28.0, 34.0, 44.0))
+            bar_v(mut t, cx + 36i64, cy + 8i64, cx + 44i64, cy + 176i64, rgb_u8(112.0, 118.0, 126.0))
+            bar_v(mut t, cx + 156i64, cy + 8i64, cx + 164i64, cy + 176i64, rgb_u8(112.0, 118.0, 126.0))
+        } else {
+            fill_rect(mut t, cx + 8i64, cy + 136i64, cx + 248i64, cy + 146i64, rgb_u8(94.0, 100.0, 108.0))
+            fill_rect(mut t, cx + 8i64, cy + 136i64, cx + 248i64, cy + 138i64, rgb_u8(132.0, 138.0, 146.0))
+            fill_rect(mut t, cx + 8i64, cy + 146i64, cx + 248i64, cy + 152i64, rgb_u8(28.0, 34.0, 44.0))
+            bar_v(mut t, cx + 36i64, cy + 8i64, cx + 44i64, cy + 176i64, rgb_u8(112.0, 118.0, 126.0))
+            bar_v(mut t, cx + 156i64, cy + 8i64, cx + 164i64, cy + 176i64, rgb_u8(112.0, 118.0, 126.0))
+        }
         // mullions: left, centre, right with bevels and cast shadow
         let mc = rgb_u8(136.0 * (0.93 + 0.10 * ch), 142.0 * (0.93 + 0.10 * ch), 150.0 * (0.93 + 0.10 * ch))
         bar_v(mut t, cx, cy, cx + 10i64, cy + 256i64, mc)
@@ -1421,10 +1483,20 @@ priv fn draw_wall_cell_hi(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64,
         fill_rect(mut t, cx + 54i64, cy + 56i64, cx + 60i64, cy + 148i64, rgb_u8(142.0, 148.0, 154.0))
         fill_rect(mut t, cx + 198i64, cy + 62i64, cx + 204i64, cy + 148i64, rgb_u8(72.0, 76.0, 80.0))
         fill_rect(mut t, cx + 60i64, cy + 66i64, cx + 198i64, cy + 72i64, rgb_u8(38.0, 42.0, 46.0))
-        bar_v(mut t, cx + 102i64, cy + 66i64, cx + 110i64, cy + 148i64, wc)
-        bar_v(mut t, cx + 148i64, cy + 66i64, cx + 156i64, cy + 148i64, wc)
-        bar_v(mut t, cx + 96i64, cy + 72i64, cx + 102i64, cy + 148i64, wc)
-        bar_v(mut t, cx + 156i64, cy + 72i64, cx + 162i64, cy + 148i64, wc)
+        if pat == 0u64 {
+            bar_v(mut t, cx + 102i64, cy + 66i64, cx + 110i64, cy + 148i64, wc)
+            bar_v(mut t, cx + 148i64, cy + 66i64, cx + 156i64, cy + 148i64, wc)
+            bar_v(mut t, cx + 96i64, cy + 72i64, cx + 102i64, cy + 148i64, wc)
+            bar_v(mut t, cx + 156i64, cy + 72i64, cx + 162i64, cy + 148i64, wc)
+        } else if pat == 1u64 {
+            bar_v(mut t, cx + 122i64, cy + 66i64, cx + 140i64, cy + 148i64, wc)
+        } else if pat == 2u64 {
+            bar_v(mut t, cx + 80i64, cy + 66i64, cx + 87i64, cy + 148i64, wc)
+            bar_v(mut t, cx + 122i64, cy + 66i64, cx + 136i64, cy + 148i64, wc)
+            bar_v(mut t, cx + 170i64, cy + 66i64, cx + 177i64, cy + 148i64, wc)
+        } else {
+            bar_h(mut t, cx + 60i64, cy + 102i64, cx + 198i64, cy + 114i64, wc)
+        }
         bar_h(mut t, cx + 60i64, cy + 142i64, cx + 198i64, cy + 148i64, wc)
         hi_interior(mut t, cx + 62i64, cy + 72i64, cx + 196i64, cy + 140i64, ch3, seed, c, r)
         // hood/sill with drip shadow + rust stains
@@ -1494,8 +1566,17 @@ priv fn draw_wall_cell_hi(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64,
         // frame edge shadows + stone muntins: center vertical + transom
         mul_rect(mut t, cx + 74i64, cy + 62i64, cx + 188i64, cy + 70i64, 0.62)
         mul_rect(mut t, cx + 74i64, cy + 64i64, cx + 80i64, cy + 190i64, 0.72)
-        bar_v(mut t, cx + 124i64, cy + 64i64, cx + 132i64, cy + 190i64, st)
-        bar_h(mut t, cx + 72i64, cy + 118i64, cx + 184i64, cy + 126i64, st)
+        if pat == 0u64 {
+            bar_v(mut t, cx + 124i64, cy + 64i64, cx + 132i64, cy + 190i64, st)
+            bar_h(mut t, cx + 72i64, cy + 118i64, cx + 184i64, cy + 126i64, st)
+        } else if pat == 1u64 {
+            bar_v(mut t, cx + 124i64, cy + 64i64, cx + 132i64, cy + 190i64, st)
+        } else if pat == 2u64 {
+            bar_v(mut t, cx + 90i64, cy + 64i64, cx + 97i64, cy + 190i64, st)
+            bar_v(mut t, cx + 162i64, cy + 64i64, cx + 169i64, cy + 190i64, st)
+        } else {
+            bar_h(mut t, cx + 72i64, cy + 118i64, cx + 184i64, cy + 126i64, st)
+        }
         hi_interior(mut t, cx + 74i64, cy + 64i64, cx + 188i64, cy + 190i64, ch3, seed, c, r)
         blend_rect(mut t, cx + 74i64, cy + 64i64, cx + 188i64, cy + 72i64, [190u8, 198u8, 202u8], 0.16)
         // sill with drip lip
@@ -1929,38 +2010,124 @@ priv fn furniture_silhouette(mut t: TexRgba, gx0: i64, gy0: i64, gx1: i64, gy1: 
 }
 
 /// Dark mullion/transom cuts inside the lit panes matching the wall albedo's
-/// sash geometry (keeps emissive consistent with the day glass).
-priv fn draw_lit_frame_cuts(mut t: TexRgba, style: u64, cx: i64, cy: i64) -> () {
+/// sash geometry for `(style, variant)`'s `mullion_pattern` (keeps emissive
+/// consistent with the day glass; v0.4.0 adds pattern variants).
+priv fn draw_lit_frame_cuts(mut t: TexRgba, style: u64, variant: u64, cx: i64, cy: i64) -> () {
     let z: [u8; 3] = [0u8, 0u8, 0u8]
+    let pat = mullion_pattern(style, variant)
     if style == STYLE_BRICK {
-        // 6-over-6 sash muntins at native 128-cell coords
-        fill_rect(mut t, cx + 52i64, cy + 28i64, cx + 54i64, cy + 94i64, z)
-        fill_rect(mut t, cx + 74i64, cy + 28i64, cx + 76i64, cy + 94i64, z)
-        fill_rect(mut t, cx + 32i64, cy + 43i64, cx + 96i64, cy + 45i64, z)
-        fill_rect(mut t, cx + 32i64, cy + 76i64, cx + 96i64, cy + 78i64, z)
+        if pat == 0u64 {
+            // 6-over-6 sash muntins at native 128-cell coords
+            fill_rect(mut t, cx + 52i64, cy + 28i64, cx + 54i64, cy + 94i64, z)
+            fill_rect(mut t, cx + 74i64, cy + 28i64, cx + 76i64, cy + 94i64, z)
+            fill_rect(mut t, cx + 32i64, cy + 43i64, cx + 96i64, cy + 45i64, z)
+            fill_rect(mut t, cx + 32i64, cy + 76i64, cx + 96i64, cy + 78i64, z)
+        } else if pat == 1u64 {
+            // 2-over-2: quadrant gaps only (no extra muntins)
+        } else if pat == 2u64 {
+            // 4-over-4: one vertical + one horizontal muntin per quadrant
+            fill_rect(mut t, cx + 42i64, cy + 28i64, cx + 44i64, cy + 58i64, z)
+            fill_rect(mut t, cx + 86i64, cy + 28i64, cx + 88i64, cy + 58i64, z)
+            fill_rect(mut t, cx + 42i64, cy + 62i64, cx + 44i64, cy + 94i64, z)
+            fill_rect(mut t, cx + 86i64, cy + 62i64, cx + 88i64, cy + 94i64, z)
+            fill_rect(mut t, cx + 32i64, cy + 40i64, cx + 62i64, cy + 42i64, z)
+            fill_rect(mut t, cx + 66i64, cy + 40i64, cx + 96i64, cy + 42i64, z)
+            fill_rect(mut t, cx + 32i64, cy + 78i64, cx + 62i64, cy + 80i64, z)
+            fill_rect(mut t, cx + 66i64, cy + 78i64, cx + 96i64, cy + 80i64, z)
+        } else {
+            // 3-over-3: two horizontal rails only (tall casement lites)
+            fill_rect(mut t, cx + 32i64, cy + 43i64, cx + 96i64, cy + 45i64, z)
+            fill_rect(mut t, cx + 32i64, cy + 76i64, cx + 96i64, cy + 78i64, z)
+        }
+    } else if style == STYLE_RENDER {
+        // render sashes: pane0 36..62 x 30..60 / 64..94, pane1 66..92;
+        // cuts kept off the pane-centre sample column (x 49 / 79)
+        if pat == 1u64 {
+            fill_rect(mut t, cx + 43i64, cy + 30i64, cx + 46i64, cy + 94i64, z)
+            fill_rect(mut t, cx + 73i64, cy + 30i64, cx + 76i64, cy + 94i64, z)
+        } else if pat == 2u64 {
+            fill_rect(mut t, cx + 43i64, cy + 30i64, cx + 45i64, cy + 94i64, z)
+            fill_rect(mut t, cx + 54i64, cy + 30i64, cx + 56i64, cy + 94i64, z)
+            fill_rect(mut t, cx + 73i64, cy + 30i64, cx + 75i64, cy + 94i64, z)
+            fill_rect(mut t, cx + 84i64, cy + 30i64, cx + 86i64, cy + 94i64, z)
+        } else if pat == 3u64 {
+            // top-sash casement muntin only
+            fill_rect(mut t, cx + 43i64, cy + 30i64, cx + 46i64, cy + 60i64, z)
+            fill_rect(mut t, cx + 73i64, cy + 30i64, cx + 76i64, cy + 60i64, z)
+        }
     } else if style == STYLE_GLASS {
-        // transom bar across both vision panes
-        fill_rect(mut t, cx + 4i64, cy + 44i64, cx + 124i64, cy + 49i64, z)
+        // transom bar(s) across the vision panes by pattern
+        if pat == 0u64 {
+            fill_rect(mut t, cx + 4i64, cy + 44i64, cx + 124i64, cy + 49i64, z)
+        } else if pat == 1u64 {
+            fill_rect(mut t, cx + 4i64, cy + 60i64, cx + 124i64, cy + 65i64, z)
+        } else if pat == 2u64 {
+            fill_rect(mut t, cx + 4i64, cy + 44i64, cx + 124i64, cy + 49i64, z)
+            fill_rect(mut t, cx + 18i64, cy + 4i64, cx + 22i64, cy + 88i64, z)
+            fill_rect(mut t, cx + 78i64, cy + 4i64, cx + 82i64, cy + 88i64, z)
+        } else {
+            fill_rect(mut t, cx + 4i64, cy + 68i64, cx + 124i64, cy + 73i64, z)
+            fill_rect(mut t, cx + 18i64, cy + 4i64, cx + 22i64, cy + 88i64, z)
+            fill_rect(mut t, cx + 78i64, cy + 4i64, cx + 82i64, cy + 88i64, z)
+        }
     } else if style == STYLE_GRID {
-        // 2x2 lite horizontal cross muntin (kept clear of the probe rows)
-        fill_rect(mut t, cx + 28i64, cy + 42i64, cx + 100i64, cy + 45i64, z)
+        if pat == 0u64 {
+            // 2x2 lite cross muntin (kept clear of the probe rows)
+            fill_rect(mut t, cx + 28i64, cy + 42i64, cx + 100i64, cy + 45i64, z)
+        } else if pat == 1u64 {
+            // vertical only split
+            fill_rect(mut t, cx + 62i64, cy + 24i64, cx + 66i64, cy + 84i64, z)
+        } else if pat == 2u64 {
+            // horizontal only split
+            fill_rect(mut t, cx + 28i64, cy + 52i64, cx + 100i64, cy + 56i64, z)
+        } else {
+            // 3-row lites
+            fill_rect(mut t, cx + 28i64, cy + 36i64, cx + 100i64, cy + 39i64, z)
+            fill_rect(mut t, cx + 28i64, cy + 64i64, cx + 100i64, cy + 67i64, z)
+        }
+    } else if style == STYLE_WAREHOUSE {
+        if pat == 0u64 {
+            fill_rect(mut t, cx + 52i64, cy + 32i64, cx + 56i64, cy + 68i64, z)
+            fill_rect(mut t, cx + 74i64, cy + 32i64, cx + 78i64, cy + 68i64, z)
+        } else if pat == 1u64 {
+            fill_rect(mut t, cx + 50i64, cy + 32i64, cx + 54i64, cy + 68i64, z)
+        } else if pat == 2u64 {
+            fill_rect(mut t, cx + 43i64, cy + 32i64, cx + 46i64, cy + 68i64, z)
+            fill_rect(mut t, cx + 58i64, cy + 32i64, cx + 62i64, cy + 68i64, z)
+            fill_rect(mut t, cx + 84i64, cy + 32i64, cx + 88i64, cy + 68i64, z)
+        } else {
+            fill_rect(mut t, cx + 30i64, cy + 48i64, cx + 98i64, cy + 52i64, z)
+        }
+    } else {
+        // civic: stone muntins
+        if pat == 0u64 {
+            fill_rect(mut t, cx + 62i64, cy + 30i64, cx + 66i64, cy + 94i64, z)
+            fill_rect(mut t, cx + 36i64, cy + 58i64, cx + 92i64, cy + 62i64, z)
+        } else if pat == 1u64 {
+            fill_rect(mut t, cx + 62i64, cy + 30i64, cx + 66i64, cy + 94i64, z)
+        } else if pat == 2u64 {
+            fill_rect(mut t, cx + 43i64, cy + 30i64, cx + 45i64, cy + 94i64, z)
+            fill_rect(mut t, cx + 84i64, cy + 30i64, cx + 86i64, cy + 94i64, z)
+        } else {
+            fill_rect(mut t, cx + 36i64, cy + 58i64, cx + 92i64, cy + 62i64, z)
+        }
     }
 }
 
-/// Draws one lit window (all glass panes) with per-room colour/level and
-/// varied partial masks: venetian blinds (1/4, 1/2, 3/4 cover), side-drawn
-/// curtains at varying width fractions (some with a translucent sheer veil),
-/// varied furniture silhouettes (desk/chair, plant, picture frame, sofa), or
-/// clear glass; soft radial lamp glow, ceiling strip, recessed edge falloff
-/// and frame/muntin cuts consistent with the wall panes.
+/// Draws one lit window (all glass panes) with per-room colour/level (v0.4.0
+/// depth pass: room-gradient interior with ceiling light line + falloff,
+/// wall-lamp radial glow, darker upper/lower corners, varied partial masks:
+/// venetian blinds 1/4 / 1/2 / 3/4, side curtains with sheer, furniture
+/// silhouettes, or clear glass; recessed edge falloff and frame/muntin cuts).
 priv fn draw_lit_window(
-    mut t: TexRgba, style: u64, cx: i64, cy: i64,
+    mut t: TexRgba, style: u64, variant: u64, cx: i64, cy: i64,
     level: f64, kind: u64, mask_h: f64, cover: f64, jitter: f64
 ) -> () {
     let p = glass_panes(style)
     let lv = clamp01(level * jitter)
     let top = lit_colour(kind, lv)
-    let bot = lit_colour(kind, lv * 0.90)
+    let bot = lit_colour(kind, lv * 0.94)
+    let is_blind = mask_h < 0.34
     let i = 0u64
     while i < p.n {
         let g = p.r[i]
@@ -1971,40 +2138,84 @@ priv fn draw_lit_window(
         fill_glass_v(mut t, gx0, gy0, gx1, gy1, top, bot)
         let hw = gx1 - gx0
         let hh = gy1 - gy0
-        let cell_hash = hash_unit(gx0.to_u64() + 3u64, gy0.to_u64() + 5u64, 0x5EEDu64 + style)
-        // soft radial lamp glow on the first pane only (one lamp per room
-        // window; additive falloff, safely below clipping)
+        // room-depth gradient: bright ceiling lamp line near the top, mid
+        // wall wash, darker floor + corners (reads as a lit room box)
+        let ceil_y0 = gy0 + 1i64
         if i == 0u64 {
+            // ceiling light line (warm in warm/pale rooms, cool in cool rooms);
+            // kept off blind panes so the blind hem transition stays readable
+            let dl = 10.0 + 8.0 * lv
+            if !is_blind {
+                if kind == 2u64 {
+                    add_rect(mut t, gx0 + 2i64, ceil_y0 + 1i64, gx1 - 2i64, ceil_y0 + 3i64, dl * 0.85)
+                } else {
+                    add_rect(mut t, gx0 + 2i64, ceil_y0 + 1i64, gx1 - 2i64, ceil_y0 + 3i64, dl)
+                }
+                // wall-lamp soft radial glow beside the ceiling line (second lamp)
+                let wr = clampi((if hw < hh { hw } else { hh }) / 5i64, 3i64, 7i64)
+                let wx = gx0 + hw / 4i64
+                let wy = gy0 + hh / 4i64
+                lamp_glow(mut t, gx0, gy0, gx1, gy1, wx, wy, wr, lv * 0.82)
+            }
+            // main lamp glow
             let lr = clampi((if hw < hh { hw } else { hh }) / 3i64, 4i64, 9i64)
-            let lx = gx0 + hw / 3i64 + (hash_unit(gx0.to_u64() + 13u64, gy0.to_u64() + 7u64, 0x1A5A3u64) * (hw / 3i64).to_f64()).to_i64()
-            let ly = gy0 + hh / 2i64 + (hash_unit(gx0.to_u64() + 17u64, gy0.to_u64() + 11u64, 0x1A5A5u64) * (hh / 4i64).to_f64()).to_i64()
+            let lx = gx0 + hw / 2i64 + (hash_unit(gx0.to_u64() + 13u64, gy0.to_u64() + 7u64, 0x1A5A3u64) * (hw / 4i64).to_f64()).to_i64()
+            let ly = gy0 + (hh * 58i64) / 100i64 + (hash_unit(gx0.to_u64() + 17u64, gy0.to_u64() + 11u64, 0x1A5A5u64) * (hh / 8i64).to_f64()).to_i64()
             lamp_glow(mut t, gx0, gy0, gx1, gy1, lx, ly, lr, lv)
+        } else if !is_blind {
+            // second pane: dim continuation of the ceiling line
+            add_rect(mut t, gx0 + 2i64, ceil_y0 + 1i64, gx1 - 2i64, ceil_y0 + 2i64, 5.0 + 4.0 * lv)
         }
+        // darker top/bottom room edges + corner vignette (depth; subtle so
+        // probe luminance transitions stay crisp). Clear glass keeps a soft
+        // falloff so the clear-window classifier (top <= bottom*1.22) holds;
+        // masked rooms get a stronger floor/bottom edge.
+        let is_clear = mask_h >= 0.68
+        mul_rect(mut t, gx0, gy0, gx1, gy0 + 2i64, 0.80)
+        blend_rect(mut t, gx0, gy0 + 2i64, gx1, gy0 + 4i64, [0u8, 0u8, 0u8], 0.06)
+        blend_rect(mut t, gx0, gy1 - 4i64, gx1, gy1, [0u8, 0u8, 0u8], 0.06)
+        if is_clear {
+            mul_rect(mut t, gx0, gy1 - 2i64, gx1, gy1, 0.90)
+        } else {
+            // window-sill/floor shadow band: last two rows significantly darker
+            mul_rect(mut t, gx0, gy1 - 2i64, gx1, gy1, 0.62)
+        }
+        mul_rect(mut t, gx0, gy0, gx0 + 2i64, gy1, 0.80)
+        mul_rect(mut t, gx1 - 2i64, gy0, gx1, gy1, 0.84)
         let h = hh.to_f64()
         if mask_h < 0.34 {
             // venetian blinds covering `cover` (0.25 / 0.5 / 0.75) from the top
             let bh = (h * cover).to_i64()
-            let yy = gy0
+            let yy = gy0 + 2i64
             while yy < gy0 + bh {
                 let ph = ((yy - gy0).to_f64()) * TAU / 4.0
-                let k = 0.64 + 0.09 * std.f64.cos(ph)
-                mul_rect(mut t, gx0, yy, gx1, yy + 1i64, k)
+                let k = 0.56 + 0.06 * std.f64.cos(ph)
+                mul_rect(mut t, gx0 + 2i64, yy, gx1 - 2i64, yy + 1i64, k)
                 yy += 1i64
             }
-            mul_rect(mut t, gx0, gy0 + bh, gx1, gy0 + bh + 2i64, 0.62)
+            if gy0 + bh + 2i64 < gy1 {
+                mul_rect(mut t, gx0 + 2i64, gy0 + bh, gx1 - 2i64, gy0 + bh + 2i64, 0.60)
+            }
+            // blind lift cords (two thin vertical lines over the blind field)
+            let c1 = gx0 + hw / 3i64
+            let c2 = gx1 - hw / 3i64
+            if gy0 + bh > gy0 + 4i64 {
+                mul_rect(mut t, c1, gy0 + 2i64, c1 + 1i64, gy0 + bh, 0.78)
+                mul_rect(mut t, c2, gy0 + 2i64, c2 + 1i64, gy0 + bh, 0.78)
+            }
         } else if mask_h < 0.56 {
             // side curtains with varying width fraction + optional sheer veil
             let wf = 0.24 + 0.20 * hash_unit(gx0.to_u64() + 9u64, gy0.to_u64() + 21u64, 0xC0FFEEu64)
             let cw = (hw.to_f64() * wf).to_i64()
             let sheer = hash_unit(gx0.to_u64() + 23u64, gy0.to_u64() + 17u64, 0x5EE7u64) < 0.5
-            let yy2 = gy0
-            while yy2 < gy1 {
+            let yy2 = gy0 + 2i64
+            while yy2 < gy1 - 2i64 {
                 // sheer veil across the centre (soft vertical folds)
                 if sheer {
                     let sx = gx0 + cw
                     while sx < gx1 - cw {
                         let ph = ((sx - gx0) % 9i64).to_f64()
-                        let kk = if ph < 3.0 { 0.90 } else { 0.94 }
+                        let kk = if ph < 3.0 { 0.88 } else { 0.93 }
                         mul_rect(mut t, sx, yy2, sx + 1i64, yy2 + 1i64, kk)
                         sx += 1i64
                     }
@@ -2012,37 +2223,41 @@ priv fn draw_lit_window(
                 let mut_dx = 0i64
                 while mut_dx < cw {
                     let ph = (mut_dx.to_f64()) * TAU / 5.0
-                    let k = 0.60 + 0.10 * std.f64.cos(ph)
+                    let k = 0.58 + 0.11 * std.f64.cos(ph)
                     mul_rect(mut t, gx0 + mut_dx, yy2, gx0 + mut_dx + 1i64, yy2 + 1i64, k)
                     mul_rect(mut t, gx1 - cw + mut_dx, yy2, gx1 - cw + mut_dx + 1i64, yy2 + 1i64, k)
                     mut_dx += 1i64
                 }
                 yy2 += 1i64
             }
-            mul_rect(mut t, gx0 + cw - 1i64, gy0, gx0 + cw + 1i64, gy1, 0.82)
-            mul_rect(mut t, gx1 - cw - 1i64, gy0, gx1 - cw + 1i64, gy1, 0.82)
+            mul_rect(mut t, gx0 + cw - 1i64, gy0, gx0 + cw + 1i64, gy1, 0.80)
+            mul_rect(mut t, gx1 - cw - 1i64, gy0, gx1 - cw + 1i64, gy1, 0.80)
+            // curtain rod line at the top
+            mul_rect(mut t, gx0 + 1i64, gy0 + 4i64, gx1 - 1i64, gy0 + 5i64, 0.72)
         } else if mask_h < 0.68 {
             // furniture silhouettes: desk/chair, plant, picture, or sofa
             let shape = (hash_unit(gx0.to_u64() + 31u64, gy0.to_u64() + 29u64, 0xF02C0u64) * 4.0).to_u64() % 4u64
-            mul_rect(mut t, gx0, gy1 - (hh * 42i64) / 100i64, gx1, gy1, 0.62)
-            // brighter ceiling strip line
-            add_rect(mut t, gx0 + 2i64, gy0 + 1i64, gx1 - 2i64, gy0 + 4i64, 12.0)
-            furniture_silhouette(mut t, gx0, gy0, gx1, gy1, shape)
+            mul_rect(mut t, gx0 + 2i64, gy1 - (hh * 42i64) / 100i64, gx1 - 2i64, gy1 - 2i64, 0.58)
+            add_rect(mut t, gx0 + 2i64, gy0 + 3i64, gx1 - 2i64, gy0 + 5i64, 12.0)
+            furniture_silhouette(mut t, gx0 + 2i64, gy0 + 3i64, gx1 - 2i64, gy1 - 2i64, shape)
+            // mid-wall shelf band (depth behind furniture)
+            blend_rect(mut t, gx0 + 2i64, gy0 + hh / 2i64, gx1 - 2i64, gy0 + hh / 2i64 + 2i64, [14u8, 12u8, 10u8], 0.28)
         } else {
             // clear glass: faint lower darkness and a soft ceiling line
-            mul_rect(mut t, gx0, gy1 - hh / 6i64, gx1, gy1, 0.95)
-            add_rect(mut t, gx0 + 3i64, gy0 + 1i64, gx1 - 3i64, gy0 + 3i64, 5.0)
+            mul_rect(mut t, gx0 + 2i64, gy1 - hh / 6i64, gx1 - 2i64, gy1 - 2i64, 0.92)
+            add_rect(mut t, gx0 + 4i64, gy0 + 3i64, gx1 - 4i64, gy0 + 5i64, 6.0)
+            // faint room-back gradient band (wall/floor junction)
+            blend_rect(mut t, gx0 + 2i64, gy1 - hh / 3i64, gx1 - 2i64, gy1 - hh / 3i64 + 2i64, [0u8, 0u8, 0u8], 0.16)
         }
-        let _ = cell_hash
         // subtle bottom falloff then frame/mullion cuts
         blend_vgrad(mut t, gx0, gy1 - 3i64, gx1, gy1, [0u8, 0u8, 0u8], 0.0, 0.06)
         // recessed glass edge falloff: top reveal + side edge
-        mul_rect(mut t, gx0, gy0, gx1, gy0 + 2i64, 0.58)
-        mul_rect(mut t, gx0, gy0, gx0 + 2i64, gy1, 0.68)
+        mul_rect(mut t, gx0, gy0, gx1, gy0 + 2i64, 0.56)
+        mul_rect(mut t, gx0, gy0, gx0 + 2i64, gy1, 0.66)
         i += 1u64
     }
     // style muntin/transom cutouts (all panes of the cell)
-    draw_lit_frame_cuts(mut t, style, cx, cy)
+    draw_lit_frame_cuts(mut t, style, variant, cx, cy)
 }
 
 /// 512² window-lights emissive tile aligned with `facade_wall_texture`.
@@ -2130,12 +2345,22 @@ pub fn facade_wall_lights(style: u64, variant: u64) -> TexRgba {
                 let ch = hash_unit(c * 5u64 + 2u64, r * 9u64 + 4u64, seed + 71u64)
                 // blind cover fraction quantized to 1/4, 1/2, 3/4
                 let cover = if ch < 0.34 { 0.25 } else if ch < 0.67 { 0.50 } else { 0.75 }
-                draw_lit_window(mut t, style, (c * CELL).to_i64(), (r * CELL).to_i64(), mut_base_lv, kind, mut_mh, cover, jit)
+                draw_lit_window(mut t, style, variant, (c * CELL).to_i64(), (r * CELL).to_i64(), mut_base_lv, kind, mut_mh, cover, jit)
                 k += 1u64
             }
             room_seq += 1u64
         }
         r += 1u64
+    }
+    // clamp below clipping (v0.4.0 lit lightbox / lamp additions stay <= 246)
+    let n = t.w * t.h
+    let i2 = 0u64
+    while i2 < n {
+        let at2 = i2 * 4u64
+        if t.rgba[at2] > 246u8 { t.rgba[at2] = 246u8 }
+        if t.rgba[at2 + 1u64] > 246u8 { t.rgba[at2 + 1u64] = 246u8 }
+        if t.rgba[at2 + 2u64] > 246u8 { t.rgba[at2 + 2u64] = 246u8 }
+        i2 += 1u64
     }
     t
 }

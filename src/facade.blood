@@ -2,19 +2,24 @@
 ///
 /// Pure, no services, deterministic: six building styles (brick, render,
 /// glass, grid, warehouse, civic) with 1024² wall albedo (256 px cells) +
-/// matching 512² lit-window emissive tiles, 256x128 storefront strips
-/// (+ emissive), 256² flat and pitched roof detail tiles, `wall_fit` bay/floor
-/// UV mapping, and a batched geometry builder (`CityMesh`, 16 extras tint
-/// slots, bay windows, balconies, cornices, signage).
+/// matching 512² lit-window emissive tiles, 512² wall normal maps + PBR
+/// `StyleMaterial` params (gpu3d v0.12 material v2), 256x128 storefront
+/// strips with legible pixel-font tenant signs (+ sign-lightbox emissive),
+/// 256² flat and pitched roof detail tiles, 512x256 gable tiles, `wall_fit`
+/// bay/floor UV mapping, and a batched geometry builder (`CityMesh`, 17
+/// extras tint slots, rebuilt balconies/bays, continuous quoins, corner
+/// downpipes/gutter, 5 roof-unit forms, penthouse, cornices).
 ///
 /// Modules: `util.blood` (math, RNG, noise, RGBA/mesh primitives),
-/// `styles.blood` (style table, tint slots, input records), `textures.blood`
-/// (wall albedo + lit windows), `storefront.blood` (storefronts + roofs),
-/// `geometry.blood` (wall_fit, UV helpers, `add_building`).
+/// `styles.blood` (style table, tint slots, variant families, input
+/// records), `textures.blood` (wall albedo + lit windows), `storefront.blood`
+/// (storefronts + roofs), `normals.blood` (wall normal maps),
+/// `signs.blood` (pixel font, tenant panels, lightboxes), `materials.blood`
+/// (`StyleMaterial`), `geometry.blood` (wall_fit, UV helpers, `add_building`).
 namespace facade
 
 /// Library version string.
-pub fn version() -> str { "0.3.1" }
+pub fn version() -> str { "0.4.0" }
 
 // ---------------------------------------------------------------- texture set
 
@@ -30,7 +35,10 @@ pub struct TexSizes {
     /// Plain-masonry gable end tile (v0.3.1, 512x256 wall-base crop).
     pub gable_w: u64
     pub gable_h: u64
-    /// Sum of `w * h * 4` over all seven textures in the set.
+    /// Tangent-space normal map tile (v0.4.0, 512²).
+    pub wall_normal_w: u64
+    pub wall_normal_h: u64
+    /// Sum of `w * h * 4` over all eight textures in the set.
     pub total_bytes: u64
 }
 
@@ -38,10 +46,13 @@ pub struct TexSizes {
 /// `wall` (1024² albedo), `wall_lights` (512² emissive),
 /// `storefront` (256x128 albedo), `storefront_lights` (256x128 emissive),
 /// `roof` (256² flat-roof detail), `roof_pitched` (256² pitched shingle /
-/// slate / tar detail) and `gable` (512x256 plain masonry wall-base tile for
-/// pitched-roof gable ends, v0.3.1). Roof tiles are luminance maps to
-/// multiply by `StyleSpec.roof_tone`; the gable tile carries the wall base
-/// colours directly (tint 1).
+/// slate / tar detail), `gable` (512x256 plain masonry wall-base tile for
+/// pitched-roof gable ends, v0.3.1) and `wall_normal` (512² tangent-space
+/// normal map, linear RGB `0.5n+0.5`, alpha 255; v0.4.0). Roof tiles are
+/// luminance maps to multiply by `StyleSpec.roof_tone`; the gable tile
+/// carries the wall base colours directly (tint 1). The normal map shares
+/// the wall albedo's UV layout and is used with gpu3d material v2
+/// (`MeshOpts.normal_texture` / `normal_strength`).
 pub struct TexSet {
     pub style: u64
     pub variant: u64
@@ -53,18 +64,20 @@ pub struct TexSet {
     pub roof: TexRgba
     pub roof_pitched: TexRgba
     pub gable: TexRgba
+    pub wall_normal: TexRgba
     pub sizes: TexSizes
 }
 
 /// Bytes of RGBA8 texture memory one style's `TexSet` occupies (no mipmaps):
 /// 1024² wall + 512² lights + 2× 256x128 strips + 2× 256² roofs + 512x256
-/// gable.
+/// gable + 512² wall normal (v0.4.0: +1,048,576 B).
 pub fn texture_bytes_per_style() -> u64 {
     (TILE_W * TILE_H * 4u64)
         + (LIGHT_W * LIGHT_H * 4u64)
         + (STRIP_W * STRIP_H * 4u64) * 2u64
         + (ROOF_W * ROOF_H * 4u64) * 2u64
         + (GABLE_W * GABLE_H * 4u64)
+        + (NORMAL_W * NORMAL_H * 4u64)
 }
 
 /// Bytes of RGBA8 texture memory for all six styles at one variant each.
@@ -82,6 +95,7 @@ pub fn texset_bytes(ts: TexSet) -> u64 {
     ts.wall.rgba.len() + ts.wall_lights.rgba.len()
         + ts.storefront.rgba.len() + ts.storefront_lights.rgba.len()
         + ts.roof.rgba.len() + ts.roof_pitched.rgba.len() + ts.gable.rgba.len()
+        + ts.wall_normal.rgba.len()
 }
 
 /// Builds the complete texture set for `style` (0..STYLE_COUNT) and
@@ -100,9 +114,10 @@ pub fn facade_texture_set_wear(style: u64, variant: u64, wear: u64) -> TexSet {
     let roof = roof_texture(variant)
     let roof_pitched = roof_pitched_texture(style, variant)
     let gable = gable_texture(style, variant)
+    let wall_normal = wall_normal_texture(style, variant)
     let total = wall.rgba.len() + wall_lights.rgba.len() + storefront.rgba.len()
         + storefront_lights.rgba.len() + roof.rgba.len() + roof_pitched.rgba.len()
-        + gable.rgba.len()
+        + gable.rgba.len() + wall_normal.rgba.len()
     TexSet {
         style: style
         variant: variant
@@ -114,6 +129,7 @@ pub fn facade_texture_set_wear(style: u64, variant: u64, wear: u64) -> TexSet {
         roof: roof
         roof_pitched: roof_pitched
         gable: gable
+        wall_normal: wall_normal
         sizes: TexSizes {
             wall_w: TILE_W
             wall_h: TILE_H
@@ -123,6 +139,8 @@ pub fn facade_texture_set_wear(style: u64, variant: u64, wear: u64) -> TexSet {
             roof_h: ROOF_H
             gable_w: GABLE_W
             gable_h: GABLE_H
+            wall_normal_w: NORMAL_W
+            wall_normal_h: NORMAL_H
             total_bytes: total
         }
     }
