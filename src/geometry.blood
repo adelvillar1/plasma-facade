@@ -244,7 +244,7 @@ priv fn add_wall_face(
 
 /// Adds one horizontal ring band (outer faces + top/bottom rings) protruding
 /// `out` metres from the wall face between heights `y0` and `y1`.
-priv fn add_ring_band(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, y0: f64, y1: f64, out: f64, slot: u64) -> () {
+priv fn add_box_band(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, y0: f64, y1: f64, out: f64, slot: u64) -> () {
     let ox = hw + out
     let oz = hd + out
     let ex = xf.dir(1.0, 0.0, 0.0)
@@ -292,7 +292,7 @@ priv fn add_parapet(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64, t: f64, 
     cm.extras[SLOT_TRIM].quad_uv0(xf.pt(-ox, y1, -oz), xf.pt(-ox, y1, oz), xf.pt(-hw, y1, hd), xf.pt(-hw, y1, -hd), up)
     cm.extra_tris += 24u64
     // parapet cap band
-    add_ring_band(mut cm, xf, hw, hd, y1 - 0.06, y1 + 0.06, t + 0.09, SLOT_TRIM)
+    add_box_band(mut cm, xf, hw, hd, y1 - 0.06, y1 + 0.06, t + 0.09, SLOT_TRIM)
 }
 
 /// Stepped cornice: `bands` stacked rings stepping outward as they rise,
@@ -307,7 +307,7 @@ priv fn add_cornice(mut cm: CityMesh, xf: Xf, hw: f64, hd: f64, h: f64, out: f64
         let mut_y1 = y0 + bh
         if j + 1u64 == n { mut_y1 = h + 0.04 }
         let bo = out * ((j + 1u64).to_f64() / n.to_f64())
-        add_ring_band(mut cm, xf, hw, hd, y0, mut_y1, bo, trim_slot)
+        add_box_band(mut cm, xf, hw, hd, y0, mut_y1, bo, trim_slot)
         j += 1u64
     }
     if dentils {
@@ -600,7 +600,7 @@ priv fn add_pitched_roof(
     let gu = 1.0 / (2.0 * gsp.bay_m)
     let gv = 1.0 / gsp.floor_m
     // eave fascia ring under the overhang
-    add_ring_band(mut cm, xf, hw, hd, h - 0.04, h + 0.16, 0.43, SLOT_TRIM)
+    add_box_band(mut cm, xf, hw, hd, h - 0.04, h + 0.16, 0.43, SLOT_TRIM)
     let mut_r = rng_new(0x51A7E00Du64 ^ (hw * 977.0).to_u64() ^ (h * 131.0).to_u64())
     let mut_units = 0u64
     let mut_dormers = 0u64
@@ -1127,7 +1127,7 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
             k += 1u64
         }
         if style == STYLE_CIVIC {
-            add_ring_band(mut cm, xf, hw, hd, fit.storefront_h - 0.04, fit.storefront_h + 0.14, 0.14, SLOT_CREAM)
+            add_box_band(mut cm, xf, hw, hd, fit.storefront_h - 0.04, fit.storefront_h + 0.14, 0.14, SLOT_CREAM)
         }
     }
     if sp.lintels {
@@ -1178,7 +1178,7 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
     }
     if style == STYLE_CIVIC {
         // stone base course + parapet balustrade blocks on the front
-        add_ring_band(mut cm, xf, hw, hd, 0.0, 0.55, 0.16, SLOT_CREAM)
+        add_box_band(mut cm, xf, hw, hd, 0.0, 0.55, 0.16, SLOT_CREAM)
         if sp.parapet_h > 0.0 {
             let n = fit.bays + 1u64
             let k = 0u64
@@ -1205,10 +1205,10 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
         let k = 1u64
         while k < fit.upper_floors {
             let y0 = fit.storefront_h + k.to_f64() * ufh - 0.07
-            add_ring_band(mut cm, xf, hw, hd, y0, y0 + 0.13, 0.09, SLOT_METAL)
+            add_box_band(mut cm, xf, hw, hd, y0, y0 + 0.13, 0.09, SLOT_METAL)
             k += 1u64
         }
-        add_ring_band(mut cm, xf, hw, hd, h - 0.30, h - 0.08, 0.16, SLOT_TRIM)
+        add_box_band(mut cm, xf, hw, hd, h - 0.30, h - 0.08, 0.16, SLOT_TRIM)
         // lobby door frame
         cm.extras[SLOT_METAL].box_tint(xf, door_x - 1.45, fit.storefront_h * 0.5, hd + 0.12, 0.22, fit.storefront_h, 0.24)
         cm.extras[SLOT_METAL].box_tint(xf, door_x + 1.45, fit.storefront_h * 0.5, hd + 0.12, 0.22, fit.storefront_h, 0.24)
@@ -1226,7 +1226,7 @@ pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
         let k = 1u64
         while k < fit.upper_floors {
             let y0 = fit.storefront_h + k.to_f64() * ufh - 0.05
-            add_ring_band(mut cm, xf, hw, hd, y0, y0 + 0.10, 0.06, SLOT_TRIM)
+            add_box_band(mut cm, xf, hw, hd, y0, y0 + 0.10, 0.06, SLOT_TRIM)
             k += 1u64
         }
     }

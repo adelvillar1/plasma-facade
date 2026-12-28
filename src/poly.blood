@@ -1,10 +1,12 @@
-/// Polygon-footprint building geometry for `facade` v0.6.0: exact-ring
+/// Polygon-footprint building geometry for `facade` v0.7.0: exact-ring
 /// walls with metric UV fit and per-wall u orientation, exact-ring flat roofs
 /// (with optional holes via bridging ear-clip), OBB gable/hip roofs with
-/// closed overhangs (eave/gable ends + underside), saw-tooth and mansard
-/// roofs, the distance-field hip roof (`df.blood`), LOD bands (near / mid /
-/// far), per-style metric `detail_scale` constants and the geometry families
-/// (residential house extras, industrial shed extras, downtown parapet/units).
+/// closed overhangs (eave/gable ends + underside), ring-clipped saw-tooth
+/// roof with a north-light glazing band and mansard roofs, the distance-field
+/// hip roof (`df.blood`), LOD bands with far-LOD pitched roof prisms
+/// (near / mid / far), ring-conformant extras (offset-ring bands, edge-anchored
+/// boxes, interior points — no OBB extras), f32-ulp roof checker tolerance,
+/// per-style metric `detail_scale` constants and the geometry families.
 ///
 /// Coordinates: ring vertices are (x, z) in metres, CCW (positive signed
 /// area); y is up. All output goes into a `CityMesh` so consumers batch
@@ -15,7 +17,9 @@ namespace facade
 // ---------------------------------------------------------------- LOD bands
 
 /// LOD band ids for `BuildingSpec.lod`: near = walls + roof + extras,
-/// mid = walls + roof, far = box + flat cap (no pitched roof, no extras).
+/// mid = walls + roof, far = walls + flat ring cap or 6-tri pitched roof
+/// prism by resolved form (no extras, no gable-end band, no storefront band;
+/// v0.7.0).
 pub const LOD_NEAR: u64 = 0
 pub const LOD_MID: u64 = 1
 pub const LOD_FAR: u64 = 2
@@ -878,7 +882,7 @@ priv fn edge_key(p: V3, q: V3) -> EK {
     }
 }
 
-priv fn pt_on_ring(p: P2, ring: [P2]) -> bool {
+priv fn pt_on_ring(p: P2, ring: [P2], tol: f64) -> bool {
     let n = ring.len()
     let i = 0u64
     while i < n {
@@ -894,7 +898,7 @@ priv fn pt_on_ring(p: P2, ring: [P2]) -> bool {
                 let qz = a.z + t * ez
                 let dx = p.x - qx
                 let dz = p.z - qz
-                if dx * dx + dz * dz < 1.0e-10 { return true }
+                if dx * dx + dz * dz < tol * tol { return true }
             }
         }
         i += 1u64
@@ -902,7 +906,7 @@ priv fn pt_on_ring(p: P2, ring: [P2]) -> bool {
     false
 }
 
-priv fn chord_covered(e: EK, ek: [EK], self_i: u64) -> bool {
+priv fn chord_covered(e: EK, ek: [EK], self_i: u64, tol: f64) -> bool {
     let lo = Vec.with_capacity<f64>(8u64)
     let hi = Vec.with_capacity<f64>(8u64)
     let ex = e.bx - e.ax
@@ -924,7 +928,7 @@ priv fn chord_covered(e: EK, ek: [EK], self_i: u64) -> bool {
             let pb_z = e.az + tb * ez
             let da = std.f64.sqrt((g.ax - pa_x) * (g.ax - pa_x) + (g.az - pa_z) * (g.az - pa_z))
             let db = std.f64.sqrt((g.bx - pb_x) * (g.bx - pb_x) + (g.bz - pb_z) * (g.bz - pb_z))
-            if da < 1.0e-5 && db < 1.0e-5 {
+            if da < tol && db < tol {
                 let ha = e.ay + ta * (e.by - e.ay)
                 let hb = e.ay + tb * (e.by - e.ay)
                 if std.f64.abs(ha - g.ay) < 2.0e-3 && std.f64.abs(hb - g.by) < 2.0e-3 {
@@ -1012,6 +1016,11 @@ pub fn roof_check(ring: [P2], tris: [Tri3], y0: f64) -> RoofCheck {
     let n = tris.len()
     let poly_a = signed_area(ring)
     let perim = ring_perimeter(ring)
+    // v0.7.0: boundary tolerance scales with the f32 ulp at the coordinate
+    // magnitude (mesh positions are f32 round-trips; 1e-5 is below f32
+    // resolution past ~130 m). Structural tests below keep their fixed tight
+    // thresholds.
+    let tol = boundary_tol(ring, tris)
     if n == 0u64 || poly_a <= 0.0 {
         return out
     }
@@ -1086,10 +1095,10 @@ pub fn roof_check(ring: [P2], tris: [Tri3], y0: f64) -> RoofCheck {
             let at_y0 = (e.hlo - hq) <= 1i64 && (hq - e.hlo) <= 1i64 && (e.hhi - hq) <= 1i64 && (hq - e.hhi) <= 1i64
             let midx = 0.5 * (e.ax + e.bx)
             let midz = 0.5 * (e.az + e.bz)
-            if at_y0 && pt_on_ring(P2.new(midx, midz), ring) {
+            if at_y0 && pt_on_ring(P2.new(midx, midz), ring, tol) {
                 ring_len += e.len
             } else {
-                let covered = chord_covered(e, ek.view_of(), i4)
+                let covered = chord_covered(e, ek.view_of(), i4, tol)
                 if !covered {
                     out.boundary_h_bad += 1u64
                     out.open_len += e.len
@@ -1298,6 +1307,729 @@ pub fn default_roof_form(style: u64, fill: f64, seed: u64) -> u64 {
     } else {
         ROOF_FLAT
     }
+}
+
+// ---------------------------------------------------------------- ring extras (v0.7.0)
+
+/// f32 spacing (ulp) at coordinate magnitude `m` (m in metres). At 300 m the
+/// ulp is 3.05e-5 m; four ulps (~1.2e-4 m) covers the f32 round-trip of mesh
+/// positions reconstructed from `MeshBuf` without masking real errors.
+pub fn f32_ulp_at(m: f64) -> f64 {
+    let a = std.f64.abs(m)
+    if a < 1.0e-30 { 2.0f64.pow(-149.0) } else {
+        let e = std.f64.floor(std.f64.log2(a))
+        2.0f64.pow(e - 23.0)
+    }
+}
+
+/// Boundary-test tolerance for `roof_check`: `max(1e-5, 4*ulp(max|coord|))`
+/// where `max|coord|` is the largest |x| or |z| over ring and triangles.
+pub fn boundary_tol(ring: [P2], tris: [Tri3]) -> f64 {
+    let mut_ma = 0.0
+    for p in ring {
+        let ax = std.f64.abs(p.x)
+        let az = std.f64.abs(p.z)
+        if ax > mut_ma { mut_ma = ax }
+        if az > mut_ma { mut_ma = az }
+    }
+    for t in tris {
+        let cs = [t.a.x, t.b.x, t.c.x, t.a.z, t.b.z, t.c.z]
+        for c in cs {
+            let ac = std.f64.abs(c)
+            if ac > mut_ma { mut_ma = ac }
+        }
+    }
+    let u = 4.0 * f32_ulp_at(mut_ma)
+    if u > 1.0e-5 { u } else { 1.0e-5 }
+}
+
+/// Outward offset of a cleaned CCW ring by `d` metres (positive = outward,
+/// negative = inward): every vertex moves along its mitred corner bisector,
+/// clamped to 2x `d` so sharp reflex corners never spike. Parallel offsets of
+/// vertices stay ordered the same way as the source ring.
+pub fn offset_ring(ring: [P2], d: f64) -> Vec<P2> {
+    let n = ring.len()
+    let out = Vec.with_capacity<P2>(n)
+    if n < 3u64 || std.f64.abs(d) < 1.0e-12 {
+        for p in ring { out.push(p) }
+        return out
+    }
+    let i = 0u64
+    while i < n {
+        let a = ring[(i + n - 1u64) % n]
+        let b = ring[i]
+        let c = ring[(i + 1u64) % n]
+        let n0 = out_normal(a.x, a.z, b.x, b.z)
+        let n1 = out_normal(b.x, b.z, c.x, c.z)
+        let bx = n0.x + n1.x
+        let bz = n0.z + n1.z
+        let bl = std.f64.sqrt(bx * bx + bz * bz)
+        if bl < 1.0e-9 {
+            out.push(P2.new(b.x + n0.x * d, b.z + n0.z * d))
+        } else {
+            let ux = bx / bl
+            let uz = bz / bl
+            let cosh = ux * n0.x + uz * n0.z
+            let inv = if cosh < 0.5 { 2.0 } else { 1.0 / cosh }
+            out.push(P2.new(b.x + ux * d * inv, b.z + uz * d * inv))
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Adds a ring band between two offsets of the exact cleaned CCW `ring`:
+/// outer face at `off_outer`, inner face at `off_inner` (positive = outward,
+/// `off_outer > off_inner`), from `y0` to `y1`. Emits the outer vertical
+/// wall, the top annulus strip and (when `inner_face`) the inner vertical
+/// wall — 4 or 6 triangles per ring edge — with flat normals and [0,0] UVs
+/// (tint extra slots). Returns the triangle count.
+pub fn add_ring_band(mut mb: MeshBuf, ring: [P2], off_outer: f64, off_inner: f64, y0: f64, y1: f64, inner_face: bool) -> u64 {
+    let n = ring.len()
+    if n < 3u64 || y1 <= y0 { return 0u64 }
+    let ro = offset_ring(ring, off_outer)
+    let ri = offset_ring(ring, off_inner)
+    let up = geom.Vec3.new(0.0, 1.0, 0.0)
+    let z = [0.0f32, 0.0f32]
+    let i = 0u64
+    while i < n {
+        let j = (i + 1u64) % n
+        let no = out_normal(ro[i].x, ro[i].z, ro[j].x, ro[j].z)
+        let nout = geom.Vec3.new(no.x, 0.0, no.z)
+        // outer wall (outward normal)
+        let oa0 = geom.Vec3.new(ro[i].x, y0, ro[i].z)
+        let ob0 = geom.Vec3.new(ro[j].x, y0, ro[j].z)
+        let ob1 = geom.Vec3.new(ro[j].x, y1, ro[j].z)
+        let oa1 = geom.Vec3.new(ro[i].x, y1, ro[i].z)
+        mb.quad(oa0, ob0, ob1, oa1, nout, z, z, z, z)
+        // top strip (upward normal)
+        let ia1 = geom.Vec3.new(ri[i].x, y1, ri[i].z)
+        let ib1 = geom.Vec3.new(ri[j].x, y1, ri[j].z)
+        mb.quad(oa1, ob1, ib1, ia1, up, z, z, z, z)
+        if inner_face {
+            // inner wall (inward normal)
+            let ia0 = geom.Vec3.new(ri[i].x, y0, ri[i].z)
+            let ib0 = geom.Vec3.new(ri[j].x, y0, ri[j].z)
+            let nin = geom.Vec3.new(-no.x, 0.0, -no.z)
+            mb.quad(ia0, ib0, ib1, ia1, nin, z, z, z, z)
+        }
+        i += 1u64
+    }
+    if inner_face { n * 6u64 } else { n * 4u64 }
+}
+
+/// Unsigned distance from (x, z) to the nearest edge of `ring`.
+pub fn ring_edge_dist(ring: [P2], x: f64, z: f64) -> f64 {
+    let n = ring.len()
+    if n == 0u64 { return 1.0e9 }
+    let mut_d = 1.0e9
+    let i = 0u64
+    while i < n {
+        let a = ring[i]
+        let b = ring[(i + 1u64) % n]
+        let dx = b.x - a.x
+        let dz = b.z - a.z
+        let l2 = dx * dx + dz * dz
+        let t = if l2 <= 1.0e-12 { 0.0 } else { fmax_f(0.0, fmin_f(1.0, ((x - a.x) * dx + (z - a.z) * dz) / l2)) }
+        let qx = a.x + t * dx
+        let qz = a.z + t * dz
+        let dd = std.f64.sqrt((x - qx) * (x - qx) + (z - qz) * (z - qz))
+        if dd < mut_d { mut_d = dd }
+        i += 1u64
+    }
+    mut_d
+}
+
+/// Nearest ring edge to query point `(qx, qz)`: closest point, outward unit
+/// normal, unit tangent (edge start -> end) and the distances from the hit
+/// point back to the edge start (`a_off`) and forward to the edge end
+/// (`b_off`).
+pub struct RingEdge {
+    pub idx: u64
+    pub px: f64
+    pub pz: f64
+    pub nx: f64
+    pub nz: f64
+    pub tx: f64
+    pub tz: f64
+    pub len: f64
+    pub a_off: f64
+    pub b_off: f64
+}
+
+/// Outward edge normal of ring edge `a -> b` (CCW ring).
+pub fn ring_edge_normal(a: P2, b: P2) -> (f64, f64) {
+    let ex = b.x - a.x
+    let ez = b.z - a.z
+    let l = std.f64.sqrt(ex * ex + ez * ez)
+    if l < 1.0e-12 { (0.0, 1.0) } else { (ez / l, -ex / l) }
+}
+
+pub fn nearest_ring_edge(ring: [P2], qx: f64, qz: f64) -> RingEdge {
+    let n = ring.len()
+    let mut_best = RingEdge { idx: 0u64, px: qx, pz: qz, nx: 0.0, nz: 1.0, tx: 1.0, tz: 0.0, len: 0.0, a_off: 0.0, b_off: 0.0 }
+    if n == 0u64 { return mut_best }
+    let mut_bd = 1.0e30
+    let i = 0u64
+    while i < n {
+        let a = ring[i]
+        let b = ring[(i + 1u64) % n]
+        let dx = b.x - a.x
+        let dz = b.z - a.z
+        let l = std.f64.sqrt(dx * dx + dz * dz)
+        if l > 1.0e-9 {
+            let t = fmax_f(0.0, fmin_f(1.0, ((qx - a.x) * dx + (qz - a.z) * dz) / (l * l)))
+            let px = a.x + t * dx
+            let pz = a.z + t * dz
+            let dd = std.f64.sqrt((qx - px) * (qx - px) + (qz - pz) * (qz - pz))
+            if dd < mut_bd {
+                let (nx, nz) = ring_edge_normal(a, b)
+                mut_bd = dd
+                mut_best = RingEdge {
+                    idx: i, px: px, pz: pz, nx: nx, nz: nz,
+                    tx: dx / l, tz: dz / l, len: l,
+                    a_off: t * l, b_off: (1.0 - t) * l
+                }
+            }
+        }
+        i += 1u64
+    }
+    mut_best
+}
+
+/// Symmetric half-span available on an edge around the hit point (clamped to
+/// the shorter side so an attached box never runs past the edge corner).
+pub fn edge_half_span(e: RingEdge, want: f64) -> f64 {
+    let m = fmin_f(e.a_off, e.b_off)
+    let c = if m < 0.05 { 0.05 } else { m }
+    fmin_f(want, c)
+}
+
+/// World point in the edge frame of `e`: `u` along the edge tangent, `v`
+/// along the outward normal, from the hit point `(px, pz)`.
+pub fn edge_pt(e: RingEdge, u: f64, v: f64) -> P2 {
+    P2.new(e.px + e.tx * u + e.nx * v, e.pz + e.tz * u + e.nz * v)
+}
+
+/// Adds an axis-aligned box in the edge frame of `e`: `u` in [u0,u1] along
+/// the edge tangent, `v` in [v0,v1] along the outward normal (0 = wall face),
+/// `y` in [y0,y1]. Emits 12 triangles (6 quads, flat normals, [0,0] UVs) into
+/// the tint extra `mb`. Returns 12.
+pub fn edge_box(mut mb: MeshBuf, e: RingEdge, u0: f64, u1: f64, v0: f64, v1: f64, y0: f64, y1: f64) -> u64 {
+    if u1 <= u0 || v1 <= v0 || y1 <= y0 { return 0u64 }
+    let z = [0.0f32, 0.0f32]
+    let p000 = edge_pt(e, u0, v0)
+    let p100 = edge_pt(e, u1, v0)
+    let p110 = edge_pt(e, u1, v1)
+    let p010 = edge_pt(e, u0, v1)
+    let cx = [p000.x, p100.x, p110.x, p010.x]
+    let cz = [p000.z, p100.z, p110.z, p010.z]
+    // bottom ring (y0) and top ring (y1) in (u,v) order: 00, 10, 11, 01
+    let yb: [f64; 4] = [y0, y0, y0, y0]
+    let yt: [f64; 4] = [y1, y1, y1, y1]
+    let tdir = geom.Vec3.new(e.tx, 0.0, e.tz)
+    let ndir = geom.Vec3.new(e.nx, 0.0, e.nz)
+    let up = geom.Vec3.new(0.0, 1.0, 0.0)
+    let down = geom.Vec3.new(0.0, -1.0, 0.0)
+    // side faces: each quad uses two adjacent corners (in u,v order) at y0/y1
+    // corners in order 00 -> 10 -> 11 -> 01 around the rectangle
+    let k = 0u64
+    while k < 4u64 {
+        let ka = k
+        let kb = (k + 1u64) % 4u64
+        let desired = if k == 0u64 { geom.Vec3.new(-ndir.x, 0.0, -ndir.z) }   // v0 face
+            else if k == 1u64 { tdir }                                          // u1 face
+            else if k == 2u64 { ndir }                                          // v1 face
+            else { geom.Vec3.new(-tdir.x, 0.0, -tdir.z) }                       // u0 face
+        let a0 = geom.Vec3.new(cx[ka], y0, cz[ka])
+        let b0 = geom.Vec3.new(cx[kb], y0, cz[kb])
+        let b1 = geom.Vec3.new(cx[kb], y1, cz[kb])
+        let a1 = geom.Vec3.new(cx[ka], y1, cz[ka])
+        mb.quad(a0, b0, b1, a1, desired, z, z, z, z)
+        k += 1u64
+    }
+    // top and bottom
+    let t0 = geom.Vec3.new(cx[0], y1, cz[0])
+    let t1 = geom.Vec3.new(cx[1], y1, cz[1])
+    let t2 = geom.Vec3.new(cx[2], y1, cz[2])
+    let t3 = geom.Vec3.new(cx[3], y1, cz[3])
+    mb.quad(t0, t1, t2, t3, up, z, z, z, z)
+    let b0 = geom.Vec3.new(cx[0], y0, cz[0])
+    let b1 = geom.Vec3.new(cx[1], y0, cz[1])
+    let b2 = geom.Vec3.new(cx[2], y0, cz[2])
+    let b3 = geom.Vec3.new(cx[3], y0, cz[3])
+    mb.quad(b0, b1, b2, b3, down, z, z, z, z)
+    let _ = yb
+    let _ = yt
+    12u64
+}
+
+/// Box centred at (x, z) in the frame of tangent (tx, tz): `su` along the
+/// tangent, `sv` across it, `y0..y1` vertically. 12 tris.
+pub fn box_at_point(mut mb: MeshBuf, x: f64, z: f64, tx: f64, tz: f64, su: f64, sv: f64, y0: f64, y1: f64) -> u64 {
+    let e = RingEdge { idx: 0u64, px: x, pz: z, nx: -tz, nz: tx, tx: tx, tz: tz, len: 0.0, a_off: 1.0e9, b_off: 1.0e9 }
+    edge_box(mut mb, e, -su * 0.5, su * 0.5, -sv * 0.5, sv * 0.5, y0, y1)
+}
+
+/// A point inside `ring` nearest to the hint `(hx, hz)` when the hint is
+/// inside; else the ring centroid if inside; else the centroid of the
+/// largest ear-clip triangle (guaranteed inside a simple ring); else a grid
+/// scan; else the first vertex.
+pub fn interior_point(ring: [P2], hx: f64, hz: f64) -> P2 {
+    if point_in_ring(P2.new(hx, hz), ring) { return P2.new(hx, hz) }
+    let c = ring_centroid(ring)
+    if point_in_ring(c, ring) { return c }
+    let (idx, ok) = earclip(ring, 1.0e-6)
+    if ok && idx.len() >= 3u64 {
+        let mut_best = P2.new(ring[0].x, ring[0].z)
+        let mut_ba = -1.0
+        let t = 0u64
+        while t + 2u64 < idx.len() {
+            let a = ring[idx[t].to_u64()]
+            let b = ring[idx[t + 1u64].to_u64()]
+            let cc = ring[idx[t + 2u64].to_u64()]
+            let ar = std.f64.abs((b.x - a.x) * (cc.z - a.z) - (b.z - a.z) * (cc.x - a.x))
+            if ar > mut_ba {
+                mut_ba = ar
+                mut_best = P2.new((a.x + b.x + cc.x) / 3.0, (a.z + b.z + cc.z) / 3.0)
+            }
+            t += 3u64
+        }
+        if mut_ba > 1.0e-9 && point_in_ring(mut_best, ring) { return mut_best }
+    }
+    let (x0, x1, z0, z1) = ring_bounds(ring)
+    let gx = 8u64
+    let mut_best = P2.new(ring[0].x, ring[0].z)
+    let mut_found = false
+    let mut_bd = 0.0
+    let i = 1u64
+    while i < gx {
+        let j = 1u64
+        while j < gx {
+            let px = x0 + (x1 - x0) * (i.to_f64() / gx.to_f64())
+            let pz = z0 + (z1 - z0) * (j.to_f64() / gx.to_f64())
+            if point_in_ring(P2.new(px, pz), ring) {
+                let d = ring_edge_dist(ring, px, pz)
+                if !mut_found || d > mut_bd { mut_found = true; mut_bd = d; mut_best = P2.new(px, pz) }
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    mut_best
+}
+
+/// Saw-tooth teeth for a shed span along its long axis: ~12 m per tooth,
+/// clamped 3..24.
+pub fn sawtooth_teeth_for(span_w: f64) -> u64 {
+    let t = std.f64.round(span_w / 12.0).to_i64()
+    let c = if t < 3i64 { 3i64 } else if t > 24i64 { 24i64 } else { t }
+    c.to_u64()
+}
+
+/// Saw-tooth rise (m): 2.2 m on spans >= 30 m (v0.7.0 readability floor >= 2.0),
+/// 1.6 m on 15..30 m, 1.1 m below.
+pub fn sawtooth_rise_for(span_w: f64) -> f64 {
+    if span_w >= 30.0 { 2.2 } else if span_w >= 15.0 { 1.6 } else { 1.1 }
+}
+
+/// Adds the north-light glazing band of a saw-tooth roof: one quad (2 tris)
+/// per tooth on the vertical riser face at `u = u1`, inset from eave/ridge,
+/// offset 0.05 m outward, CLIPPED to the spans of the riser line that lie
+/// inside the footprint `ring` (the OBB roof can overhang a notched corner —
+/// the glazing never extends past the wall). UVs map to the glass style's
+/// wall tile (one bay per 2.4 m, v window inside one row of panes). Writes
+/// into the glass style upper-wall buffer `mb`. Returns the triangle count
+/// (2 per inside run; typically 2 * teeth).
+pub fn sawtooth_glazing(o: Obb, ring: [P2], y_eave: f64, teeth: u64, rise: f64, gm: MetricFit, mut mb: MeshBuf) -> u64 {
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let k = if teeth < 1u64 { 1u64 } else { teeth }
+    let l = o.w / k.to_f64()
+    let band = if rise - 0.5 > 0.6 { rise - 0.5 } else { rise * 0.55 }
+    let y0 = y_eave + (rise - band) * 0.5 + 0.05
+    let y1 = y0 + band
+    let dv = hd * 0.94
+    let off = 0.05
+    let v_off = -0.02
+    let step = 0.75
+    let du_dir = geom.Vec3.new(std.f64.cos(o.angle), 0.0, std.f64.sin(o.angle))
+    let mut_tris = 0u64
+    let i = 0u64
+    while i < k {
+        let u_plane = -hw + (i + 1u64).to_f64() * l
+        let u1 = u_plane + off
+        // scan the riser line v in [-dv, dv] for inside runs
+        let mut_run_start = 0.0
+        let mut_in_run = false
+        let mut_v = -dv
+        while mut_v <= dv + 1.0e-9 {
+            let p = obb_world(o, u_plane, mut_v)
+            // tolerance: the OBB riser runs along the roof edge, which can sit
+            // up to ~0.4 m outside the ring boundary; a 0.8 m edge band keeps
+            // the wall-line band while clipping the 20 m corner overhang.
+            let inside = point_in_ring(p, ring) || ring_edge_dist(ring, p.x, p.z) < 0.8
+            if inside && !mut_in_run {
+                mut_run_start = mut_v
+                mut_in_run = true
+            } else if !inside && mut_in_run {
+                let va = mut_run_start
+                let vb = mut_v - step
+                if vb - va > 0.5 {
+                    mut_tris += glazing_quad(o, u1, va, vb, y0, y1, gm, du_dir, v_off, mut mb)
+                }
+                mut_in_run = false
+            }
+            mut_v += step
+        }
+        if mut_in_run {
+            let va = mut_run_start
+            let vb = dv
+            if vb - va > 0.5 {
+                mut_tris += glazing_quad(o, u1, va, vb, y0, y1, gm, du_dir, v_off, mut mb)
+            }
+        }
+        i += 1u64
+    }
+    mut_tris
+}
+
+priv fn glazing_quad(o: Obb, u1: f64, va: f64, vb: f64, y0: f64, y1: f64, gm: MetricFit, du_dir: geom.Vec3, v_off: f64, mut mb: MeshBuf) -> u64 {
+    let p0 = obb_world(o, u1, va)
+    let p1 = obb_world(o, u1, vb)
+    let a = geom.Vec3.new(p0.x, y0, p0.z)
+    let b = geom.Vec3.new(p1.x, y0, p1.z)
+    let c = geom.Vec3.new(p1.x, y1, p1.z)
+    let d = geom.Vec3.new(p0.x, y1, p0.z)
+    let hband = y1 - y0
+    let qa = [0.0f32, v_off.to_f32()]
+    let qb = [((vb - va) * gm.u_per_m).to_f32(), v_off.to_f32()]
+    let qc = [((vb - va) * gm.u_per_m).to_f32(), (-hband * gm.v_per_m + v_off).to_f32()]
+    let qd = [0.0f32, (-hband * gm.v_per_m + v_off).to_f32()]
+    mb.quad(a, b, c, d, du_dir, qa, qb, qc, qd)
+    2u64
+}
+
+/// Ring-conformant saw-tooth roof: same tooth profile as `obb_sawtooth`
+/// (slope + vertical riser + side triangles per tooth) but clipped to the
+/// exact footprint `ring` in OBB-local (u,v) coordinates so the OBB roof
+/// never overhangs a notched corner. Slopes and side faces are clipped
+/// against the ear-clip triangulation of the ring (convex clips); risers and
+/// side planes are scanned for inside runs along their line. Returns the
+/// triangle count appended to `tris`.
+pub fn sawtooth_roof_on_ring(o: Obb, ring: [P2], y_eave: f64, teeth: u64, rise: f64, mut tris: Vec<Tri3>) -> u64 {
+    let n0 = tris.len()
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let k = if teeth < 1u64 { 1u64 } else { teeth }
+    let l = o.w / k.to_f64()
+    let ruv = Vec.with_capacity<P2>(ring.len())
+    for p in ring { ruv.push(obb_local(o, p.x, p.z)) }
+    let (idx, eok) = earclip(ruv.view_of(), 1.0e-6)
+    if !eok || idx.len() < 3u64 {
+        return 0u64
+    }
+    let ears = Vec.with_capacity<[P2; 3]>(idx.len() / 3u64)
+    let ti = 0u64
+    while ti + 2u64 < idx.len() {
+        let a = ruv.view_of()[idx[ti].to_u64()]
+        let b = ruv.view_of()[idx[ti + 1u64].to_u64()]
+        let c = ruv.view_of()[idx[ti + 2u64].to_u64()]
+        let ar = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+        if ar > 1.0e-12 { ears.push([a, b, c]) }
+        else if ar < -1.0e-12 { ears.push([a, c, b]) }
+        ti += 3u64
+    }
+    let du = obb_dir_u(o, 1.0)
+    let dvp = obb_dir_v(o, 1.0)
+    let dvn = obb_dir_v(o, -1.0)
+    let mut_n = 0u64
+    let i = 0u64
+    while i < k {
+        let u0 = -hw + i.to_f64() * l
+        let u1 = u0 + l
+        // slopes: the tooth rectangle in (u,v) split into 2 tris, each clipped
+        // against every ear triangle of the ring
+        let r0 = P2.new(u0, -hd)
+        let r1 = P2.new(u1, -hd)
+        let r2 = P2.new(u1, hd)
+        let r3 = P2.new(u0, hd)
+        let src = [[r0, r1, r2], [r0, r2, r3]]
+        for st in src {
+            let subj = [st[0], st[1], st[2]]
+            for ear in ears.view_of() {
+                let poly = clip_poly_tri(subj, ear)
+                let np = poly.len()
+                if np >= 3u64 {
+                    let p0 = poly[0]
+                    let v0 = obb_v3(o, p0.x, p0.z, y_eave + rise * (p0.x - u0) / l)
+                    let m = 1u64
+                    while m + 1u64 < np {
+                        let p1 = poly[m]
+                        let p2 = poly[m + 1u64]
+                        let v1 = obb_v3(o, p1.x, p1.z, y_eave + rise * (p1.x - u0) / l)
+                        let v2 = obb_v3(o, p2.x, p2.z, y_eave + rise * (p2.x - u0) / l)
+                        push_tri_up(mut tris, v0, v1, v2)
+                        mut_n += 1u64
+                        m += 1u64
+                    }
+                }
+            }
+        }
+        // riser at u = u1: inside runs along v
+        let step = 0.5
+        let mut_run = false
+        let mut_rs = 0.0
+        let mut_v = -hd
+        while mut_v <= hd + 1.0e-9 {
+            let inside = uv_inside(ruv.view_of(), u1, mut_v, 0.6)
+            if inside && !mut_run { mut_rs = mut_v; mut_run = true }
+            else if !inside && mut_run {
+                let vb = mut_v - step
+                if vb - mut_rs > 0.25 { mut_n += riser_quad(o, u1, mut_rs, vb, y_eave, y_eave + rise, du, mut tris) }
+                mut_run = false
+            }
+            mut_v += step
+        }
+        if mut_run {
+            if hd - mut_rs > 0.25 { mut_n += riser_quad(o, u1, mut_rs, hd, y_eave, y_eave + rise, du, mut tris) }
+        }
+        // side profile triangles at v = +-hd: inside runs along u
+        let mut_side = 0u64
+        while mut_side < 2u64 {
+            let vv = if mut_side == 0u64 { hd } else { -hd }
+            let dvs = if mut_side == 0u64 { dvp } else { dvn }
+            let mut_ir = false
+            let mut_us = 0.0
+            let mut_u = u0
+            while mut_u <= u1 + 1.0e-9 {
+                let inside = uv_inside(ruv.view_of(), mut_u, vv, 0.6)
+                if inside && !mut_ir { mut_us = mut_u; mut_ir = true }
+                else if !inside && mut_ir {
+                    let ub = mut_u - step
+                    if ub - mut_us > 0.25 { mut_n += side_profile_quad(o, vv, mut_us, ub, u0, l, y_eave, rise, dvs, mut tris) }
+                    mut_ir = false
+                }
+                mut_u += step
+            }
+            if mut_ir {
+                if u1 - mut_us > 0.25 { mut_n += side_profile_quad(o, vv, mut_us, u1, u0, l, y_eave, rise, dvs, mut tris) }
+            }
+            mut_side += 1u64
+        }
+        i += 1u64
+    }
+    let _ = mut_n
+    // count appended triangles (clipped degenerate slopes are skipped by
+    // push_tri_up, so `mut_n` over-counts; return the real appended count)
+    tris.len() - n0
+}
+
+priv fn obb_local(o: Obb, x: f64, z: f64) -> P2 {
+    let dx = x - o.cx
+    let dz = z - o.cz
+    let ca = std.f64.cos(o.angle)
+    let sa = std.f64.sin(o.angle)
+    P2.new(dx * ca + dz * sa, -dx * sa + dz * ca)
+}
+
+priv fn uv_inside(ring_uv: [P2], u: f64, v: f64, tol: f64) -> bool {
+    let p = P2.new(u, v)
+    if point_in_ring(p, ring_uv) { return true }
+    ring_edge_dist(ring_uv, u, v) < tol
+}
+
+priv fn riser_quad(o: Obb, u1: f64, va: f64, vb: f64, y0: f64, y1: f64, du: V3, mut tris: Vec<Tri3>) -> u64 {
+    let a = obb_v3(o, u1, va, y0)
+    let b = obb_v3(o, u1, vb, y0)
+    let c = obb_v3(o, u1, vb, y1)
+    let d = obb_v3(o, u1, va, y1)
+    push_tri_dir(mut tris, a, b, c, du)
+    push_tri_dir(mut tris, a, c, d, du)
+    2u64
+}
+
+priv fn side_profile_quad(o: Obb, vv: f64, ua: f64, ub: f64, u0: f64, l: f64, y_eave: f64, rise: f64, dv: V3, mut tris: Vec<Tri3>) -> u64 {
+    let ha = y_eave + rise * (ua - u0) / l
+    let hb = y_eave + rise * (ub - u0) / l
+    let p00 = obb_v3(o, ua, vv, y_eave)
+    let p10 = obb_v3(o, ub, vv, y_eave)
+    let p11 = obb_v3(o, ub, vv, hb)
+    let p01 = obb_v3(o, ua, vv, ha)
+    if ha - y_eave < 1.0e-4 {
+        push_tri_dir(mut tris, p00, p10, p11, dv)
+        1u64
+    } else {
+        push_tri_dir(mut tris, p00, p10, p11, dv)
+        push_tri_dir(mut tris, p00, p11, p01, dv)
+        2u64
+    }
+}
+
+/// Sutherland-Hodgman: clips convex polygon `poly` against CCW triangle
+/// `tri` (2D in OBB-local uv). Returns the clipped polygon (0..6 verts).
+priv fn clip_poly_tri(poly: [P2], tri: [P2]) -> Vec<P2> {
+    let cur = Vec.with_capacity<P2>(16u64)
+    for p in poly { cur.push(p) }
+    let k = 0u64
+    while k < 3u64 {
+        let a = tri[k]
+        let b = tri[(k + 1u64) % 3u64]
+        let nxt = Vec.with_capacity<P2>(16u64)
+        let n = cur.len()
+        if n > 0u64 {
+            let mut_prev = cur[n - 1u64]
+            let mut_ep = (b.x - a.x) * (mut_prev.z - a.z) - (b.z - a.z) * (mut_prev.x - a.x)
+            let i = 0u64
+            while i < n {
+                let cp = cur[i]
+                let ec = (b.x - a.x) * (cp.z - a.z) - (b.z - a.z) * (cp.x - a.x)
+                if ec >= 0.0 {
+                    if mut_ep < 0.0 { nxt.push(seg_line_isect(mut_prev, cp, a, b)) }
+                    nxt.push(cp)
+                } else if mut_ep >= 0.0 {
+                    nxt.push(seg_line_isect(mut_prev, cp, a, b))
+                }
+                mut_prev = cp
+                mut_ep = ec
+                i += 1u64
+            }
+        }
+        cur = nxt
+        k += 1u64
+    }
+    cur
+}
+
+priv fn seg_line_isect(p: P2, q: P2, a: P2, b: P2) -> P2 {
+    let ex = b.x - a.x
+    let ez = b.z - a.z
+    let fp = ex * (p.z - a.z) - ez * (p.x - a.x)
+    let fq = ex * (q.z - a.z) - ez * (q.x - a.x)
+    let den = fp - fq
+    let t = if std.f64.abs(den) < 1.0e-18 { 0.5 } else { fp / den }
+    P2.new(p.x + (q.x - p.x) * t, p.z + (q.z - p.z) * t)
+}
+
+/// Far-LOD roof prism form: 0 = flat, 1 = gable, 2 = hip.
+pub fn far_prism_form(form: u64) -> u64 {
+    if form == ROOF_FLAT { 0u64 }
+    else if form == ROOF_GABLE || form == ROOF_SAW_TOOTH { 1u64 }
+    else { 2u64 }
+}
+
+/// Far-LOD pitched roof prism (no overhang): 6 tris — gable (2 slope quads +
+/// 2 gable-end tris) or hip (2 slope quads + 2 hip-end tris). Appends into
+/// `tris` and returns 6 (0 when form is flat).
+pub fn obb_far_prism(o: Obb, y_eave: f64, pitch: f64, form: u64, mut tris: Vec<Tri3>) -> u64 {
+    if form == 0u64 { return 0u64 }
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let yr = y_eave + hd * pitch
+    if form == 1u64 {
+        let a = obb_v3(o, -hw, hd, y_eave)
+        let b = obb_v3(o, hw, hd, y_eave)
+        let c = obb_v3(o, hw, 0.0, yr)
+        let d = obb_v3(o, -hw, 0.0, yr)
+        push_quad_up(mut tris, a, b, c, d)
+        let e = obb_v3(o, -hw, -hd, y_eave)
+        let f = obb_v3(o, hw, -hd, y_eave)
+        push_quad_up(mut tris, f, e, d, c)
+        let g1 = obb_v3(o, hw, hd, y_eave)
+        let g2 = obb_v3(o, hw, -hd, y_eave)
+        let g3 = obb_v3(o, hw, 0.0, yr)
+        push_tri_dir(mut tris, g1, g2, g3, obb_dir_u(o, 1.0))
+        let h1 = obb_v3(o, -hw, -hd, y_eave)
+        let h2 = obb_v3(o, -hw, hd, y_eave)
+        let h3 = obb_v3(o, -hw, 0.0, yr)
+        push_tri_dir(mut tris, h1, h2, h3, obb_dir_u(o, -1.0))
+        6u64
+    } else {
+        let rh = fmax_f(0.0, hw - hd)
+        let a = obb_v3(o, -hw, hd, y_eave)
+        let b = obb_v3(o, hw, hd, y_eave)
+        let c = obb_v3(o, rh, 0.0, yr)
+        let d = obb_v3(o, -rh, 0.0, yr)
+        push_quad_up(mut tris, a, b, c, d)
+        let e = obb_v3(o, -hw, -hd, y_eave)
+        let f = obb_v3(o, hw, -hd, y_eave)
+        push_quad_up(mut tris, f, e, d, c)
+        push_tri_up(mut tris, a, d, e)
+        push_tri_up(mut tris, b, f, c)
+        6u64
+    }
+}
+
+/// Residential porch (5 boxes = 60 tris) anchored to the ring edge nearest to
+/// the anchor point `(ax, az)`, aligned to that edge's tangent and outward
+/// normal, with spans clamped inside the edge so nothing hangs past a corner.
+pub fn ring_porch(mut cm: CityMesh, ring: [P2], ax: f64, az: f64) -> u64 {
+    let e = nearest_ring_edge(ring, ax, az)
+    let tr = SLOT_TRIM
+    let wd = SLOT_WOOD
+    let mut_n = 0u64
+    let hb = edge_half_span(e, 1.3)
+    mut_n += edge_box(mut cm.extras[tr], e, -hb, hb, 0.0, 1.8, 0.0, 0.18)
+    let ph = fmin_f(1.1, fmax_f(hb - 0.3, 0.2))
+    mut_n += edge_box(mut cm.extras[wd], e, -ph - 0.07, -ph + 0.07, 1.53, 1.67, 0.1, 2.4)
+    mut_n += edge_box(mut cm.extras[wd], e, ph - 0.07, ph + 0.07, 1.53, 1.67, 0.1, 2.4)
+    let rh = edge_half_span(e, 1.45)
+    mut_n += edge_box(mut cm.extras[tr], e, -rh, rh, 0.0, 1.9, 2.48, 2.62)
+    let hh = edge_half_span(e, 0.75)
+    mut_n += edge_box(mut cm.extras[tr], e, -hh, hh, 0.0, 0.9, 2.25, 2.35)
+    mut_n
+}
+
+/// Warehouse loading dock + canopy + posts (4 boxes = 48 tris) anchored to
+/// the ring edge nearest `(ax, az)` with its outward normal; spans clamped to
+/// the edge.
+pub fn ring_dock(mut cm: CityMesh, ring: [P2], ax: f64, az: f64) -> u64 {
+    let e = nearest_ring_edge(ring, ax, az)
+    let sm = SLOT_STONE_MID
+    let mt = SLOT_METAL
+    let mut_n = 0u64
+    let dh = edge_half_span(e, 3.5)
+    mut_n += edge_box(mut cm.extras[sm], e, -dh, dh, 0.0, 1.2, 0.0, 1.4)
+    let ch = edge_half_span(e, 3.7)
+    mut_n += edge_box(mut cm.extras[mt], e, -ch, ch, 0.05, 2.25, 2.92, 3.08)
+    let ph = fmin_f(3.4, fmax_f(ch - 0.3, 0.3))
+    mut_n += edge_box(mut cm.extras[mt], e, -ph - 0.08, -ph + 0.08, 2.12, 2.28, 0.0, 3.0)
+    mut_n += edge_box(mut cm.extras[mt], e, ph - 0.08, ph + 0.08, 2.12, 2.28, 0.0, 3.0)
+    mut_n
+}
+
+/// Saw-tooth ridge vents: 3 boxes (36 tris) at interior points along the
+/// OBB long axis, y from `rise_top - 0.05` up 0.5 m, aligned to the nearest
+/// ring edge tangent at each point.
+pub fn ring_saw_vents(mut cm: CityMesh, ring: [P2], o: Obb, rise: f64, h: f64) -> u64 {
+    let mt = SLOT_METAL
+    let mut_n = 0u64
+    let qs = [-0.25f64, 0.0, 0.25]
+    for f in qs {
+        let q = obb_world(o, f * o.w, 0.0)
+        let p = interior_point(ring, q.x, q.z)
+        let e = nearest_ring_edge(ring, p.x, p.z)
+        let y0 = h + rise - 0.05
+        mut_n += box_at_point(mut cm.extras[mt], p.x, p.z, e.tx, e.tz, 0.5, o.h * 0.5, y0, y0 + 0.5)
+    }
+    mut_n
+}
+
+/// Flat-roof units (2 boxes = 24 tris) at interior points near the OBB unit
+/// spots, aligned to the nearest ring edge tangent at each point.
+pub fn ring_roof_units(mut cm: CityMesh, ring: [P2], o: Obb, h: f64) -> u64 {
+    let mt = SLOT_METAL
+    let sm = SLOT_STONE_MID
+    let mut_n = 0u64
+    let q1 = obb_world(o, 0.25 * o.w, 0.2 * o.h)
+    let p1 = interior_point(ring, q1.x, q1.z)
+    let e1 = nearest_ring_edge(ring, p1.x, p1.z)
+    mut_n += box_at_point(mut cm.extras[mt], p1.x, p1.z, e1.tx, e1.tz, 1.4, 1.1, h, h + 1.0)
+    let q2 = obb_world(o, -0.2 * o.w, -0.15 * o.h)
+    let p2 = interior_point(ring, q2.x, q2.z)
+    let e2 = nearest_ring_edge(ring, p2.x, p2.z)
+    mut_n += box_at_point(mut cm.extras[sm], p2.x, p2.z, e2.tx, e2.tz, 1.0, 1.0, h, h + 0.9)
+    mut_n
 }
 
 // ---------------------------------------------------------------- poly builder
@@ -1626,10 +2358,23 @@ pub fn add_building_polygon(mut cm: CityMesh, rings: [Vec<P2>], spec: BuildingSp
     let mut_pitched_tris = 0u64
     let mut_raw_roof_tris = 0u64
     if far {
-        mut_roof_used = ROOF_FLAT
-        let (ft, _ok) = flat_roof_holes(ring, holes.view_of(), h)
-        push_roof_tris(mut cm.roofs[style], ft.view_of(), 0u64)
-        mut_raw_roof_tris = ft.len()
+        // Wave 12 0F (v0.7.0): far LOD carries a pitched roof prism on the
+        // OBB (gable/hip by resolved roof form; 6 tris); flat stays a ring
+        // cap. Far walls go to `upper` only — no storefront band / emissive
+        // at distance.
+        let pf = far_prism_form(mut_roof)
+        if pf == 0u64 {
+            mut_roof_used = ROOF_FLAT
+            let (ft, _ok) = flat_roof_holes(ring, holes.view_of(), h)
+            push_roof_tris(mut cm.roofs[style], ft.view_of(), 0u64)
+            mut_raw_roof_tris = ft.len()
+        } else {
+            let prism = Vec.with_capacity<Tri3>(8u64)
+            let cnt = obb_far_prism(o, h, pitch, pf, mut prism)
+            push_roof_tris(mut cm.pitched[style], prism.view_of(), 1u64)
+            mut_pitched_tris = cnt
+            mut_roof_used = if pf == 1u64 { ROOF_GABLE } else { ROOF_HIP }
+        }
     } else if mut_roof == ROOF_FLAT {
         let (ft, _ok) = flat_roof_holes(ring, holes.view_of(), h)
         push_roof_tris(mut cm.roofs[style], ft.view_of(), 0u64)
@@ -1666,10 +2411,22 @@ pub fn add_building_polygon(mut cm: CityMesh, rings: [Vec<P2>], spec: BuildingSp
             mut_raw_roof_tris = ft.len()
         }
     } else if mut_roof == ROOF_SAW_TOOTH {
-        let st = Vec.with_capacity<Tri3>(40u64)
-        obb_sawtooth(o, h, 6u64, 1.1, mut st)
+        // Wave 12 0F (v0.7.0): taller rise (2.2 m >= 30 m spans), tooth count
+        // scaled to ~12 m per tooth, and a north-light glazing band (2 tris
+        // per tooth) on the vertical riser emitted into the glass style's
+        // upper-wall buffer (glass material + ORM).
+        let teeth = sawtooth_teeth_for(o.w)
+        let rise = sawtooth_rise_for(o.w)
+        let st = Vec.with_capacity<Tri3>(teeth * 8u64 + 16u64)
+        let clipped = sawtooth_roof_on_ring(o, ring, h, teeth, rise, mut st)
+        if clipped == 0u64 {
+            obb_sawtooth(o, h, teeth, rise, mut st)
+        }
         push_roof_tris(mut cm.pitched[style], st.view_of(), 1u64)
         mut_pitched_tris = st.len()
+        let gm = metric_fit(STYLE_GLASS, 0u64, h)
+        let g_tris = sawtooth_glazing(o, ring, h, teeth, rise, gm, mut cm.upper[STYLE_GLASS])
+        cm.wall_tris += g_tris
     } else if mut_roof == ROOF_MANSARD {
         let mn = Vec.with_capacity<Tri3>(12u64)
         obb_mansard(o, h, 0.9, 2.2, mut mn)
@@ -1683,92 +2440,83 @@ pub fn add_building_polygon(mut cm: CityMesh, rings: [Vec<P2>], spec: BuildingSp
     }
 
     // ---- near-band extras (geometry families)
+    // Wave 12 0F (v0.7.0): every extras family is ring-conformant — bands are
+    // offset rings on the exact cleaned ring (`add_ring_band`) and attached
+    // boxes are anchored to the nearest ring edge with that edge's outward
+    // normal (`ring_porch` / `ring_dock` / `ring_saw_vents` /
+    // `ring_roof_units` / `box_at_point`); no `box_obb` extras remain, so
+    // nothing floats off an irregular footprint.
     if lod == LOD_NEAR {
         let tr = SLOT_TRIM
         let mt = SLOT_METAL
-        box_obb(mut cm.extras[SLOT_PLINTH], o, 0.0, 0.0, 0.06, o.w + 2.2, o.h + 2.2, 0.12)
-        cm.extra_tris += 12u64
-        if house || (style == STYLE_SIDING && mut_roof_used != ROOF_FLAT) || (style == STYLE_RENDER && mut_roof_used == ROOF_GABLE) {
-            // residential family: eave fascia, gutters, chimney, porch, dormers
+        // plinth: ring-band skirt at the base of the exact ring (all families)
+        cm.extra_tris += add_ring_band(mut cm.extras[SLOT_PLINTH], ring, 0.16, -0.02, 0.0, 0.14, false)
+        let residential = house || (style == STYLE_SIDING && mut_roof_used != ROOF_FLAT) || (style == STYLE_RENDER && mut_roof_used == ROOF_GABLE)
+        if residential {
+            let hd = o.h * 0.5
+            let qa = obb_world(o, 0.0, hd)
             if mut_roof_used == ROOF_GABLE || mut_roof_used == ROOF_HIP {
-                let hw = o.w * 0.5
-                let hd = o.h * 0.5
+                // eave fascia + gutter ring bands + chimney + porch + dormers
                 let ye = h - ovh * pitch
-                box_obb(mut cm.extras[tr], o, 0.0, hd + ovh, ye - 0.09, o.w + 2.0 * ovh, 0.10, 0.20)
-                box_obb(mut cm.extras[tr], o, 0.0, -(hd + ovh), ye - 0.09, o.w + 2.0 * ovh, 0.10, 0.20)
-                box_obb(mut cm.extras[tr], o, hw + ovh, 0.0, ye - 0.09, 0.10, o.h + 2.0 * ovh, 0.20)
-                box_obb(mut cm.extras[tr], o, -(hw + ovh), 0.0, ye - 0.09, 0.10, o.h + 2.0 * ovh, 0.20)
-                cm.extra_tris += 48u64
-                box_obb(mut cm.extras[mt], o, 0.0, hd + ovh + 0.04, ye - 0.22, o.w + 2.0 * ovh, 0.08, 0.08)
-                box_obb(mut cm.extras[mt], o, 0.0, -(hd + ovh + 0.04), ye - 0.22, o.w + 2.0 * ovh, 0.08, 0.08)
-                cm.extra_tris += 24u64
+                cm.extra_tris += add_ring_band(mut cm.extras[tr], ring, 0.12, -0.02, ye - 0.19, ye + 0.01, false)
+                cm.extra_tris += add_ring_band(mut cm.extras[mt], ring, 0.10, 0.0, ye - 0.30, ye - 0.22, false)
                 let yr = h + hd * pitch
-                box_obb(mut cm.extras[SLOT_BRICK_DARK], o, 0.25 * hw, 0.18 * hd, yr + 0.5, 0.65, 0.65, 1.7)
-                cm.extra_tris += 12u64
+                let qc = obb_world(o, 0.25 * (o.w * 0.5), 0.18 * hd)
+                let cp = interior_point(ring, qc.x, qc.z)
+                let ce = nearest_ring_edge(ring, cp.x, cp.z)
+                cm.extra_tris += box_at_point(mut cm.extras[SLOT_BRICK_DARK], cp.x, cp.z, ce.tx, ce.tz, 0.65, 0.65, yr - 0.35, yr + 1.35)
                 if house {
-                    // porch: slab + 2 posts + porch roof + hood
-                    box_obb(mut cm.extras[tr], o, 0.0, hd + 0.9, 0.09, 2.6, 1.8, 0.18)
-                    box_obb(mut cm.extras[SLOT_WOOD], o, -1.1, hd + 1.6, 1.25, 0.14, 0.14, 2.3)
-                    box_obb(mut cm.extras[SLOT_WOOD], o, 1.1, hd + 1.6, 1.25, 0.14, 0.14, 2.3)
-                    box_obb(mut cm.extras[tr], o, 0.0, hd + 0.95, 2.55, 2.9, 1.9, 0.14)
-                    box_obb(mut cm.extras[tr], o, 0.0, hd + 0.45, 2.3, 1.5, 0.9, 0.10)
-                    cm.extra_tris += 60u64
-                    // two dormers on the front slope
+                    cm.extra_tris += ring_porch(mut cm, ring, qa.x, qa.z)
+                    let fe = nearest_ring_edge(ring, qa.x, qa.z)
                     let dp = h + hd * pitch * 0.35
-                    box_obb(mut cm.extras[tr], o, -o.w * 0.22, hd * 0.55, dp + 0.35, 0.9, 0.7, 0.7)
-                    box_obb(mut cm.extras[tr], o, o.w * 0.22, hd * 0.55, dp + 0.35, 0.9, 0.7, 0.7)
-                    cm.extra_tris += 24u64
-                }
-            } else if mut_roof_used == ROOF_DF_HIP {
-                // DF hip: eave gutter line only (overhang is a documented carry-over).
-                // OBB-aligned extras (gutter/porch) only when the footprint is
-                // near-rectangular; on L/U footprints they would float across
-                // the notch (v0.6.0 render finding, KI-34).
-                if fill >= 0.90 {
-                    box_obb(mut cm.extras[mt], o, 0.0, o.h * 0.5 + 0.05, h - 0.10, o.w, 0.08, 0.08)
-                    cm.extra_tris += 12u64
-                    if house {
-                        box_obb(mut cm.extras[tr], o, 0.0, o.h * 0.5 + 0.9, 0.09, 2.6, 1.8, 0.18)
-                        box_obb(mut cm.extras[SLOT_WOOD], o, -1.1, o.h * 0.5 + 1.6, 1.25, 0.14, 0.14, 2.3)
-                        box_obb(mut cm.extras[SLOT_WOOD], o, 1.1, o.h * 0.5 + 1.6, 1.25, 0.14, 0.14, 2.3)
-                        box_obb(mut cm.extras[tr], o, 0.0, o.h * 0.5 + 0.95, 2.55, 2.9, 1.9, 0.14)
-                        cm.extra_tris += 48u64
+                    let mut_s: f64 = -1.0
+                    while mut_s <= 1.0 {
+                        let qdx = fe.px - fe.nx * (0.55 * hd) + fe.tx * (mut_s * 0.22 * o.w)
+                        let qdz = fe.pz - fe.nz * (0.55 * hd) + fe.tz * (mut_s * 0.22 * o.w)
+                        let pd = interior_point(ring, qdx, qdz)
+                        let ed = nearest_ring_edge(ring, pd.x, pd.z)
+                        cm.extra_tris += box_at_point(mut cm.extras[tr], pd.x, pd.z, ed.tx, ed.tz, 0.9, 0.7, dp, dp + 0.7)
+                        mut_s += 2.0
                     }
                 }
+            } else if mut_roof_used == ROOF_DF_HIP {
+                // DF hip is ring-conforming: eave fascia + gutter bands on the
+                // exact ring, porch on the nearest ring edge (any fill).
+                cm.extra_tris += add_ring_band(mut cm.extras[tr], ring, 0.12, -0.02, h - 0.20, h + 0.0, false)
+                cm.extra_tris += add_ring_band(mut cm.extras[mt], ring, 0.10, 0.0, h - 0.34, h - 0.26, false)
+                if house {
+                    cm.extra_tris += ring_porch(mut cm, ring, qa.x, qa.z)
+                } else {
+                    cm.extra_tris += ring_roof_units(mut cm, ring, o, h)
+                }
+            } else {
+                // flat-roofed residential: eave/coping ring band + roof units
+                cm.extra_tris += add_ring_band(mut cm.extras[tr], ring, 0.12, -0.02, h - 0.16, h + 0.04, false)
+                cm.extra_tris += ring_roof_units(mut cm, ring, o, h)
             }
         } else if style == STYLE_WAREHOUSE {
-            // industrial family: ridge vents + loading dock + canopy
+            // industrial family: saw-tooth ridge vents or ring-band parapet,
+            // plus a ring-edge anchored loading dock + canopy + posts
             if mut_roof_used == ROOF_SAW_TOOTH {
-                box_obb(mut cm.extras[mt], o, -o.w * 0.25, 0.0, h + 1.35, 0.5, o.h * 0.5, 0.5)
-                box_obb(mut cm.extras[mt], o, 0.0, 0.0, h + 1.35, 0.5, o.h * 0.5, 0.5)
-                box_obb(mut cm.extras[mt], o, o.w * 0.25, 0.0, h + 1.35, 0.5, o.h * 0.5, 0.5)
-                cm.extra_tris += 36u64
+                let rise = sawtooth_rise_for(o.w)
+                cm.extra_tris += ring_saw_vents(mut cm, ring, o, rise, h)
             } else {
                 let ph = 0.75
-                box_obb(mut cm.extras[tr], o, 0.0, o.h * 0.5, h + ph * 0.5, o.w, 0.30, ph)
-                box_obb(mut cm.extras[tr], o, 0.0, -o.h * 0.5, h + ph * 0.5, o.w, 0.30, ph)
-                box_obb(mut cm.extras[tr], o, o.w * 0.5, 0.0, h + ph * 0.5, 0.30, o.h, ph)
-                box_obb(mut cm.extras[tr], o, -o.w * 0.5, 0.0, h + ph * 0.5, 0.30, o.h, ph)
-                cm.extra_tris += 48u64
+                cm.extra_tris += add_ring_band(mut cm.extras[tr], ring, 0.08, -0.30, h, h + ph, true)
             }
-            box_obb(mut cm.extras[SLOT_STONE_MID], o, 0.0, o.h * 0.5 + 0.6, 0.7, 7.0, 1.2, 1.4)
-            box_obb(mut cm.extras[mt], o, 0.0, o.h * 0.5 + 1.2, 3.0, 7.4, 2.2, 0.16)
-            box_obb(mut cm.extras[mt], o, -3.4, o.h * 0.5 + 2.2, 1.5, 0.16, 0.16, 3.0)
-            box_obb(mut cm.extras[mt], o, 3.4, o.h * 0.5 + 2.2, 1.5, 0.16, 0.16, 3.0)
-            cm.extra_tris += 48u64
+            let qa = obb_world(o, 0.0, o.h * 0.5)
+            cm.extra_tris += ring_dock(mut cm, ring, qa.x, qa.z)
         } else {
-            // downtown family: parapet ring + 2 roof units on flat roofs
+            // downtown family: ring-band parapet + cornice on flat roofs, and
+            // 2 roof units at ring-interior points
             if mut_roof_used == ROOF_FLAT {
                 let ph = 0.75
-                box_obb(mut cm.extras[tr], o, 0.0, o.h * 0.5, h + ph * 0.5, o.w, 0.30, ph)
-                box_obb(mut cm.extras[tr], o, 0.0, -o.h * 0.5, h + ph * 0.5, o.w, 0.30, ph)
-                box_obb(mut cm.extras[tr], o, o.w * 0.5, 0.0, h + ph * 0.5, 0.30, o.h, ph)
-                box_obb(mut cm.extras[tr], o, -o.w * 0.5, 0.0, h + ph * 0.5, 0.30, o.h, ph)
-                cm.extra_tris += 48u64
+                cm.extra_tris += add_ring_band(mut cm.extras[tr], ring, 0.06, -0.30, h, h + ph, true)
+                if style == STYLE_BRICK || style == STYLE_RENDER || style == STYLE_GRID || style == STYLE_CIVIC {
+                    cm.extra_tris += add_ring_band(mut cm.extras[tr], ring, 0.22, -0.02, h - 0.42, h - 0.06, false)
+                }
             }
-            box_obb(mut cm.extras[mt], o, 0.25 * o.w, 0.2 * o.h, h + 0.5, 1.4, 1.1, 1.0)
-            box_obb(mut cm.extras[SLOT_STONE_MID], o, -0.2 * o.w, -0.15 * o.h, h + 0.45, 1.0, 1.0, 0.9)
-            cm.extra_tris += 24u64
+            cm.extra_tris += ring_roof_units(mut cm, ring, o, h)
         }
     }
 

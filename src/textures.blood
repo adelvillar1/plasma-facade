@@ -61,14 +61,23 @@ pub fn window_probe(style: u64) -> (u64, u64) {
 
 /// Variant colour scheme for the curtain-wall glass: `(top_r, top_g, top_b,
 /// bot_r, bot_g, bot_b)` — bright sky at the pane top to the deeper horizon /
-/// street-reflection tone at the bottom (v0.4.0 schemes kept).
+/// street-reflection tone at the bottom (v0.4.0 schemes kept, darkened ×0.56
+/// in v0.7.0 for glass legibility: the painted albedo sits below the env/SSR
+/// reflection so a sun-facing pane reflects 2–4× its own albedo; variant 0
+/// `[118,148,166]→[46,74,90]` becomes `[66,83,93]→[26,41,50]`).
 pub fn glass_scheme(style: u64, variant: u64) -> (f64, f64, f64, f64, f64, f64) {
     let _ = style
-    if variant == 1u64 { (106.0, 150.0, 138.0, 40.0, 78.0, 66.0) }
-    else if variant == 2u64 { (156.0, 136.0, 104.0, 72.0, 58.0, 42.0) }
-    else if variant == 3u64 { (118.0, 134.0, 158.0, 44.0, 58.0, 80.0) }
-    else { (118.0, 148.0, 166.0, 46.0, 74.0, 90.0) }
+    let k = GLASS_BASE_SCALE
+    if variant == 1u64 { (106.0 * k, 150.0 * k, 138.0 * k, 40.0 * k, 78.0 * k, 66.0 * k) }
+    else if variant == 2u64 { (156.0 * k, 136.0 * k, 104.0 * k, 72.0 * k, 58.0 * k, 42.0 * k) }
+    else if variant == 3u64 { (118.0 * k, 134.0 * k, 158.0 * k, 44.0 * k, 58.0 * k, 80.0 * k) }
+    else { (118.0 * k, 148.0 * k, 166.0 * k, 46.0 * k, 74.0 * k, 90.0 * k) }
 }
+
+/// Painted glass-pane albedo scale (v0.7.0 glass legibility, spike 0G):
+/// the base glazing gradient is painted at 0.56× so reflections read on the
+/// pane instead of on a light painted sky.
+pub const GLASS_BASE_SCALE: f64 = 0.56
 
 /// Small deterministic per-pane phase offset (radians-free scalar in
 /// ±0.025 = ±2.5% brightness shift) for pane `pane` (0/1) of cell (c, r), so
@@ -937,7 +946,10 @@ priv fn draw_wall_cell(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64) ->
         fill_rect(mut t, cx, cy + 119i64, cx + 128i64, cy + 122i64, [26u8, 30u8, 36u8])
         blend_vgrad(mut t, cx + 4i64, cy + 90i64, cx + 124i64, cy + 112i64, [70u8, 64u8, 54u8], 0.0, 0.10)
         // vision glass with per-cell gradient, hints, reveal shading
-        draw_glazing(mut t, style, cx, cy, c, r, seed, [118.0, 148.0, 166.0], [46.0, 74.0, 90.0], ch3, 112i64, 16i64, 13.0)
+        // v0.7.0 glass legibility (spike 0G): darker base glazing gradient
+        // (x0.56: [118,148,166]->[46,74,90] becomes [66,83,93]->[26,41,50])
+        // so env/SSR reflections read at 2-4x own albedo.
+        draw_glazing(mut t, style, cx, cy, c, r, seed, [66.0, 83.0, 93.0], [26.0, 41.0, 50.0], ch3, 112i64, 16i64, 13.0)
         // panel-to-panel vertical gradient (kept subtle: drawing already gradients)
         // transom line across vision glass with shadow below
         fill_rect(mut t, cx + 4i64, cy + 45i64, cx + 124i64, cy + 47i64, [78u8, 84u8, 94u8])

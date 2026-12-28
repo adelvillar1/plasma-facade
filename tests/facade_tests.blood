@@ -3134,8 +3134,8 @@ test "plinth slab uses concrete SLOT_PLINTH, not the bright trim tint (v0.3.1)" 
     }
 }
 
-test "default_variant_wear ships one baked variant/wear per style; version 0.6.0" {
-    assert version() == "0.6.0"
+test "default_variant_wear ships one baked variant/wear per style; version 0.7.0" {
+    assert version() == "0.7.0"
     assert default_variant_wear(STYLE_BRICK) == (0u64, WEAR_CLEAN)
     assert default_variant_wear(STYLE_RENDER) == (1u64, WEAR_WEATHERED)
     assert default_variant_wear(STYLE_GLASS) == (0u64, WEAR_CLEAN)
@@ -5190,7 +5190,7 @@ test "polygon flat roofs: exact-ring ear-clip + hole triangulation, checker pass
     assert approx(mut_area, 144.0 - 16.0, 1.0e-3)
 }
 
-test "polygon roofs: gable/hip overhangs closed, saw-tooth 36 tris, mansard 10 tris, fixture agreement" {
+test "polygon roofs: gable/hip overhangs closed, ring-clipped saw-tooth 28 tris, mansard 10 tris, fixture agreement" {
     provide { std.sys.Host } {
         let lines = load_text("roof_probes.tsv")?
         assert lines.lines().len() == 14u64
@@ -5224,7 +5224,7 @@ test "polygon roofs: gable/hip overhangs closed, saw-tooth 36 tris, mansard 10 t
             }
             if name == "rect_auto_sawtooth" {
                 assert style == STYLE_WAREHOUSE && roof == ROOF_SAW_TOOTH
-                assert parse_u64(f[7]) == 36u64 // 6 teeth x 6 tris
+                assert parse_u64(f[7]) == 28u64 // v0.7 ring-clipped 3 teeth (28 tris); +6 glazing in wall_tris
                 mut_found_saw = true
             }
             if name == "rect_mansard" {
@@ -5355,7 +5355,8 @@ test "distance-field hip roof: complex footprints resolve to DF hip, determinist
         let rs4 = Vec.with_capacity<Vec<P2>>(1u64)
         rs4.push(t_rect_ring(24.0, 14.0))
         let st4 = add_building_polygon(mut mut_cm4, rs4, t_poly_spec(STYLE_WAREHOUSE, 9.0, ROOF_AUTO, LOD_NEAR, false, 3u64))
-        assert st4.roof_used == ROOF_SAW_TOOTH && st4.pitched_tris == 36u64
+        assert st4.roof_used == ROOF_SAW_TOOTH && st4.pitched_tris == 28u64
+        assert mut_cm4.upper[STYLE_GLASS].indices.len() == 18u64 // 6 glazing tris (2/tooth x 3 teeth)
         // determinism: same ring/spec -> identical vertex bytes twice
         let mut_a = city_mesh_new()
         let mut_b = city_mesh_new()
@@ -5401,7 +5402,14 @@ test "no mirrored lettering: polygon walls keep u increasing to the viewer's rig
             let (faces, ok) = u_orientation_probe(mut_cm, s)
             assert faces > 0u64
             assert ok == faces
-            assert st.wall_tris == (shapes[si].len() * 2u64) * (if s == STYLE_SIDING { 1u64 } else { 2u64 })
+            assert st.wall_tris >= (shapes[si].len() * 2u64) * (if s == STYLE_SIDING { 1u64 } else { 2u64 })
+            // v0.7 saw-tooth north-light glazing adds 2 tris/tooth into
+            // upper[STYLE_GLASS] and counts them in wall_tris
+            if st.roof_used == ROOF_SAW_TOOTH {
+                assert st.wall_tris > (shapes[si].len() * 2u64) * 2u64
+            } else {
+                assert st.wall_tris == (shapes[si].len() * 2u64) * (if s == STYLE_SIDING { 1u64 } else { 2u64 })
+            }
             si += 1u64
         }
         s += 1u64
@@ -5534,8 +5542,9 @@ test "LOD bands: residential 527-ring disc budgets, archetype monotonic tris/dra
             let nd = parse_u64(f[4]); let md = parse_u64(f[5]); let fd = parse_u64(f[6])
             assert nt >= mt && mt >= ft && ft > 0u64
             assert nd >= md && md >= fd && fd >= 1u64
-            // far band is box walls + flat cap (no extras, no pitched tris)
-            assert ft <= 20u64
+            // far band: box walls + either a flat ring cap (10 tris) or a
+            // v0.7 6-tri pitched roof prism (14 tris); no extras, 0 front tris
+            assert ft == 10u64 || ft == 14u64
             if f[0] == "detached_house" || f[0] == "warehouse_shed" {
                 assert nt >= 60u64 && nt > mt
                 mut_house_found = true
@@ -5558,7 +5567,9 @@ test "LOD bands: residential 527-ring disc budgets, archetype monotonic tris/dra
         }
         assert mut_extra[0] > 0u64 && mut_extra[1] == 0u64 && mut_extra[2] == 0u64
         assert mut_tris[0] > mut_tris[1] && mut_tris[1] >= mut_tris[2]
-        // mid keeps pitched roof tris, far falls back to flat cap only
+        // mid keeps pitched roof tris; far carries a v0.7 6-tri pitched
+        // prism by resolved form (gable -> ROOF_GABLE, pitched_tris 6,
+        // no gable-end band, no extras); flat roofs stay ring caps
         let mut_mid = city_mesh_new()
         let mut_far = city_mesh_new()
         let rs1 = Vec.with_capacity<Vec<P2>>(1u64); rs1.push(t_rect_ring(10.0, 8.0))
@@ -5566,8 +5577,14 @@ test "LOD bands: residential 527-ring disc budgets, archetype monotonic tris/dra
         let sm = add_building_polygon(mut mut_mid, rs1, t_poly_spec(STYLE_SIDING, 6.0, ROOF_AUTO, LOD_MID, true, 31u64))
         let sf = add_building_polygon(mut mut_far, rs2, t_poly_spec(STYLE_SIDING, 6.0, ROOF_AUTO, LOD_FAR, true, 31u64))
         assert sm.roof_used == ROOF_GABLE && sm.pitched_tris == 6u64 && sm.gable_tris == 2u64
-        assert sf.roof_used == ROOF_FLAT && sf.pitched_tris == 0u64 && sf.gable_tris == 0u64
-        assert sf.roof_tris == 2u64 && sf.wall_tris == 8u64
+        assert sf.roof_used == ROOF_GABLE && sf.pitched_tris == 6u64 && sf.gable_tris == 0u64
+        assert sf.roof_tris == 0u64 && sf.wall_tris == 8u64 && sf.extra_tris == 0u64
+        // far flat roof keeps the exact-ring cap; far front band stays empty
+        let mut_fcm = city_mesh_new()
+        let rsf = Vec.with_capacity<Vec<P2>>(1u64); rsf.push(t_rect_ring(10.0, 8.0))
+        let sff = add_building_polygon(mut mut_fcm, rsf, t_poly_spec(STYLE_GLASS, 24.0, ROOF_FLAT, LOD_FAR, false, 31u64))
+        assert sff.roof_used == ROOF_FLAT && sff.pitched_tris == 0u64 && sff.roof_tris == 2u64
+        assert sff.wall_tris == 8u64 && mut_fcm.front[STYLE_GLASS].indices.len() == 0u64
         // box-building LOD shortcut: mid has no extras, far only walls+cap
         let box_spec = building_spec(0.0, 0.0, 12.0, 10.0, 15.0, STYLE_BRICK, 0u64, 101u64)
         let cm_n = city_mesh_new()
@@ -5600,10 +5617,10 @@ test "geometry families: residential house porch/chimney/dormers, industrial doc
     let rs2 = Vec.with_capacity<Vec<P2>>(1u64); rs2.push(t_rect_ring(24.0, 14.0))
     let sw = add_building_polygon(mut mut_cm, rs2, t_poly_spec(STYLE_WAREHOUSE, 9.0, ROOF_AUTO, LOD_NEAR, false, 3u64))
     assert sw.roof_used == ROOF_SAW_TOOTH && sw.extra_tris >= 84u64
-    // downtown flat: parapet ring + 2 roof units + plinth
+    // downtown flat: parapet ring + 2 roof units + plinth (4n + 6n + 2*12 tris)
     let rs3 = Vec.with_capacity<Vec<P2>>(1u64); rs3.push(t_rect_ring(18.0, 12.0))
     let sd = add_building_polygon(mut mut_cm, rs3, t_poly_spec(STYLE_GLASS, 24.0, ROOF_FLAT, LOD_NEAR, false, 3u64))
-    assert sd.roof_used == ROOF_FLAT && sd.extra_tris >= 80u64
+    assert sd.roof_used == ROOF_FLAT && sd.extra_tris >= 64u64
     // family slots are populated: plinth always, trim, metal, wood, brick dark, stone mid
     assert mut_cm.extras[SLOT_PLINTH].indices.len() > 0u64
     assert mut_cm.extras[SLOT_TRIM].indices.len() > 0u64
@@ -5642,4 +5659,607 @@ test "siding house default roof policy and storeys quantisation" {
     assert default_roof_form(STYLE_WAREHOUSE, 0.80, 7u64) == ROOF_FLAT
     assert default_roof_form(STYLE_GLASS, 1.0, 7u64) == ROOF_FLAT
     assert default_roof_form(STYLE_CIVIC, 1.0, 7u64) == ROOF_FLAT
+}
+
+// ---------------------------------------------------------------- v0.7.0 tests
+
+priv struct RingRec {
+    site: u64
+    id: u64
+    levels: f64
+    height: f64
+    roof: u64
+    material: u64
+    pts: Vec<P2>
+}
+
+priv fn t_v07_site_index(name: str) -> u64 {
+    if name == "chicago_res" { 0u64 }
+    else if name == "chicago_ind" { 1u64 }
+    else if name == "golden" { 2u64 }
+    else if name == "loop" { 3u64 }
+    else { 9u64 }
+}
+
+priv fn t_v07_roof_tag(s: str) -> u64 {
+    if s == "gable" || s == "gabled" { 1u64 }
+    else if s == "hip" || s == "hipped" { 2u64 }
+    else if s == "flat" { 3u64 }
+    else if s == "skillion" || s == "sawtooth" || s == "saw_tooth" || s == "gambrel" || s == "mansard" || s == "dome" || s == "pyramidal" { 4u64 }
+    else { 0u64 }
+}
+
+priv fn t_v07_material_tag(s: str) -> u64 {
+    if s == "brick" { 1u64 }
+    else if s == "render" || s == "plaster" || s == "stucco" || s == "concrete" || s == "cement_block" { 2u64 }
+    else if s == "glass" || s == "metal" { 3u64 }
+    else if s == "wood" || s == "siding" || s == "timber_framing" || s == "weatherboard" { 4u64 }
+    else { 0u64 }
+}
+
+/// Parses `rings_995.txt` (995 real footprints, same line format as the Wave 11
+/// 0b spike: site id levels height roof material n x z ...).
+priv fn t_v07_load_rings(text: str) -> Vec<RingRec> {
+    let recs = Vec.with_capacity<RingRec>(1050u64)
+    for line in text.lines() {
+        if line.trim_view().len() > 4u64 {
+            let t = line.split(" ")
+            if t.len() >= 7u64 {
+                let n = parse_u64(t[6])
+                if t.len() >= 7u64 + 2u64 * n {
+                    let pts = Vec.with_capacity<P2>(n)
+                    let k = 0u64
+                    while k < n {
+                        let x = parse_f64(t[7u64 + 2u64 * k])
+                        let z = parse_f64(t[8u64 + 2u64 * k])
+                        pts.push(P2.new(x, z))
+                        k += 1u64
+                    }
+                    recs.push(RingRec {
+                        site: t_v07_site_index(t[0])
+                        id: parse_u64(t[1])
+                        levels: parse_f64(t[2])
+                        height: parse_f64(t[3])
+                        roof: t_v07_roof_tag(t[4])
+                        material: t_v07_material_tag(t[5])
+                        pts: pts
+                    })
+                }
+            }
+        }
+    }
+    recs
+}
+
+priv fn t_v07_storeys(r: RingRec, area: f64) -> u64 {
+    if r.levels >= 1.0 {
+        let l = r.levels.to_u64()
+        if l < 1u64 { 1u64 } else if l > 8u64 { 8u64 } else { l }
+    } else if area < 70.0 { 1u64 }
+    else if area < 190.0 { 2u64 }
+    else if area < 600.0 { 3u64 }
+    else { 4u64 }
+}
+
+priv fn t_v07_style(r: RingRec, area: f64, storeys: u64) -> u64 {
+    if r.site == 1u64 {
+        if area > 3000.0 { STYLE_WAREHOUSE }
+        else if storeys >= 2u64 { STYLE_BRICK }
+        else { STYLE_RENDER }
+    } else if r.site == 2u64 {
+        if area > 4000.0 { STYLE_CIVIC }
+        else if storeys >= 3u64 || area > 1500.0 { STYLE_BRICK }
+        else { STYLE_RENDER }
+    } else if r.site == 3u64 {
+        if storeys >= 10u64 { STYLE_GLASS }
+        else if storeys >= 5u64 { STYLE_GRID }
+        else if r.material == 3u64 { STYLE_GLASS }
+        else { STYLE_BRICK }
+    } else {
+        if storeys >= 3u64 { STYLE_BRICK }
+        else { STYLE_RENDER }
+    }
+}
+
+/// Deterministic BuildingSpec derivation for one real footprint (same rule
+/// as the Wave 12 spike 0F probe: site/area/storeys style, tag roof else
+/// ROOF_AUTO, house policy for small low-rise residential styles).
+priv fn t_v07_spec(r: RingRec, ring: [P2], o: Obb, fill: f64, lod: u64, force_flat: bool) -> BuildingSpec {
+    let area = signed_area(ring)
+    let storeys = t_v07_storeys(r, area)
+    let style = t_v07_style(r, area, storeys)
+    let variant = r.id % 4u64
+    let house = (style == STYLE_RENDER || style == STYLE_BRICK || style == STYLE_SIDING)
+        && storeys <= 2u64 && area < 420.0
+    let derived_h = if r.height > 0.0 {
+        if r.height < 3.0 { 3.0 } else if r.height > 90.0 { 90.0 } else { r.height }
+    } else {
+        let hh = storeys.to_f64() * 3.1
+        if hh > 90.0 { 90.0 } else { hh }
+    }
+    let roof = if force_flat {
+        ROOF_FLAT
+    } else if r.roof == 3u64 {
+        ROOF_FLAT
+    } else if r.roof == 1u64 && fill >= 0.90 {
+        ROOF_GABLE
+    } else if r.roof == 2u64 && fill >= 0.90 {
+        ROOF_HIP
+    } else {
+        ROOF_AUTO
+    }
+    let spec0 = building_spec(o.cx, o.cz, o.w, o.h, derived_h, style, variant, r.id)
+    BuildingSpec {
+        x: spec0.x
+        z: spec0.z
+        w: spec0.w
+        d: spec0.d
+        h: spec0.h
+        yaw: spec0.yaw
+        style: style
+        variant: variant
+        seed: r.id
+        pitched: false
+        balconies: false
+        awning: false
+        roof: roof
+        lod: lod
+        house: house
+    }
+}
+
+priv fn t_v07_max_abs(ring: [P2]) -> f64 {
+    let m = 0.0
+    for p in ring {
+        let ax = std.f64.abs(p.x)
+        let az = std.f64.abs(p.z)
+        if ax > m { m = ax }
+        if az > m { m = az }
+    }
+    m
+}
+
+/// Max distance (m) of any extras vertex outside the ring (0 when inside);
+/// same definition as the 0F gate (point_in_ring boundary counts inside).
+priv fn t_v07_extras_overhang(cm: CityMesh, ring: [P2]) -> f64 {
+    let mut_ov = 0.0
+    let g = 0u64
+    while g < cm.extras.len() {
+        let mb = cm.extras[g]
+        let nv = mb.positions.len() / 3u64
+        let k = 0u64
+        while k < nv {
+            let x = mb.positions[k * 3u64].to_f64()
+            let z = mb.positions[k * 3u64 + 2u64].to_f64()
+            if !point_in_ring(P2.new(x, z), ring) {
+                let dd = ring_edge_dist(ring, x, z)
+                if dd > mut_ov { mut_ov = dd }
+            }
+            k += 1u64
+        }
+        g += 1u64
+    }
+    mut_ov
+}
+
+priv fn t_v07_shift_ring(r: [P2], dx: f64, dz: f64) -> Vec<P2> {
+    let out = Vec.with_capacity<P2>(r.len())
+    for p in r { out.push(P2.new(p.x + dx, p.z + dz)) }
+    out
+}
+
+test "v0.7.0 boundary tolerance: f32 ulp, max(1e-5, 4*ulp) floor, 300 m shifted flat cap ok" {
+    assert approx(f32_ulp_at(1.0), 1.1920928955078125e-7, 1.0e-15)
+    assert approx(f32_ulp_at(10.0), 9.5367431640625e-7, 1.0e-15)
+    assert approx(f32_ulp_at(300.0), 3.0517578125e-5, 1.0e-12)
+    assert approx(f32_ulp_at(700.0), 6.103515625e-5, 1.0e-12)
+    assert approx(f32_ulp_at(-700.0), 6.103515625e-5, 1.0e-12)
+    let r10 = t_rect_ring(10.0, 10.0)
+    let trs = Vec.with_capacity<Tri3>(1u64)
+    trs.push(Tri3 { a: V3.new(0.0, 0.0, 0.0), b: V3.new(5.0, 0.0, 0.0), c: V3.new(0.0, 0.0, 5.0) })
+    // 4*ulp(5) = 1.9e-6 < 1e-5 floor -> constant tolerance at small coords
+    assert approx(boundary_tol(r10.view_of(), trs.view_of()), 1.0e-5, 1.0e-12)
+    let r300_ring = t_v07_shift_ring(r10.view_of(), 300.0, 0.0)
+    let tol300 = boundary_tol(r300_ring.view_of(), trs.view_of())
+    assert tol300 > 1.0e-5 && tol300 < 3.0e-4
+    let r700_ring = t_v07_shift_ring(r10.view_of(), 700.0, 0.0)
+    let tol700 = boundary_tol(r700_ring.view_of(), trs.view_of())
+    assert tol700 > 2.0e-4 && tol700 < 3.0e-4
+    // f32 round-trip regression: a flat cap built at origin coordinates vs
+    // shifted 300 m must both pass the strict checker (v0.6 failed shifted)
+    let cm0 = city_mesh_new()
+    let rv0 = Vec.with_capacity<Vec<P2>>(1u64)
+    rv0.push(t_rect_ring(12.0, 9.0))
+    let st0 = add_building_polygon(mut cm0, rv0, t_poly_spec(STYLE_BRICK, 9.0, ROOF_FLAT, LOD_NEAR, false, 5u64))
+    let rc0 = meshbuf_roof_check(t_rect_ring(12.0, 9.0).view_of(), cm0.roofs[STYLE_BRICK], st0.h)
+    assert rc0.ok
+    let shifted = t_v07_shift_ring(t_rect_ring(12.0, 9.0).view_of(), 300.0, 40.0)
+    let cm1 = city_mesh_new()
+    let rv1 = Vec.with_capacity<Vec<P2>>(1u64)
+    rv1.push(shifted.clone())
+    let st1 = add_building_polygon(mut cm1, rv1, t_poly_spec(STYLE_BRICK, 9.0, ROOF_FLAT, LOD_NEAR, false, 5u64))
+    let rc1 = meshbuf_roof_check(shifted.view_of(), cm1.roofs[STYLE_BRICK], st1.h)
+    assert rc1.ok && rc1.outside == 0u64 && rc1.crossings == 0u64 && rc1.nonmanifold == 0u64
+    assert rc1.boundary_len_err <= 1.0e-3 + ring_perimeter(shifted.view_of()) * 1.0e-5
+}
+
+test "v0.7.0 saw-tooth: tooth/rise table, ring-clipped roof, glazing band in glass upper" {
+    assert sawtooth_teeth_for(528.0) == 24u64
+    assert sawtooth_teeth_for(36.0) == 3u64
+    assert sawtooth_teeth_for(12.0) == 3u64
+    assert sawtooth_teeth_for(100.0) == 8u64
+    assert sawtooth_teeth_for(1000.0) == 24u64
+    assert approx(sawtooth_rise_for(30.0), 2.2, 1.0e-12) && sawtooth_rise_for(30.0) >= 2.0
+    assert approx(sawtooth_rise_for(528.0), 2.2, 1.0e-12)
+    assert approx(sawtooth_rise_for(29.9), 1.6, 1.0e-12)
+    assert approx(sawtooth_rise_for(15.0), 1.6, 1.0e-12)
+    assert approx(sawtooth_rise_for(14.9), 1.1, 1.0e-12)
+    // rectangle: 3 teeth -> ring-clipped roof 28 tris, every vertex inside
+    // (use the cleaned ring as `add_building_polygon` does)
+    let (ring_v, cst) = clean_ring(t_rect_ring(12.0, 9.0).view_of(), 0.10, 0.02)
+    assert cst.ok
+    let ring = ring_v
+    let o = min_area_rect(ring.view_of())
+    let teeth = sawtooth_teeth_for(o.w)
+    let rise = sawtooth_rise_for(o.w)
+    assert teeth == 3u64 && approx(rise, 1.1, 1.0e-12)
+    let roof = Vec.with_capacity<Tri3>(64u64)
+    let nr = sawtooth_roof_on_ring(o, ring.view_of(), 7.0, teeth, rise, mut roof)
+    assert nr == 28u64 && roof.len() == 28u64
+    let ti = 0u64
+    while ti < roof.len() {
+        let t = roof[ti]
+        let vs = [t.a, t.b, t.c]
+        for v in vs {
+            assert point_in_ring(P2.new(v.x, v.z), ring.view_of())
+            assert v.y >= 7.0 - 1.0e-9 && v.y <= 7.0 + rise + 1.0e-9
+        }
+        ti += 1u64
+    }
+    // north-light glazing: 2 tris/tooth, inside the ring, in the eave+rise band
+    let gm = metric_fit(STYLE_GLASS, 0u64, 7.0)
+    let mb = mesh_new()
+    let ng = sawtooth_glazing(o, ring.view_of(), 7.0, teeth, rise, gm, mut mb)
+    assert ng == 6u64 && mb.indices.len() == 18u64 && mb.uvs.len() == 36u64
+    let nv = mb.positions.len() / 3u64
+    let k = 0u64
+    while k < nv {
+        let x = mb.positions[k * 3u64].to_f64()
+        let y = mb.positions[k * 3u64 + 1u64].to_f64()
+        let z = mb.positions[k * 3u64 + 2u64].to_f64()
+        assert point_in_ring(P2.new(x, z), ring.view_of()) || ring_edge_dist(ring.view_of(), x, z) <= 0.06
+        assert y > 7.0 && y < 7.0 + rise - 1.0e-6
+        k += 1u64
+    }
+    // >= 30 m span: rise 2.2 m, still ring-clipped and inside
+    let (big_v, bcst) = clean_ring(t_rect_ring(36.0, 20.0).view_of(), 0.10, 0.02)
+    assert bcst.ok
+    let big = big_v
+    let bo = min_area_rect(big.view_of())
+    assert sawtooth_rise_for(bo.w) >= 2.0
+    let broof = Vec.with_capacity<Tri3>(64u64)
+    let nb = sawtooth_roof_on_ring(bo, big.view_of(), 7.0, sawtooth_teeth_for(bo.w), sawtooth_rise_for(bo.w), mut broof)
+    assert nb > 0u64 && broof.len() > 0u64
+    let bi = 0u64
+    let bmax_y = 0.0
+    while bi < broof.len() {
+        let t = broof[bi]
+        let vs = [t.a, t.b, t.c]
+        for v in vs {
+            assert point_in_ring(P2.new(v.x, v.z), big.view_of())
+            if v.y > bmax_y { bmax_y = v.y }
+        }
+        bi += 1u64
+    }
+    assert approx(bmax_y, 7.0 + sawtooth_rise_for(bo.w), 1.0e-6)
+    // L-shaped ring: clipped roof/glazing stay inside the footprint (the OBB
+    // saw-tooth overhung the notch in v0.6); glazing clipped to the notch
+    let (lr_v, lcst) = clean_ring(t_l_ring().view_of(), 0.10, 0.02)
+    assert lcst.ok
+    let lr = lr_v
+    let lo = min_area_rect(lr.view_of())
+    let lteeth = sawtooth_teeth_for(lo.w)
+    let lrise = sawtooth_rise_for(lo.w)
+    let lroof = Vec.with_capacity<Tri3>(64u64)
+    let nl = sawtooth_roof_on_ring(lo, lr.view_of(), 7.0, lteeth, lrise, mut lroof)
+    assert nl > 0u64 && nl == lroof.len()
+    let li = 0u64
+    while li < lroof.len() {
+        let t = lroof[li]
+        let vs = [t.a, t.b, t.c]
+        for v in vs {
+            let p = P2.new(v.x, v.z)
+            // riser/side scans use a 0.6 m edge tolerance (v0.7 production
+            // choice: OBB edge vs ring boundary differs ~0.3-0.4 m on real rings)
+            assert point_in_ring(p, lr.view_of()) || ring_edge_dist(lr.view_of(), v.x, v.z) <= 0.61
+        }
+        // centroid stays near the footprint too (catches a tri spanning the notch)
+        let cp = P2.new((t.a.x + t.b.x + t.c.x) / 3.0, (t.a.z + t.b.z + t.c.z) / 3.0)
+        assert point_in_ring(cp, lr.view_of()) || ring_edge_dist(lr.view_of(), cp.x, cp.z) <= 0.61
+        li += 1u64
+    }
+    let lmb = mesh_new()
+    let lng = sawtooth_glazing(lo, lr.view_of(), 7.0, lteeth, lrise, gm, mut lmb)
+    assert lng > 0u64 && lng <= 6u64
+    let lnv = lmb.positions.len() / 3u64
+    let lk = 0u64
+    while lk < lnv {
+        let x = lmb.positions[lk * 3u64].to_f64()
+        let z = lmb.positions[lk * 3u64 + 2u64].to_f64()
+        assert point_in_ring(P2.new(x, z), lr.view_of()) || ring_edge_dist(lr.view_of(), x, z) < 1.0
+        lk += 1u64
+    }
+    // building integration: glazing lands in upper[STYLE_GLASS], not warehouse
+    let cm = city_mesh_new()
+    let rs = Vec.with_capacity<Vec<P2>>(1u64)
+    rs.push(t_rect_ring(24.0, 14.0))
+    let st = add_building_polygon(mut cm, rs, t_poly_spec(STYLE_WAREHOUSE, 9.0, ROOF_AUTO, LOD_NEAR, false, 3u64))
+    assert st.roof_used == ROOF_SAW_TOOTH && st.pitched_tris == 28u64
+    assert cm.upper[STYLE_GLASS].indices.len() == 18u64 // 6 tris = 2/tooth
+    assert st.wall_tris == 16u64 + 6u64 // walls + glazing counted in wall_tris
+}
+
+test "v0.7.0 ring-conformant extras: offset ring, bands, edge anchors, interior point, families" {
+    let r = t_rect_ring(10.0, 6.0)
+    // offset_ring: mitred outward grows the bbox by d in x and z
+    let out = offset_ring(r.view_of(), 0.16)
+    assert out.len() == 4u64
+    assert approx(out[0].x, -5.16, 1.0e-9) && approx(out[0].z, -3.16, 1.0e-9)
+    assert approx(out[2].x, 5.16, 1.0e-9) && approx(out[2].z, 3.16, 1.0e-9)
+    let inn = offset_ring(r.view_of(), -0.12)
+    assert approx(inn[0].x, -4.88, 1.0e-9) && approx(inn[0].z, -2.88, 1.0e-9)
+    let same = offset_ring(r.view_of(), 0.0)
+    assert approx(same[1].x, 5.0, 1.0e-12) && approx(same[1].z, -3.0, 1.0e-12)
+    // add_ring_band: 4n / 6n tris, top annulus, y bounds
+    let mb = mesh_new()
+    assert add_ring_band(mut mb, r.view_of(), 0.1, -0.02, 0.0, 0.14, false) == 16u64
+    assert mb.indices.len() == 48u64
+    let mb2 = mesh_new()
+    assert add_ring_band(mut mb2, r.view_of(), 0.06, -0.30, 5.0, 5.75, true) == 24u64
+    let up_tris = 0u64
+    let nv = mb2.positions.len() / 3u64
+    let k = 0u64
+    while k < nv {
+        let y = mb2.positions[k * 3u64 + 1u64].to_f64()
+        assert (approx(y, 5.0, 1.0e-6) || approx(y, 5.75, 1.0e-6))
+        k += 1u64
+    }
+    let _ = up_tris
+    // nearest_ring_edge: hit point, outward normal, tangent, offsets
+    let el = nearest_ring_edge(r.view_of(), 0.0, -8.0)
+    assert el.idx == 0u64 && approx(el.px, 0.0, 1.0e-9) && approx(el.pz, -3.0, 1.0e-9)
+    assert approx(el.nx, 0.0, 1.0e-9) && approx(el.nz, -1.0, 1.0e-9)
+    assert approx(el.tx, 1.0, 1.0e-9) && approx(el.tz, 0.0, 1.0e-9)
+    assert approx(el.len, 10.0, 1.0e-9) && approx(el.a_off, 5.0, 1.0e-9) && approx(el.b_off, 5.0, 1.0e-9)
+    let er = nearest_ring_edge(r.view_of(), 8.0, 0.0)
+    assert er.idx == 1u64 && approx(er.nx, 1.0, 1.0e-9) && approx(er.nz, 0.0, 1.0e-9)
+    let (enx, enz) = ring_edge_normal(P2.new(-5.0, -3.0), P2.new(5.0, -3.0))
+    assert approx(enx, 0.0, 1.0e-12) && approx(enz, -1.0, 1.0e-12)
+    // edge_half_span clamps to the edge side and floors at 0.05
+    let mid = nearest_ring_edge(r.view_of(), 0.0, -3.5)
+    assert approx(edge_half_span(mid, 1.3), 1.3, 1.0e-12)
+    let corner = nearest_ring_edge(r.view_of(), -5.0, -3.2)
+    assert edge_half_span(corner, 1.3) <= 0.26
+    let corner2 = nearest_ring_edge(r.view_of(), -5.0, -3.0)
+    assert approx(edge_half_span(corner2, 1.3), 0.05, 1.0e-12)
+    // edge_box: 12 tris, placed in the edge frame (u along x, v outward -z)
+    let eb = mesh_new()
+    assert edge_box(mut eb, el, -1.0, 1.0, 0.0, 0.5, 1.0, 2.0) == 12u64
+    assert eb.indices.len() == 36u64
+    let ev = eb.positions.len() / 3u64
+    let ek = 0u64
+    while ek < ev {
+        let x = eb.positions[ek * 3u64].to_f64()
+        let y = eb.positions[ek * 3u64 + 1u64].to_f64()
+        let z = eb.positions[ek * 3u64 + 2u64].to_f64()
+        assert x >= -1.0 - 1.0e-6 && x <= 1.0 + 1.0e-6
+        assert y >= 1.0 - 1.0e-6 && y <= 2.0 + 1.0e-6
+        assert z >= -3.5 - 1.0e-6 && z <= -3.0 + 1.0e-6
+        ek += 1u64
+    }
+    // box_at_point: 12 tris centred on the point
+    let ba = mesh_new()
+    assert box_at_point(mut ba, 0.0, 0.0, 1.0, 0.0, 2.0, 1.0, 0.0, 1.0) == 12u64
+    assert ba.indices.len() == 36u64
+    // interior_point: hint kept when inside; fallback inside for a ring whose
+    // vertex-mean centroid lies in the notch (v0.7 fixes the floater bug)
+    let hp = interior_point(r.view_of(), 1.0, 1.0)
+    assert approx(hp.x, 1.0, 1.0e-12) && approx(hp.z, 1.0, 1.0e-12)
+    let hp2 = interior_point(r.view_of(), 99.0, 99.0)
+    assert point_in_ring(hp2, r.view_of())
+    let cring = Vec.with_capacity<P2>(8u64)
+    cring.push(P2.new(0.0, 0.0))
+    cring.push(P2.new(24.0, 0.0))
+    cring.push(P2.new(24.0, 20.0))
+    cring.push(P2.new(16.0, 20.0))
+    cring.push(P2.new(16.0, 8.0))
+    cring.push(P2.new(8.0, 8.0))
+    cring.push(P2.new(8.0, 20.0))
+    cring.push(P2.new(0.0, 20.0))
+    let vc = ring_centroid(cring.view_of())
+    assert !point_in_ring(vc, cring.view_of()) // vertex mean falls in the notch
+    let ip = interior_point(cring.view_of(), 12.0, 12.0)
+    assert point_in_ring(ip, cring.view_of())
+    assert ring_edge_dist(cring.view_of(), ip.x, ip.z) > 1.0
+    // family builders: tri counts and ring-conformance (<= 2.6 m overhang)
+    let o = min_area_rect(r.view_of())
+    let cm = city_mesh_new()
+    assert ring_porch(mut cm, r.view_of(), 0.0, -3.0) == 60u64
+    assert ring_dock(mut cm, r.view_of(), 0.0, -3.0) == 48u64
+    assert ring_saw_vents(mut cm, r.view_of(), o, 2.2, 9.0) == 36u64
+    assert ring_roof_units(mut cm, r.view_of(), o, 9.0) == 24u64
+    let ov = t_v07_extras_overhang(cm, r.view_of())
+    assert ov > 0.0 && ov <= 2.6
+    // smallest ring clamps attached boxes inside the edge (no corner overhang)
+    let small = t_rect_ring(4.0, 4.0)
+    let co = min_area_rect(small.view_of())
+    let cm_s = city_mesh_new()
+    let _p = ring_porch(mut cm_s, small.view_of(), 0.0, -2.0)
+    let _d = ring_dock(mut cm_s, small.view_of(), 0.0, -2.0)
+    assert t_v07_extras_overhang(cm_s, small.view_of()) <= 2.6
+    let _ = co
+}
+
+test "v0.7.0 far-LOD roof prisms: 6-tri gable/hip by resolved form, 0 front tris" {
+    assert far_prism_form(ROOF_FLAT) == 0u64
+    assert far_prism_form(ROOF_GABLE) == 1u64
+    assert far_prism_form(ROOF_SAW_TOOTH) == 1u64
+    assert far_prism_form(ROOF_HIP) == 2u64
+    assert far_prism_form(ROOF_MANSARD) == 2u64
+    assert far_prism_form(ROOF_DF_HIP) == 2u64
+    let ring = t_rect_ring(12.0, 9.0)
+    let o = min_area_rect(ring.view_of())
+    let t0 = Vec.with_capacity<Tri3>(8u64)
+    assert obb_far_prism(o, 9.0, 0.5, 0u64, mut t0) == 0u64 && t0.len() == 0u64
+    let tg = Vec.with_capacity<Tri3>(8u64)
+    assert obb_far_prism(o, 9.0, 0.5, 1u64, mut tg) == 6u64 && tg.len() == 6u64
+    let th = Vec.with_capacity<Tri3>(8u64)
+    assert obb_far_prism(o, 9.0, 0.5, 2u64, mut th) == 6u64 && th.len() == 6u64
+    // ridge = eave + half-depth * pitch = 9 + 4.5*0.5 = 11.25; eave min = 9
+    let g_max = 0.0
+    let g_min = 1.0e9
+    let i = 0u64
+    while i < tg.len() {
+        let t = tg[i]
+        let ys = [t.a.y, t.b.y, t.c.y]
+        for y in ys {
+            if y > g_max { g_max = y }
+            if y < g_min { g_min = y }
+        }
+        i += 1u64
+    }
+    assert approx(g_max, 11.25, 1.0e-6) && approx(g_min, 9.0, 1.0e-6)
+    let h_max = 0.0
+    let hi = 0u64
+    while hi < th.len() {
+        let t = th[hi]
+        let ys = [t.a.y, t.b.y, t.c.y]
+        for y in ys {
+            if y > h_max { h_max = y }
+        }
+        hi += 1u64
+    }
+    assert approx(h_max, 11.25, 1.0e-6)
+    // far building emits the prism into pitched[style], roof_used gable/hip,
+    // no flat cap tris, walls in upper, zero storefront band tris
+    let cm = city_mesh_new()
+    let rs = Vec.with_capacity<Vec<P2>>(1u64)
+    rs.push(t_rect_ring(12.0, 9.0))
+    let st = add_building_polygon(mut cm, rs, t_poly_spec(STYLE_BRICK, 9.0, ROOF_GABLE, LOD_FAR, false, 7u64))
+    assert st.roof_used == ROOF_GABLE && st.pitched_tris == 6u64
+    assert st.roof_tris == 0u64 && st.extra_tris == 0u64 && st.wall_tris == 8u64
+    assert cm.pitched[STYLE_BRICK].indices.len() == 18u64
+    assert cm.front[STYLE_BRICK].indices.len() == 0u64
+    let cmh = city_mesh_new()
+    let rsh = Vec.with_capacity<Vec<P2>>(1u64)
+    rsh.push(t_rect_ring(12.0, 9.0))
+    let sth = add_building_polygon(mut cmh, rsh, t_poly_spec(STYLE_GLASS, 24.0, ROOF_HIP, LOD_FAR, false, 7u64))
+    assert sth.roof_used == ROOF_HIP && sth.pitched_tris == 6u64 && sth.roof_tris == 0u64
+    assert cmh.front[STYLE_GLASS].indices.len() == 0u64
+    // flat far roof stays an exact-ring cap (no prism)
+    let cmf = city_mesh_new()
+    let rsf = Vec.with_capacity<Vec<P2>>(1u64)
+    rsf.push(t_rect_ring(12.0, 9.0))
+    let stf = add_building_polygon(mut cmf, rsf, t_poly_spec(STYLE_GLASS, 24.0, ROOF_FLAT, LOD_FAR, false, 7u64))
+    assert stf.roof_used == ROOF_FLAT && stf.pitched_tris == 0u64 && stf.roof_tris == 2u64
+    assert cmf.front[STYLE_GLASS].indices.len() == 0u64
+}
+
+test "v0.7.0 glass legibility constants: STYLE_GLASS roughness 0.08, painted gradient x0.56" {
+    assert approx(GLASS_BASE_SCALE, 0.56, 1.0e-12)
+    let m = style_material(STYLE_GLASS)
+    assert approx(m.glass_roughness, 0.08, 1.0e-9)
+    assert approx(m.glass_specular, 0.95, 1.0e-9)
+    assert approx(m.glass_env, 0.85, 1.0e-9)
+    assert approx(m.glass_metallic, 0.50, 1.0e-9)
+    // [118,148,166]->[46,74,90] x 0.56 = [66.08,82.88,92.96]->[25.76,41.44,50.4]
+    let (tr, tg, tb, br, bg, bb) = glass_scheme(STYLE_GLASS, 0u64)
+    assert approx(tr, 66.08, 1.0e-9) && approx(tg, 82.88, 1.0e-9) && approx(tb, 92.96, 1.0e-9)
+    assert approx(br, 25.76, 1.0e-9) && approx(bg, 41.44, 1.0e-9) && approx(bb, 50.4, 1.0e-9)
+    // other styles' material constants unchanged
+    assert approx(style_material(STYLE_BRICK).glass_roughness, 0.14, 1.0e-9)
+    assert approx(style_material(STYLE_RENDER).glass_roughness, 0.12, 1.0e-9)
+    assert approx(style_material(STYLE_WAREHOUSE).glass_roughness, 0.16, 1.0e-9)
+    // rendered top-of-pane sky colour is darker than the v0.6 palette
+    let top = glass_sky_top(STYLE_GLASS, 0u64, 0.0)
+    assert top[0] <= 68u8 && top[2] <= 98u8 && top[2] > top[0]
+    let bot = glass_sky_bottom(STYLE_GLASS, 0u64, 0.0)
+    assert bot[0] <= 28u8 && bot[1] <= 42u8 && bot[2] <= 52u8
+}
+
+test "v0.7.0 995 real rings: 0 extras >2.6 m, roof_check ok 995/995, structural fields clean" {
+    provide { std.sys.Host } {
+        let text = load_text("rings_995.txt")?
+        let recs = t_v07_load_rings(text)
+        assert recs.len() == 995u64
+        let site_n = [0u64; 4]
+        let check_ok = 0u64
+        let extra_bad = 0u64
+        let bad_outside = 0u64
+        let bad_cross = 0u64
+        let bad_h = 0u64
+        let bad_nm = 0u64
+        let bad_area = 0u64
+        let bad_len = 0u64
+        let bad_open = 0u64
+        let max_ov = 0.0
+        let max_abs_all = 0.0
+        let big_rings = 0u64
+        let extra_sum = 0u64
+        let total_sum = 0u64
+        let i = 0u64
+        while i < recs.len() {
+            let r = recs[i]
+            let (ring, cst) = clean_ring(r.pts.view_of(), 0.10, 0.02)
+            assert cst.ok
+            if cst.ok && r.site < 4u64 {
+                let o = min_area_rect(ring.view_of())
+                let area = signed_area(ring.view_of())
+                let fill = if o.area > 1.0e-9 { area / o.area } else { 0.0 }
+                let spec = t_v07_spec(r, ring.view_of(), o, fill, LOD_NEAR, false)
+                let rv = Vec.with_capacity<Vec<P2>>(1u64)
+                rv.push(ring.clone())
+                let cm = city_mesh_new()
+                let st = add_building_polygon(mut cm, rv.view_of(), spec.clone())
+                if st.total_tris > 0u64 {
+                    site_n[r.site] += 1u64
+                    let ov = t_v07_extras_overhang(cm, ring.view_of())
+                    if ov > 2.6 { extra_bad += 1u64 }
+                    if ov > max_ov { max_ov = ov }
+                    extra_sum += st.extra_tris
+                    total_sum += st.total_tris
+                    let ma = t_v07_max_abs(ring.view_of())
+                    if ma > max_abs_all { max_abs_all = ma }
+                    if ma >= 256.0 { big_rings += 1u64 }
+                }
+                // forced-flat checker pass (f32 mesh vs f64 ring)
+                let spec_f = t_v07_spec(r, ring.view_of(), o, fill, LOD_NEAR, true)
+                let rv_f = Vec.with_capacity<Vec<P2>>(1u64)
+                rv_f.push(ring.clone())
+                let cm_f = city_mesh_new()
+                let st_f = add_building_polygon(mut cm_f, rv_f.view_of(), spec_f)
+                if st_f.total_tris > 0u64 {
+                    let rc = meshbuf_roof_check(ring.view_of(), cm_f.roofs[spec_f.style], st_f.h)
+                    if rc.ok { check_ok += 1u64 }
+                    if rc.outside > 0u64 { bad_outside += 1u64 }
+                    if rc.crossings > 0u64 { bad_cross += 1u64 }
+                    if rc.height_bad > 0u64 { bad_h += 1u64 }
+                    if rc.nonmanifold > 0u64 { bad_nm += 1u64 }
+                    if rc.area_ratio < 0.999 || rc.area_ratio > 1.001 { bad_area += 1u64 }
+                    if rc.boundary_len_err > 1.0e-3 + ring_perimeter(ring.view_of()) * 1.0e-5 { bad_len += 1u64 }
+                    if rc.open_len > 0.05 { bad_open += 1u64 }
+                }
+            }
+            i += 1u64
+        }
+        assert site_n[0] == 527u64 && site_n[1] == 26u64 && site_n[2] == 239u64 && site_n[3] == 203u64
+        assert extra_bad == 0u64
+        assert max_ov <= 2.3
+        assert extra_sum == 125784u64
+        assert total_sum == 174263u64
+        assert check_ok == 995u64
+        assert bad_outside == 0u64 && bad_cross == 0u64 && bad_h == 0u64 && bad_nm == 0u64
+        assert bad_area == 0u64 && bad_len == 0u64 && bad_open == 0u64
+        assert big_rings >= 100u64 && max_abs_all >= 256.0
+    }
 }

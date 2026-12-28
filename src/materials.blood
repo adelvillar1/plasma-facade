@@ -69,7 +69,7 @@ pub fn style_material(style: u64) -> StyleMaterial {
             masonry_roughness: 0.36
             masonry_specular: 0.34
             masonry_env: 0.24
-            glass_roughness: 0.10
+            glass_roughness: 0.08
             glass_specular: 0.95
             glass_env: 0.85
             glass_metallic: 0.50

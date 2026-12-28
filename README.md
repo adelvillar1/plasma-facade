@@ -15,9 +15,11 @@ saw-tooth, mansard roofs with closed overhangs), day-interior layering and
 LOD bands (near / mid / far) — without any model files or textures shipped
 with the app.
 
-Status: **v0.6.0** (Blood 0.0.19; Wave 11 Phase 3 — high-end realism: polygon
-geometry families, roofing policy, siding style, 1024² detail tiles with
-height alpha, metric wall UV fit, day-interior layering, LOD bands). Pure library:
+Status: **v0.7.0** (Blood 0.0.19; Wave 12 Phase 3 — ring-conformant extras
+for polygon buildings, f32-ulp roof checker tolerance, taller ring-clipped
+saw-tooth roof with a glass north-light band, far-LOD pitched roof prisms,
+darker glass glazing gradient + STYLE_GLASS roughness 0.08 for reflection
+legibility; 995 real-ring suite). Pure library:
 no services (`grep -n "needs\s*{" src/` is empty), deterministic, no
 rendering/GPU types, no sky or app vocabulary. Depends on `geom` (`Vec3`) and
 `png` (`png.encode` / `png.Image` for PNG helpers and fixtures). gpu3d v0.13
@@ -355,9 +357,10 @@ seed)`).** Policy for `ROOF_AUTO`:
   **gable end caps closed** (2 tris into the pitched mesh), soffit underside
   quad (2 tris into the roofs mesh at the lowered eave), and the wall-plane
   gable-end triangles (2 tris into the gables mesh, wall-base tile UVs) stay
-  flush with the walls. Gable slopes 6 tris (4 + 2 caps), hip 6 tris, saw-tooth
-  36 tris (6 teeth × 6), mansard 10 tris. DF hip has no offset eave overhang
-  (documented carry-over, KI-36).
+  flush with the walls. Gable slopes 6 tris (4 + 2 caps), hip 6 tris; v0.7.0
+  saw-tooth is ring-clipped with `sawtooth_teeth_for`/`sawtooth_rise_for`
+  (2.2 m rise on spans ≥ 30 m; 28 tris on the 12×9 probe); mansard 10 tris.
+  DF hip has no offset eave overhang (documented carry-over, KI-34).
 - Flat caps: exact ring ear-clip (`flat_roof`), or bridged ear-clip with holes
   (`flat_roof_holes`, `triangulate_band`); triangle count `2*(n-2)` for a
   convex outer ring. `roof_check(ring, tris, y0)` / `meshbuf_roof_check(ring,
@@ -377,7 +380,9 @@ seed)`).** Policy for `ROOF_AUTO`:
   loading dock + canopy + 2 posts + plinth (96 extra tris with saw-tooth).
 - downtown (glass / grid / civic): parapet ring on flat roofs + 2 roof units +
   plinth (84 extra tris).
-All extras are OBB-local tint-only boxes in the existing 17 slots.
+All v0.6.0 extras were OBB-local tint-only boxes; **v0.7.0 replaces every
+family with ring-conformant offset bands and edge-anchored boxes** (see the
+v0.7.0 section below; OBB extras floated up to 136 m off irregular rings).
 
 **Distance-field hip (`df.blood`, `roof_df(ring, y0, pitch, holes, params) ->
 DfResult`).** `DfParams` default `{ gmin 0.07, nmax 6000, kfac 5.5, kmax 6,
@@ -495,6 +500,101 @@ where 1 UV unit spans `4*floor_m` metres, a 2.4 m tile is
 second detail layer B texture (slot 8, e.g. render/streak overlay) with its
 own `detail2_scale`; cutout alpha-test clamp for SSR/foliage is app-side; SSR
 itself is a scene post-pass (gpu3d `SsrPass`, app-side, not part of facade).
+
+### v0.7.0 ring-conformant extras, checker tolerance, saw-tooth glazing, far roof prisms, glass constants (Wave 12 Phase 3)
+
+**Ring-conformant extras (`poly.blood`).** No `box_obb` extras remain on the
+polygon path — plinth, eave/coping/fascia/gutter/parapet/cornice bands are
+mitred offset rings on the exact cleaned ring, attached boxes (porch, dormers,
+dock/canopy/posts, ridge vents, roof units) are anchored to the nearest ring
+edge with that edge's outward normal, and roof items sit at interior points:
+
+```
+offset_ring(ring, d) -> Vec<P2>                // outward (+) / inward (-), mitre clamped 2*d
+add_ring_band(mut mb, ring, off_outer, off_inner, y0, y1, inner_face) -> u64
+                                                // outer wall + top annulus (+ inner wall); 4n / 6n tris
+@derive struct RingEdge { idx, px, pz, nx, nz, tx, tz, len, a_off, b_off }
+ring_edge_normal(a, b) -> (f64, f64)            // outward unit normal of CCW edge a->b
+nearest_ring_edge(ring, qx, qz) -> RingEdge     // hit point, outward normal, tangent, end offsets
+edge_half_span(e, want) -> f64                  // clamps a symmetric span inside the shorter side (floor 0.05)
+edge_box(mut mb, e, u0, u1, v0, v1, y0, y1) -> u64   // 12-tri box in the edge frame (u tangent, v outward)
+box_at_point(mut mb, x, z, tx, tz, su, sv, y0, y1) -> u64  // 12 tris
+interior_point(ring, hx, hz) -> P2              // hint inside -> centroid -> largest ear-clip tri centroid
+                                                // -> 8x8 grid scan -> ring[0]
+ring_edge_dist(ring, x, z) -> f64
+ring_porch(mut cm, ring, ax, az) -> u64         // 5 boxes = 60 tris
+ring_dock(mut cm, ring, ax, az) -> u64          // 4 boxes = 48 tris
+ring_saw_vents(mut cm, ring, o, rise, h) -> u64 // 3 boxes = 36 tris
+ring_roof_units(mut cm, ring, o, h) -> u64      // 2 boxes = 24 tris
+```
+
+The private box band builder in `geometry.blood` is renamed `add_box_band`
+(box-building path unchanged). Over the 995 real rings (`tests/fixtures/
+rings_995.txt`, Wave 11 0b footprints) the near-band gate is **0 buildings
+with an extras vertex > 2.6 m outside the ring** (was 341; max overhang
+135.97 → 2.28 m); the 130/400 banded extras tris are 12,372 → 12,276
+(−0.8 %). Family layout: residential gable/hip = eave fascia band + gutter
+band + chimney + porch (house) + 2 dormers; DF hip = fascia + gutter bands +
+porch/roof units; flat residential = coping band + roof units; warehouse =
+saw vents (saw-tooth) or parapet band with inner face + dock/canopy/posts;
+downtown = parapet band (+ cornice band on brick/render/grid/civic) + 2 roof
+units.
+
+**Checker tolerance (`poly.blood`).** `f32_ulp_at(m)` = f32 spacing at |m|
+(2^(floor(log2|m|)−23)); `boundary_tol(ring, tris)` =
+`max(1e-5, 4·f32_ulp_at(max|coord| over ring + triangles))`. `roof_check` /
+`meshbuf_roof_check` use it only in `pt_on_ring` (distance test) and
+`chord_covered` (endpoint match); structural tests and the length criterion
+(`1e-3 + perim·1e-5`) are unchanged. Forced-flat checker over the 995 rings:
+**995/995 ok** (was 884; 111 failures were boundary-only at max|coord| ≥
+256.25 m), structural fields unchanged (outside 0, crossings 0, height_bad 0,
+nonmanifold 0, area ratio 1±0.001).
+
+**Saw-tooth readability (`poly.blood`).**
+
+```
+sawtooth_teeth_for(span_w) -> u64       // ~12 m per tooth, clamped 3..24
+sawtooth_rise_for(span_w) -> f64        // 2.2 m on spans >= 30 m, 1.6 m 15..30, 1.1 m below
+sawtooth_roof_on_ring(o, ring, y_eave, teeth, rise, tris) -> u64
+                                        // slopes clipped to ear-clip tris; riser/side runs scanned
+                                        // (0.6 m edge tolerance); returns appended tri count
+sawtooth_glazing(o, ring, y_eave, teeth, rise, gm, mb) -> u64
+                                        // 2 tris per inside run, riser band h = rise-0.5 clamped,
+                                        // 0.05 m outward, UVs on glass wall tile; into upper[STYLE_GLASS]
+```
+
+`add_building_polygon`'s `ROOF_SAW_TOOTH` path uses `sawtooth_roof_on_ring`
+(fallback `obb_sawtooth` if ear-clip fails) and `sawtooth_glazing` into
+`CityMesh.upper[STYLE_GLASS]`; glazing tris are counted in
+`PolyStats.wall_tris`. No new tint slot, mesh buffer or texture set — the
+band uses the glass style wall albedo + ORM + `StyleMaterial`. The ring-clipped
+roof fixes the 20 m OBB ribbon over the notched corner of the real 528×183 m
+shed; at near LOD the shed has 360 pitched tris (24 teeth × ~15) + 48
+glazing tris.
+
+**Far-LOD roof prisms (`poly.blood`).**
+
+```
+far_prism_form(form) -> u64             // 0 flat, 1 gable / saw-tooth, 2 hip / mansard / DF hip
+obb_far_prism(o, y_eave, pitch, form, tris) -> u64  // 6 tris (2 slope quads + 2 end tris), no overhang
+```
+
+Far buildings emit the prism into `CityMesh.pitched[style]` and report
+`roof_used = ROOF_GABLE | ROOF_HIP` with `pitched_tris = 6`; flat forms keep
+the exact-ring cap; far walls stay in `upper` and the storefront band stays
+0 tris. At 60/140 radii: 774 far prisms = 4,644 tris; far tris +607 (+3.6 %).
+
+**Glass legibility constants (`materials.blood`, `textures.blood`).**
+`STYLE_GLASS` `glass_roughness` 0.10 → **0.08** (specular 0.95, env 0.85,
+metallic 0.50 unchanged; all other styles unchanged). The painted
+curtain-wall glazing gradient is scaled ×0.56 via `GLASS_BASE_SCALE = 0.56`
+in `glass_scheme(style, variant)` (variant 0 `[118,148,166]→[46,74,90]`
+becomes `[66,83,93]→[26,41,50]`; the legacy low-res painter uses the same
+default). The projected reflection reads at 2–4× the pane's own albedo.
+Consumers must **re-bake the glass wall album tile** (`glass_wall.png` for the
+default variant, and any other glass variant they bake; `wall_glass.png` /
+`hashes.tsv` changed; ORM, normals, lights, roofs unchanged) and update any
+pinned `materials.tsv` row (glass roughness 0.080).
 
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
@@ -831,7 +931,23 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   0.0000 for every style.
 - Extras are front-face (+Z) features; side and back walls are plain fitted
   walls (roofs/parapets/cornice wrap all four faces). Downpipes sit proud of
-  the corner at z = hd+0.18; gutters are wall-backed under the eave.
+  the corner at z = hd+0.18; gutters are wall-backed under the eave. Box
+  buildings still use OBB-local extras; polygon buildings (v0.7.0) use
+  ring-conformant offset bands / edge-anchored boxes / interior points, so
+  every extras vertex stays within 2.6 m of the footprint ring over the 995
+  real rings (max 2.28 m). Saw-tooth roof risers/side profiles use a 0.6 m
+  edge tolerance and glazing a 0.8 m tolerance to accommodate OBB-vs-ring
+  boundary differences (~0.3–0.4 m on real footprints); the glazing quads
+  offset 0.05 m outward of the riser.
+- `roof_check`/`meshbuf_roof_check` boundary tolerance scales with f32 ulp at
+  the coordinate magnitude (`max(1e-5, 4·ulp)`), so flat caps on buildings at
+  256–700 m from the origin pass the strict f32-mesh check; structural checks
+  (area, inside, crossings, shared-edge height, non-manifold) and the boundary
+  length criterion stay tight and unchanged.
+- Glass style constants changed in v0.7.0 (KI-43): `glass_roughness` 0.08 and
+  the painted glazing gradient is ×0.56 darker; consumers that baked glass
+  wall tile bytes must re-run their bake (`wall_glass.png` / all glass
+  variants) and refresh any pinned material tables.
 
 ## Non-goals
 
@@ -900,12 +1016,21 @@ tiers stay below).
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-97 tests in `tests/facade_tests.blood` (v0.6.0; 85 at v0.5.0 + 12 new; hash
-fixture split into two style-range tests). v0.6.0 additions: style/roof/family
+103 tests in `tests/facade_tests.blood` (v0.7.0; 97 at v0.6.0 + 6 new; hash
+fixture split into two style-range tests). v0.7.0 additions: boundary
+tolerance unit cases (10/300/700 m, 300 m shifted flat cap ok); saw-tooth
+teeth/rise table + ring-clipped roof on rectangle/L rings + glazing into
+`upper[STYLE_GLASS]`; ring-conformant extras primitives (offset ring, bands,
+nearest edge, edge box, interior point C-ring fallback, family builders and
+overhang ≤ 2.6 m); far-LOD prism form mapping/ridge/far flat cap/0 front
+tris; glass constants (roughness 0.08, scheme ×0.56, other styles unchanged);
+the 995 real-ring suite (0 extras > 2.6 m, max ≤ 2.3 m, `roof_check.ok`
+995/995, structural fields clean, extras 125,784 / total 174,263 tris).
+v0.6.0 additions: style/roof/family
 constants vs typology names; siding style (2 cladding families, distinct
 variants/normal/ORM/detail); metric UV fit + pinned detail_scale/density
 ratio 1.0; polygon flat roofs exact-ring + hole triangulation + checker;
-polygon roofs gable/hip overhangs closed/saw-tooth 36/mansard 10/fixture;
+polygon roofs gable/hip overhangs closed/ring-clipped saw-tooth 28/mansard 10/fixture;
 DF hip complex footprints + fallback + determinism/watertight; no mirrored
 lettering (`u_orientation_probe` all faces ok for 7 styles × 3 rings); day
 interior fixture (14 rows) + all probes ok; LOD bands 527-ring budgets +
@@ -1022,7 +1147,14 @@ louver lid in slate slot, chiller pipe); clean `NO. N` address plaque
 
 Fixture provenance: everything under `tests/fixtures/` is produced by running
 `blood run --release facade.main` (see `tests/fixtures/NOTES.md` for the file
-list, SHA-256 digests, memory and lit-window tables). `lit_stats.tsv` /
+list, SHA-256 digests, memory and lit-window tables) — **except**
+`tests/fixtures/rings_995.txt`, which is copied verbatim from the Wave 11
+spike 0b footprint extract (`~/.hermes/cache/scratch/wave11-spike-0b/out/
+footprints/rings.txt`, same file as wave12-spike-0F `out/footprints/
+rings.txt`, sha256 `bb754a8c…`): 995 real OSM footprints (527 chicago_res, 26
+chicago_ind, 239 golden, 203 loop, full 4-decimal metre coordinates kept,
+189,257 B) in the `site id levels height roof material n x z …` line format
+used by the 995-ring suite test. `lit_stats.tsv` /
 `storefront_stats.tsv` / `emissive_probes.tsv` / `orm_stats.tsv` /
 `orm_reflection.tsv` / `detail_normal.tsv` / `storefront_glass.tsv` /
 `mesh_cases.tsv` / `city_totals.tsv` / `materials.tsv` /
