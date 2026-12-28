@@ -148,6 +148,7 @@ pub fn sign_palette(style: u64) -> ([u8; 3], [u8; 3]) {
     else if style == STYLE_WAREHOUSE { ([196u8, 164u8, 52u8], [30u8, 30u8, 30u8]) }
     else if style == STYLE_CIVIC { ([206u8, 196u8, 174u8], [104u8, 86u8, 58u8]) }
     else if style == STYLE_RENDER { ([48u8, 72u8, 80u8], [234u8, 230u8, 216u8]) }
+    else if style == STYLE_SIDING { ([44u8, 62u8, 68u8], [236u8, 230u8, 218u8]) }
     else { ([46u8, 62u8, 48u8], [232u8, 226u8, 208u8]) }
 }
 

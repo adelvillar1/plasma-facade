@@ -1,0 +1,132 @@
+/// Siding style helpers (v0.6.0): residential cladding with two variants —
+/// variant even = horizontal lap siding (0.16 m boards), variant odd = gable
+/// clapboard / vertical board-and-batten (0.40 m boards, floor girt). Shared
+/// by the albedo, normal, ORM and detail-tile generators.
+namespace facade
+
+/// Siding variant family: 0 = horizontal lap, 1 = gable clapboard
+/// (board-and-batten vertical boards). Variants 0/2 -> lap, 1/3 -> clapboard.
+pub fn siding_variant(variant: u64) -> u64 {
+    variant % 2u64
+}
+
+/// Siding palette RGB (sRGB 0..255) for variant 0..3:
+/// 0 warm grey-beige, 1 pale blue-grey, 2 sage green, 3 cream.
+pub fn siding_palette(variant: u64, k: f64) -> [u8; 3] {
+    let p = variant % 4u64
+    if p == 1u64 { rgb_u8(150.0 * k, 162.0 * k, 166.0 * k) }
+    else if p == 2u64 { rgb_u8(140.0 * k, 152.0 * k, 132.0 * k) }
+    else if p == 3u64 { rgb_u8(186.0 * k, 176.0 * k, 156.0 * k) }
+    else { rgb_u8(168.0 * k, 160.0 * k, 146.0 * k) }
+}
+
+/// Periodic 1024² siding wall base albedo (no windows): horizontal lap
+/// boards (75 boards over 12 m = 0.16 m) or vertical board-and-batten
+/// (30 boards over 12 m = 0.40 m) with lap shadow lines, per-board tone and
+/// fine grain. Seamless over 1024 px both axes.
+pub fn siding_base_pixel(x: u64, y: u64, seed: u64, variant: u64) -> [u8; 3] {
+    let xm = x % TILE_W
+    let ym = y % TILE_H
+    let xf = xm.to_f64() / TILE_W.to_f64()
+    let yf = ym.to_f64() / TILE_H.to_f64()
+    let n = periodic_noise_xy(xf, yf, 32i64, 32i64, seed + 17u64)
+    let n2 = periodic_noise_xy(xf, yf, 128i64, 128i64, seed + 19u64)
+    let grain = (hash_unit(xm, ym, seed + 23u64) - 0.5) * 3.0
+    let macro = 0.975 + 0.05 * periodic_noise_xy(xf, yf, 8i64, 8i64, seed + 29u64)
+    if siding_variant(variant) == 0u64 {
+        // horizontal lap: board pitch 1024 / 75
+        let pitch = TILE_W.to_f64() / 75.0
+        let yy = ym.to_f64()
+        let roww = (yy / pitch).to_i64()
+        let ly = yy - roww.to_f64() * pitch
+        let row = ((roww % 75i64) + 75i64) % 75i64
+        let bh = hash_unit(row.to_u64(), 5u64, seed + 3u64)
+        // lap shadow line at the top of each board + gradual exposure light
+        let mut_shade: f64 = 1.0
+        if ly < 1.2 { mut_shade = 0.70 } else if ly < 2.4 { mut_shade = 0.86 } else { mut_shade = 0.93 + 0.10 * (ly / pitch) }
+        let tone = 0.93 + 0.13 * bh + (n - 0.5) * 0.05 + (n2 - 0.5) * 0.03
+        let col = siding_palette(variant, tone * mut_shade * macro)
+        [byte_from_unit(clamp((col[0].to_f64() + grain) / 255.0, 0.0, 1.0)),
+         byte_from_unit(clamp((col[1].to_f64() + grain) / 255.0, 0.0, 1.0)),
+         byte_from_unit(clamp((col[2].to_f64() + grain) / 255.0, 0.0, 1.0))]
+    } else {
+        // vertical board-and-batten: 30 boards over 12 m (0.40 m)
+        let pitch = TILE_W.to_f64() / 30.0
+        let xx = xm.to_f64()
+        let colf = (xx / pitch).to_i64()
+        let lx = xx - colf.to_f64() * pitch
+        let col = ((colf % 30i64) + 30i64) % 30i64
+        let bh = hash_unit(col.to_u64(), 7u64, seed + 5u64)
+        let mut_shade: f64 = 1.0
+        if lx < 2.0 { mut_shade = 1.0 } else if lx < 5.0 { mut_shade = 0.72 } else if lx < 7.0 { mut_shade = 0.86 } else { mut_shade = 0.96 + 0.06 * bh }
+        // horizontal girt line each floor (256 px)
+        let fy = y % 256u64
+        if fy < 3u64 { mut_shade *= 0.74 }
+        let tone = 0.94 + 0.12 * bh + (n - 0.5) * 0.04 + (n2 - 0.5) * 0.03
+        let colr = siding_palette(variant, tone * mut_shade * macro)
+        [byte_from_unit(clamp((colr[0].to_f64() + grain) / 255.0, 0.0, 1.0)),
+         byte_from_unit(clamp((colr[1].to_f64() + grain) / 255.0, 0.0, 1.0)),
+         byte_from_unit(clamp((colr[2].to_f64() + grain) / 255.0, 0.0, 1.0))]
+    }
+}
+
+/// Periodic wall-normal relief height for siding over the 512 px logical
+/// stage (or any scale): horizontal lap boards (64 laps / 512 px) or
+/// vertical battens (15 boards / 512 px). `variant` selects the family.
+pub fn siding_relief(x: f64, y: f64, seed: u64, variant: u64) -> f64 {
+    let n = periodic_noise_xy(x / 512.0, y / 512.0, 64i64, 64i64, seed + 11u64)
+    if siding_variant(variant) == 0u64 {
+        // sawtooth lap: each board climbs from 0 (top, shadowed) to 1 (bottom edge)
+        let pitch = 512.0 / 75.0
+        let yy = y - std.f64.floor(y / pitch) * pitch
+        let k = yy / pitch
+        // 1.3 px bevel at the bottom edge drop
+        let edge = if k > 0.93 { (1.0 - k) / 0.07 } else { 1.0 }
+        0.25 + 0.55 * k * edge + 0.05 * (n - 0.5)
+    } else {
+        let pitch = 512.0 / 30.0
+        let xx = x - std.f64.floor(x / pitch) * pitch
+        let mut_k: f64 = 0.5
+        if xx < 3.0 { mut_k = 0.95 } else if xx < 5.0 { mut_k = 0.30 } else { mut_k = 0.55 }
+        let fy = y - std.f64.floor(y / 128.0) * 128.0
+        if fy < 2.0 { mut_k -= 0.25 }
+        mut_k + 0.05 * (n - 0.5)
+    }
+}
+
+/// Siding ORM (AO, roughness) for wall pixel (x,y) in the 512² ORM layout.
+pub fn siding_orm(style: u64, x: f64, y: f64, seed: u64, variant: u64) -> (f64, f64) {
+    let _ = style
+    let n = periodic_noise_xy(x / 512.0, y / 512.0, 48i64, 48i64, seed + 31u64)
+    let mut_ao: f64 = 1.0
+    let mut_rough: f64 = 0.76
+    if siding_variant(variant) == 0u64 {
+        let pitch = 512.0 / 75.0
+        let ly = y - std.f64.floor(y / pitch) * pitch
+        if ly < 1.2 { mut_ao = 0.72 } else if ly < 2.4 { mut_ao = 0.86 } else { mut_ao = 0.96 + 0.04 * (ly / pitch) }
+        mut_rough = 0.74 + 0.06 * n
+    } else {
+        let pitch = 512.0 / 30.0
+        let lx = x - std.f64.floor(x / pitch) * pitch
+        if lx < 2.0 { mut_ao = 0.92 } else if lx < 5.0 { mut_ao = 0.70 } else { mut_ao = 0.94 }
+        let fy = y - std.f64.floor(y / 128.0) * 128.0
+        if fy < 2.0 { mut_ao = mut_ao * 0.82 }
+        mut_rough = 0.72 + 0.08 * n
+    }
+    (clamp(mut_ao, 0.60, 1.0), clamp(mut_rough, 0.62, 0.86))
+}
+
+/// Siding detail-tile height over the 1024² detail tile (2.4 m = 15 lap
+/// boards of 0.16 m; periodic in both axes). Returns a height in roughly
+/// [-0.2, 1.0] matching the other detail height fields.
+pub fn siding_detail_height(x: f64, y: f64, seed: u64) -> f64 {
+    let pitch = 1024.0 / 15.0
+    let yy = y - std.f64.floor(y / pitch) * pitch
+    let k = yy / pitch
+    let n = periodic_noise_xy(x / 1024.0, y / 1024.0, 64i64, 64i64, seed + 13u64)
+    let n2 = periodic_noise_xy(x / 1024.0, y / 1024.0, 192i64, 192i64, seed + 17u64)
+    // exposed board sloped toward the shadowed top; bottom lap edge drops
+    let edge = if k > 0.92 { (1.0 - k) / 0.08 } else { 1.0 }
+    let board = 0.20 + 0.66 * k * edge
+    board + 0.05 * (n - 0.5) + 0.03 * (n2 - 0.5)
+}

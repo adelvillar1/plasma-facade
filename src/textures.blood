@@ -40,6 +40,8 @@ pub fn glass_panes(style: u64) -> Panes {
         Panes { n: 4u64, r: [rect(28i64, 24i64, 62i64, 52i64), rect(66i64, 24i64, 100i64, 52i64), rect(28i64, 54i64, 62i64, 84i64), rect(66i64, 54i64, 100i64, 84i64)] }
     } else if style == STYLE_WAREHOUSE {
         Panes { n: 3u64, r: [rect(30i64, 32i64, 49i64, 68i64), rect(53i64, 32i64, 75i64, 68i64), rect(79i64, 32i64, 98i64, 68i64), rect_empty()] }
+    } else if style == STYLE_SIDING {
+        Panes { n: 4u64, r: [rect(36i64, 30i64, 62i64, 60i64), rect(66i64, 30i64, 92i64, 60i64), rect(36i64, 64i64, 62i64, 94i64), rect(66i64, 64i64, 92i64, 94i64)] }
     } else {
         Panes { n: 4u64, r: [rect(36i64, 30i64, 62i64, 60i64), rect(66i64, 30i64, 92i64, 60i64), rect(36i64, 64i64, 62i64, 94i64), rect(66i64, 64i64, 92i64, 94i64)] }
     }
@@ -455,6 +457,9 @@ pub fn wall_base_pixel_variant(style: u64, x: u64, y: u64, seed: u64, variant: u
     let xf = xm.to_f64() / TILE_W.to_f64()
     let yf = ym.to_f64() / TILE_H.to_f64()
     let pal = variant % 4u64
+    if style == STYLE_SIDING {
+        return siding_base_pixel(xm, ym, seed, variant)
+    }
     if style == STYLE_BRICK {
         // 160 courses of 6.4 px (~0.075 m at 3.0 m / 256 px) and 56 bricks
         // per row of 18.29 px (~0.21 m at 3.6 m / 256 px); running bond with a
@@ -1018,6 +1023,25 @@ priv fn draw_wall_cell(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64) ->
         if r == TILE_ROWS - 1u64 {
             blend_vgrad(mut t, cx + 2i64, cy + 116i64, cx + 126i64, cy + 127i64, [64u8, 58u8, 50u8], 0.04, 0.18)
         }
+    } else if style == STYLE_SIDING {
+        // house window: painted cream casing, 2x2 sash, sill, lap shadow
+        let fk = 0.94 + 0.10 * hash_unit(c + 5u64, r + 2u64, seed + 83u64)
+        fill_rect(mut t, cx + 30i64, cy + 24i64, cx + 98i64, cy + 102i64, rgb_u8(226.0 * fk, 220.0 * fk, 208.0 * fk))
+        fill_rect(mut t, cx + 30i64, cy + 24i64, cx + 98i64, cy + 26i64, rgb_u8(240.0 * fk, 234.0 * fk, 222.0 * fk))
+        fill_rect(mut t, cx + 30i64, cy + 24i64, cx + 32i64, cy + 102i64, rgb_u8(212.0 * fk, 206.0 * fk, 194.0 * fk))
+        fill_rect(mut t, cx + 96i64, cy + 26i64, cx + 98i64, cy + 102i64, rgb_u8(178.0 * fk, 172.0 * fk, 160.0 * fk))
+        fill_rect(mut t, cx + 34i64, cy + 28i64, cx + 94i64, cy + 98i64, [44u8, 52u8, 62u8])
+        draw_glazing(mut t, style, cx, cy, c, r, seed, [68.0, 88.0, 108.0], [32.0, 44.0, 58.0], ch3, 88i64, 12i64, 12.0)
+        fill_rect(mut t, cx + 62i64, cy + 30i64, cx + 66i64, cy + 96i64, rgb_u8(226.0 * fk, 220.0 * fk, 208.0 * fk))
+        fill_rect(mut t, cx + 36i64, cy + 61i64, cx + 94i64, cy + 65i64, rgb_u8(226.0 * fk, 220.0 * fk, 208.0 * fk))
+        // sill + underside drip shadow
+        fill_rect(mut t, cx + 26i64, cy + 100i64, cx + 102i64, cy + 107i64, rgb_u8(232.0 * fk, 226.0 * fk, 214.0 * fk))
+        fill_rect(mut t, cx + 26i64, cy + 106i64, cx + 102i64, cy + 107i64, rgb_u8(176.0 * fk, 170.0 * fk, 158.0 * fk))
+        blend_vgrad(mut t, cx + 28i64, cy + 107i64, cx + 100i64, cy + 114i64, [70u8, 64u8, 56u8], 0.28, 0.02)
+        rain_streaks(mut t, cx, cy, cseed, 26i64, 40i64, 27i64, 30i64, 3u64, 3i64, 0.26, [92u8, 86u8, 74u8])
+        if r == TILE_ROWS - 1u64 {
+            blend_vgrad(mut t, cx + 2i64, cy + 112i64, cx + 126i64, cy + 125i64, [74u8, 70u8, 62u8], 0.04, 0.16)
+        }
     } else {
         // civic: pilasters at cell edges with reeds/joints + shadows, heavy
         // entablature + keystone, jambs, window, sill and weather streaks
@@ -1163,6 +1187,8 @@ priv fn hi_trim(style: u64, variant: u64, k: f64) -> [u8; 3] {
         rgb_u8(206.0 * k, 198.0 * k, 182.0 * k)
     } else if style == STYLE_WAREHOUSE {
         rgb_u8(120.0 * k, 126.0 * k, 132.0 * k)
+    } else if style == STYLE_SIDING {
+        rgb_u8(228.0 * k, 222.0 * k, 210.0 * k)
     } else {
         if variant == 1u64 { rgb_u8(190.0 * k, 180.0 * k, 160.0 * k) }
         else if variant == 2u64 { rgb_u8(200.0 * k, 198.0 * k, 190.0 * k) }
@@ -1658,6 +1684,41 @@ priv fn draw_wall_cell_hi(mut t: TexRgba, style: u64, c: u64, r: u64, seed: u64,
             fill_rect(mut t, bx + 2i64, cy + 16i64, bx + 12i64, cy + 18i64, rgb_u8(46.0, 48.0, 50.0))
             bolt_i += 1u64
         }
+    } else if style == STYLE_SIDING {
+        // crisp window casing (1024 cell coordinates: 2x of the 128 cell)
+        let fk = 0.94 + 0.10 * hash_unit(c + 5u64, r + 2u64, seed + 83u64)
+        fill_rect(mut t, cx + 60i64, cy + 48i64, cx + 196i64, cy + 204i64, rgb_u8(232.0 * fk, 226.0 * fk, 214.0 * fk))
+        fill_rect(mut t, cx + 60i64, cy + 48i64, cx + 196i64, cy + 54i64, rgb_u8(244.0 * fk, 238.0 * fk, 226.0 * fk))
+        fill_rect(mut t, cx + 60i64, cy + 48i64, cx + 66i64, cy + 204i64, rgb_u8(214.0 * fk, 208.0 * fk, 196.0 * fk))
+        fill_rect(mut t, cx + 190i64, cy + 54i64, cx + 196i64, cy + 204i64, rgb_u8(178.0 * fk, 172.0 * fk, 160.0 * fk))
+        fill_rect(mut t, cx + 68i64, cy + 56i64, cx + 188i64, cy + 196i64, [40u8, 48u8, 58u8])
+        let panes = glass_panes(style)
+        let pi = 0u64
+        while pi < panes.n {
+            let g = panes.r[pi]
+            let gx0 = cx + g.x0 * 2i64
+            let gy0 = cy + g.y0 * 2i64
+            let gx1 = cx + g.x1 * 2i64
+            let gy1 = cy + g.y1 * 2i64
+            fill_glass_v(mut t, gx0, gy0, gx1, gy1, rgb_u8(72.0, 92.0, 112.0), rgb_u8(34.0, 46.0, 60.0))
+            let mode = hash_unit(c + 9u64, r + 21u64, seed + 421u64)
+            hi_interior(mut t, gx0, gy0, gx1, gy1, mode, seed, c, r)
+            mul_rect(mut t, gx0, gy0, gx1, gy0 + 3i64, 0.46)
+            mul_rect(mut t, gx0, gy0, gx0 + 3i64, gy1, 0.58)
+            pi += 1u64
+        }
+        // sash muntins + meeting rail
+        fill_rect(mut t, cx + 124i64, cy + 56i64, cx + 132i64, cy + 196i64, rgb_u8(232.0 * fk, 226.0 * fk, 214.0 * fk))
+        fill_rect(mut t, cx + 124i64, cy + 56i64, cx + 127i64, cy + 196i64, rgb_u8(244.0 * fk, 238.0 * fk, 226.0 * fk))
+        fill_rect(mut t, cx + 126i64, cy + 130i64, cx + 183i64, cy + 137i64, rgb_u8(232.0 * fk, 226.0 * fk, 214.0 * fk))
+        // sill (2x) + drip shadow
+        fill_rect(mut t, cx + 52i64, cy + 200i64, cx + 204i64, cy + 214i64, rgb_u8(238.0 * fk, 232.0 * fk, 220.0 * fk))
+        fill_rect(mut t, cx + 52i64, cy + 212i64, cx + 204i64, cy + 214i64, rgb_u8(176.0 * fk, 170.0 * fk, 158.0 * fk))
+        blend_vgrad(mut t, cx + 56i64, cy + 214i64, cx + 200i64, cy + 230i64, [70u8, 64u8, 56u8], 0.26, 0.02)
+        rain_streaks(mut t, cx, cy, cseed, 52i64, 80i64, 54i64, 60i64, 4u64, 4i64, 0.24, [92u8, 86u8, 74u8])
+        if r == TILE_ROWS - 1u64 {
+            blend_vgrad(mut t, cx + 4i64, cy + 224i64, cx + 252i64, cy + 252i64, [74u8, 70u8, 62u8], 0.04, 0.16)
+        }
     } else {
         // civic: stone surround with pilasters, entablature + keystone, jambs,
         // frame + stone muntins, sill, quoins and weather streaks
@@ -1831,6 +1892,29 @@ pub fn facade_wall_texture(style: u64, variant: u64) -> TexRgba {
 }
 
 /// Full wall albedo builder with explicit wear level.
+/// One 128 px wall-albedo cell (cell 0,0) drawn over its base — the same
+/// artwork as the 1024² wall texture's logical stage, cheap for probes.
+pub fn wall_cell_stage_probe(style: u64, variant: u64) -> TexRgba {
+    let seed = 1000u64 + style * 97u64 + variant * 13u64
+    let t = tex_new(128u64, 128u64)
+    let y = 0u64
+    while y < 128u64 {
+        let x = 0u64
+        while x < 128u64 {
+            let c = wall_base_pixel_variant(style, x * 2u64, y * 2u64, seed, variant)
+            let at = (y * 128u64 + x) * 4u64
+            t.rgba[at] = c[0]
+            t.rgba[at + 1u64] = c[1]
+            t.rgba[at + 2u64] = c[2]
+            t.rgba[at + 3u64] = 255u8
+            x += 1u64
+        }
+        y += 1u64
+    }
+    draw_wall_cell(mut t, style, 0u64, 0u64, seed)
+    t
+}
+
 pub fn facade_wall_texture_wear(style: u64, variant: u64, wear: u64) -> TexRgba {
     let seed = 1000u64 + style * 97u64 + variant * 13u64
     // 1. logical 512 stage with the legacy cell artwork for continuity
@@ -2258,8 +2342,8 @@ priv fn draw_lit_frame_cuts(mut t: TexRgba, style: u64, variant: u64, cx: i64, c
             fill_rect(mut t, cx + 32i64, cy + 43i64, cx + 96i64, cy + 45i64, z)
             fill_rect(mut t, cx + 32i64, cy + 76i64, cx + 96i64, cy + 78i64, z)
         }
-    } else if style == STYLE_RENDER {
-        // render sashes: pane0 36..62 x 30..60 / 64..94, pane1 66..92;
+    } else if style == STYLE_RENDER || style == STYLE_SIDING {
+        // render/siding sashes: pane0 36..62 x 30..60 / 64..94, pane1 66..92;
         // cuts kept off the pane-centre sample column (x 49 / 79)
         if pat == 1u64 {
             fill_rect(mut t, cx + 43i64, cy + 30i64, cx + 46i64, cy + 94i64, z)
@@ -2548,6 +2632,7 @@ pub fn facade_wall_lights(style: u64, variant: u64) -> TexRgba {
         else if style == STYLE_GRID { 1.04 }
         else if style == STYLE_BRICK { 0.95 }
         else if style == STYLE_RENDER { 0.84 }
+        else if style == STYLE_SIDING { 0.95 }
         else if style == STYLE_WAREHOUSE { 0.95 }
         else { 0.90 }
     let room_seq = 0u64
@@ -2593,7 +2678,7 @@ pub fn facade_wall_lights(style: u64, variant: u64) -> TexRgba {
             let ord = base_rooms + room_seq
             let phase = if style == 0u64 { 7u64 } else if style == 1u64 { 3u64 }
                 else if style == 2u64 { 8u64 } else if style == 3u64 { 2u64 }
-                else if style == 4u64 { 7u64 } else { 2u64 }
+                else if style == 4u64 { 7u64 } else if style == STYLE_SIDING { 7u64 } else { 2u64 }
             let gk = (ord + phase) % 10u64
             let kind = if gk == 2u64 || gk == 5u64 || gk == 8u64 { 2u64 }
                 else if gk == 4u64 || gk == 9u64 { 1u64 }

@@ -936,10 +936,67 @@ priv fn add_downpipe(mut cm: CityMesh, xf: Xf, x: f64, hd: f64, h: f64) -> () {
 
 // ---------------------------------------------------------------- add_building
 
+/// Box-building LOD shortcut (v0.6.0): mid = walls + roof (pitched when the
+/// style/pitched flag asks, else flat) without extras; far = plain box walls
+/// + flat cap (no pitched roof, no gable ends, no extras). Keeps the legacy
+/// `add_building` path unchanged at `LOD_NEAR`.
+priv fn add_building_banded(mut cm: CityMesh, spec: BuildingSpec, lod: u64) -> BuildingStats {
+    let sp = style_spec_variant(spec.style, spec.variant)
+    let xf = xf_new(spec.x, 0.0, spec.z, spec.yaw, 1.0)
+    let hw = fmax(spec.w, 1.0) * 0.5
+    let hd = fmax(spec.d, 1.0) * 0.5
+    let h = fmax(spec.h, 2.0)
+    let style = spec.style
+    let w0 = cm.wall_tris
+    let r0 = cm.roof_tris
+    let p0 = cm.pitched_tris
+    let g0 = cm.gable_tris
+    add_wall_face(mut cm, xf, -hw, hd, 1.0, 0.0, 0.0, 1.0, spec.w, h, style, spec.variant)
+    add_wall_face(mut cm, xf, hw, -hd, -1.0, 0.0, 0.0, -1.0, spec.w, h, style, spec.variant)
+    add_wall_face(mut cm, xf, hw, hd, 0.0, -1.0, 1.0, 0.0, spec.d, h, style, spec.variant)
+    add_wall_face(mut cm, xf, -hw, -hd, 0.0, 1.0, -1.0, 0.0, spec.d, h, style, spec.variant)
+    let want_pitched = lod == LOD_MID && spec.pitched && sp.pitched
+    if want_pitched {
+        let gable_slot = if style == STYLE_BRICK { SLOT_BRICK_DARK } else if style == STYLE_CIVIC { SLOT_CREAM } else { SLOT_TRIM }
+        let _ = add_pitched_roof(mut cm, xf, hw, hd, h, style, sp.roof_extra, gable_slot, false)
+    } else {
+        let uv0: [f32; 2] = [0.0f32, 0.0f32]
+        let uv1: [f32; 2] = [(spec.w / 8.0).to_f32(), (spec.d / 8.0).to_f32()]
+        cm.roofs[style].quad(
+            xf.pt(-hw, h, hd), xf.pt(hw, h, hd), xf.pt(hw, h, -hd), xf.pt(-hw, h, -hd),
+            xf.dir(0.0, 1.0, 0.0), uv0, [uv1[0], 0.0f32], uv1, [0.0f32, uv1[1]]
+        )
+        cm.roof_tris += 2u64
+    }
+    cm.n_buildings += 1u64
+    let fit = wall_fit(spec.w, h, sp)
+    let wt = cm.wall_tris - w0
+    let rt = cm.roof_tris - r0
+    let pt = cm.pitched_tris - p0
+    let gt = cm.gable_tris - g0
+    BuildingStats {
+        wall_tris: wt
+        roof_tris: rt
+        pitched_tris: pt
+        gable_tris: gt
+        extra_tris: 0u64
+        total_tris: wt + rt + pt + gt
+        bays: fit.bays
+        floors: fit.floors
+        balconies: 0u64
+        roof_units: 0u64
+        dormers: 0u64
+    }
+}
+
 /// Adds one building into the batched `CityMesh`: four fitted wall faces
 /// (upper + storefront), flat or pitched roof, and style-gated extras.
 /// Deterministic for a given `BuildingSpec` (seeded extras use `spec.seed`).
 pub fn add_building(mut cm: CityMesh, spec: BuildingSpec) -> BuildingStats {
+    let lod = spec.lod % LOD_BAND_COUNT
+    if lod != LOD_NEAR {
+        return add_building_banded(mut cm, spec, lod)
+    }
     let sp = style_spec_variant(spec.style, spec.variant)
     let xf = xf_new(spec.x, 0.0, spec.z, spec.yaw, 1.0)
     let hw = fmax(spec.w, 1.0) * 0.5

@@ -142,7 +142,11 @@ priv fn wall_relief(style: u64, x: f64, y: f64, seed: u64) -> f64 {
     else if style == STYLE_GLASS { glass_relief(x, y, seed) }
     else if style == STYLE_GRID { grid_relief(x, y, seed) }
     else if style == STYLE_WAREHOUSE { warehouse_relief(x, y, seed) }
-    else { civic_relief(x, y, seed) }
+    else if style == STYLE_CIVIC { civic_relief(x, y, seed) }
+    else {
+        let variant = ((seed - 8100u64 - style * 59u64) / 11u64) % 4u64
+        siding_relief(x, y, seed, variant)
+    }
 }
 
 /// Complete periodic height field at tile coordinates `(x, y)` in 512-grid

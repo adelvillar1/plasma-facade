@@ -24,6 +24,9 @@ pub struct StyleMaterial {
     pub storefront_roughness: f64
     pub storefront_env: f64
     pub roof_roughness: f64
+    /// Day-interior layering: emissive tiles are multiplied by this scale in
+    /// daylight (dim windows by day; 1.0 at night). v0.6.0.
+    pub day_lights_scale: f64
 }
 
 /// Material parameters for `style` (0..STYLE_COUNT; unknown ids fall back to
@@ -45,6 +48,7 @@ pub fn style_material(style: u64) -> StyleMaterial {
             storefront_roughness: 0.12
             storefront_env: 0.86
             roof_roughness: 0.90
+            day_lights_scale: 0.14
         }
     } else if style == STYLE_RENDER {
         StyleMaterial {
@@ -58,6 +62,7 @@ pub fn style_material(style: u64) -> StyleMaterial {
             storefront_roughness: 0.12
             storefront_env: 0.86
             roof_roughness: 0.88
+            day_lights_scale: 0.14
         }
     } else if style == STYLE_GLASS {
         StyleMaterial {
@@ -71,6 +76,7 @@ pub fn style_material(style: u64) -> StyleMaterial {
             storefront_roughness: 0.10
             storefront_env: 0.90
             roof_roughness: 0.80
+            day_lights_scale: 0.14
         }
     } else if style == STYLE_GRID {
         StyleMaterial {
@@ -84,6 +90,7 @@ pub fn style_material(style: u64) -> StyleMaterial {
             storefront_roughness: 0.12
             storefront_env: 0.86
             roof_roughness: 0.86
+            day_lights_scale: 0.14
         }
     } else if style == STYLE_WAREHOUSE {
         StyleMaterial {
@@ -97,6 +104,21 @@ pub fn style_material(style: u64) -> StyleMaterial {
             storefront_roughness: 0.14
             storefront_env: 0.80
             roof_roughness: 0.80
+            day_lights_scale: 0.14
+        }
+    } else if style == STYLE_SIDING {
+        StyleMaterial {
+            masonry_roughness: 0.84
+            masonry_specular: 0.05
+            masonry_env: 0.02
+            glass_roughness: 0.12
+            glass_specular: 0.88
+            glass_env: 0.78
+            glass_metallic: 0.36
+            storefront_roughness: 0.12
+            storefront_env: 0.84
+            roof_roughness: 0.89
+            day_lights_scale: 0.14
         }
     } else {
         StyleMaterial {
@@ -110,6 +132,7 @@ pub fn style_material(style: u64) -> StyleMaterial {
             storefront_roughness: 0.12
             storefront_env: 0.85
             roof_roughness: 0.85
+            day_lights_scale: 0.14
         }
     }
 }

@@ -23,7 +23,7 @@
 namespace facade
 
 /// Library version string.
-pub fn version() -> str { "0.5.0" }
+pub fn version() -> str { "0.6.0" }
 
 // ---------------------------------------------------------------- texture set
 
@@ -92,7 +92,8 @@ pub struct TexSet {
     pub sizes: TexSizes
 }
 
-/// Bytes of the per-style world-UV detail-normal tile (v0.5.0, 512²).
+/// Bytes of the per-style world-UV detail tile (v0.6.0, 1024² normal + height
+/// alpha, 4 MiB).
 pub fn detail_bytes() -> u64 {
     DETAIL_W * DETAIL_H * 4u64
 }
@@ -114,13 +115,13 @@ pub fn texset_bytes_per_style() -> u64 {
 }
 
 /// Bytes of RGBA8 texture memory one style needs including its per-style
-/// detail-normal tile (v0.5.0: `texset_bytes_per_style() + detail_bytes()` =
-/// 10,092,544 B = 9.625 MiB).
+/// 1024² detail tile (v0.6.0: `texset_bytes_per_style() + detail_bytes()` =
+/// 13,238,272 B = 12.625 MiB).
 pub fn texture_bytes_per_style() -> u64 {
     texset_bytes_per_style() + detail_bytes()
 }
 
-/// Bytes of RGBA8 texture memory for all six styles at one variant each.
+/// Bytes of RGBA8 texture memory for all seven styles at one variant each.
 pub fn texture_bytes_all_styles() -> u64 {
     texture_bytes_per_style() * STYLE_COUNT
 }

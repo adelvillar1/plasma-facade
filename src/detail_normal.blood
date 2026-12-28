@@ -1,48 +1,47 @@
-/// World-UV brick detail-normal tile for `facade` (v0.5.0, KI-27 fix):
-/// a 512² tangent-space normal map tiling a 2.4 m square of real-scale
-/// masonry relief (~213 px/m) for gpu3d v0.13 `MeshOpts.detail_texture`
-/// (slot 9, `detail_world_uv = true`, `detail_scale = 1 / 2.4`). The 1024²
-/// wall tile covers 4 bays x 4 floors (~12 m) so its own 512² normal map is
-/// density-limited at closeups (KI-27: 5 m raking-light fidelity RMSE 34.38);
-/// this 2.4 m detail tile repeats the same real brick relief at 213 px/m
-/// (spike 0a fidelity RMSE 13.18) for a subtle world-space detail overlay.
+/// World-UV detail tiles for `facade` v0.6.0: 1024² linear RGBA8 tiles
+/// tiling a 2.4 m square (~426.7 px/m) for all seven styles (brick, render,
+/// glass, grid, warehouse, civic, siding). RGB is the tangent-space normal
+/// (`0.5n + 0.5`); **alpha carries the height field** (0 = deepest joint /
+/// mortar, 255 = brick / board face) for gpu3d v0.14 `detail_parallax`
+/// (slot-9 alpha height, 8 steps recommended) and as the second detail-layer
+/// mask. Upload linear (`srgb = false`).
 ///
-/// Brick: 12 bricks (0.20 m module) x 36 courses (0.0667 m module) over
-/// 2.4 m, half-brick running bond, 2 px mortar joints, beveled/chipped brick
-/// faces, per-brick height variation, fine grain. Other styles: render
-/// trowel relief, warehouse fine corrugated ribs (0.20 m pitch), grid
-/// concrete pores, civic ashlar (0.6 m x 0.8 m); glass is flat.
+/// Brick: 12 bricks (0.20 m) x 36 courses (0.0667 m) over 2.4 m, half-brick
+/// running bond, 2.5 px mortar joints, beveled/chipped faces, per-brick
+/// height variation, grain. Render: trowel relief. Glass: flat curtain-wall
+/// panel with faint joint seams. Grid: precast concrete pores + sealant
+/// joints. Warehouse: corrugated ribs (0.20 m pitch) + lap seam. Civic:
+/// ashlar 4 courses x 3 blocks. Siding: 15 horizontal lap boards (0.16 m)
+/// with sawtooth exposure and lap-edge drop.
 ///
-/// Encoding matches gpu3d material-v3 derivative TBN on a front-facing +Z
-/// quad with v-down UVs: `n = normalize(-dh/dx * gain, -dh/dy * gain, 1)`,
-/// RGB `0.5n + 0.5`, alpha 255, linear (upload with `srgb = false`).
+/// Encoding matches gpu3d material-v3/v14 derivative TBN on a front-facing +Z
+/// quad with v-down UVs: `n = normalize(-dh/dx * gain, -dh/dy * gain, 1)`.
 namespace facade
 
-/// Detail-normal tile dimensions and physical tiling.
-pub const DETAIL_W: u64 = 512
-pub const DETAIL_H: u64 = 512
+/// Detail-tile dimensions and physical tiling.
+pub const DETAIL_W: u64 = 1024
+pub const DETAIL_H: u64 = 1024
 pub const DETAIL_TILE_M: f64 = 2.4
-pub const DETAIL_PX_PER_M: f64 = 512.0 / 2.4
+pub const DETAIL_PX_PER_M: f64 = 1024.0 / 2.4
 
 priv fn det_wrap(v: f64) -> f64 {
-    let r = v - std.f64.floor(v / 512.0) * 512.0
-    if r < 0.0 { r + 512.0 } else { r }
+    let r = v - std.f64.floor(v / 1024.0) * 1024.0
+    if r < 0.0 { r + 1024.0 } else { r }
 }
 
 priv fn det_frac(v: f64) -> f64 {
     v - std.f64.floor(v)
 }
 
-/// Brick relief height over the 2.4 m tile (x, y in 0..512 px). Periodic by
-/// construction: 12 brick modules across, 36 courses down (even -> the
-/// half-brick stagger wraps).
+/// Brick relief height over the 2.4 m tile (x, y in 0..1024 px), periodic:
+/// 12 brick modules across, 36 courses down (half-brick bond wraps).
 priv fn det_brick(x: f64, y: f64, seed: u64) -> f64 {
     let bx = 12.0
     let by = 36.0
-    let bw = 512.0 / bx
-    let bh = 512.0 / by
-    let u = (x / 512.0 * bx) + 0.5
-    let v = (y / 512.0 * by) + 0.5
+    let bw = 1024.0 / bx
+    let bh = 1024.0 / by
+    let u = (x / 1024.0 * bx) + 0.5
+    let v = (y / 1024.0 * by) + 0.5
     let row = std.f64.floor(v)
     let row_i = row.to_i64()
     let odd = (row_i % 2i64) != 0i64
@@ -53,72 +52,87 @@ priv fn det_brick(x: f64, y: f64, seed: u64) -> f64 {
     let du = fmin(fu, 1.0 - fu) * bw
     let dv = fmin(fv, 1.0 - fv) * bh
     let d = fmin(du, dv)
-    let face = smoothstep(0.0, 1.25, d)
+    let face = smoothstep(0.0, 2.6, d)
     let row_m = ((row_i % 36i64) + 36i64) % 36i64
     let col_m = ((col.to_i64() % 12i64) + 12i64) % 12i64
     let bhv = hash_unit(row_m.to_u64(), col_m.to_u64(), seed + 3u64)
     let bhv2 = hash_unit(row_m.to_u64(), col_m.to_u64(), seed + 27u64)
     let grain = hash_unit(x.to_i64().to_u64(), y.to_i64().to_u64(), seed + 9u64)
-    let fine = periodic_noise_xy(x / 512.0, y / 512.0, 64i64, 64i64, seed + 13u64)
+    let fine = periodic_noise_xy(x / 1024.0, y / 1024.0, 64i64, 64i64, seed + 13u64)
     // irregular chipped corners / spalled patches (cut into the face)
     let mut_face_k = 1.0
-    if bhv2 > 0.72 && d < 4.0 {
-        mut_face_k = mixf(0.30, 1.0, smoothstep(0.6, 4.0, d))
+    if bhv2 > 0.70 && d < 8.5 {
+        mut_face_k = mixf(0.28, 1.0, smoothstep(1.0, 8.5, d))
     }
-    if bhv2 < 0.16 && d < 3.0 {
-        mut_face_k = mixf(0.55, 1.0, smoothstep(0.5, 3.0, d))
+    if bhv2 < 0.17 && d < 6.5 {
+        mut_face_k = mixf(0.55, 1.0, smoothstep(1.0, 6.5, d))
     }
-    // face height: base + per-brick offset + gentle crown + grain
-    let crown = 0.03 * smoothstep(0.0, 4.0, d)
-    let face_h = (0.66 + 0.50 * bhv + crown + 0.035 * (grain - 0.5) + 0.05 * (fine - 0.5)) * mut_face_k
-    let mortar_h = -0.30 + 0.08 * (fine - 0.5)
+    // small spall hole on some bricks
+    if bhv > 0.86 && d > 5.0 {
+        let hx = (x / 90.0) - std.f64.floor(x / 90.0)
+        if hx < 0.12 { mut_face_k *= 0.72 }
+    }
+    let crown = 0.05 * smoothstep(0.0, 8.0, d)
+    let face_h = (0.62 + 0.52 * bhv + crown + 0.06 * (grain - 0.5) + 0.08 * (fine - 0.5)) * mut_face_k
+    let mortar_h = -0.34 + 0.10 * (fine - 0.5)
     mixf(mortar_h, face_h, face)
 }
 
 /// Render trowel relief.
 priv fn det_render(x: f64, y: f64, seed: u64) -> f64 {
-    let xf = x / 512.0
-    let yf = y / 512.0
+    let xf = x / 1024.0
+    let yf = y / 1024.0
     let n1 = periodic_noise_xy(xf, yf, 16i64, 16i64, seed + 5u64)
     let n2 = periodic_noise_xy(xf, yf, 64i64, 64i64, seed + 7u64)
-    let n3 = periodic_noise_xy(xf, yf, 160i64, 160i64, seed + 11u64)
-    0.5 + 0.30 * (n1 - 0.5) + 0.14 * (n2 - 0.5) + 0.05 * (n3 - 0.5)
+    let n3 = periodic_noise_xy(xf, yf, 192i64, 192i64, seed + 11u64)
+    0.5 + 0.34 * (n1 - 0.5) + 0.16 * (n2 - 0.5) + 0.08 * (n3 - 0.5)
+}
+
+/// Glass curtain-wall detail: flat panes with a thin panel joint every
+/// 512 px (1.2 m) — almost neutral relief (gain is low in the tile).
+priv fn det_glass(x: f64, y: f64, seed: u64) -> f64 {
+    let n = periodic_noise_xy(x / 1024.0, y / 1024.0, 48i64, 48i64, seed + 5u64)
+    let jx = std.f64.abs(det_frac(x / 512.0) - 0.0) * 512.0
+    let jy = std.f64.abs(det_frac(y / 512.0) - 0.0) * 512.0
+    let j = fmin(jx, jy)
+    let joint = smoothstep(0.0, 3.0, j)
+    0.5 - 0.35 * (1.0 - joint) + 0.04 * (n - 0.5)
 }
 
 /// Warehouse fine corrugated ribs: 12 ribs over 2.4 m (0.20 m pitch) plus
 /// a panel seam and fine grain.
 priv fn det_warehouse(x: f64, y: f64, seed: u64) -> f64 {
-    let rx = det_frac(x / 512.0 * 12.0)
+    let rx = det_frac(x / 1024.0 * 12.0)
     let rib = 0.5 + 0.5 * std.f64.cos((rx - 0.5) * TAU)
-    let lap = if y < 3.0 || y > 509.0 { -0.25 } else { 0.0 }
-    let xf = x / 512.0
-    let yf = y / 512.0
+    let lap = if y < 6.0 || y > 1018.0 { -0.25 } else { 0.0 }
+    let xf = x / 1024.0
+    let yf = y / 1024.0
     let n = periodic_noise_xy(xf, yf, 96i64, 32i64, seed + 13u64)
     0.25 + 0.55 * rib + lap + 0.06 * (n - 0.5)
 }
 
-/// Grid precast concrete: pores + fine grain + faint sealant joint on the
-/// tile boundary (wraps).
+/// Grid precast concrete: pores + fine grain + interior sealant joints every
+/// 256 px (never on the tile boundary so wrapped normals stay continuous).
 priv fn det_grid(x: f64, y: f64, seed: u64) -> f64 {
-    let xf = x / 512.0
-    let yf = y / 512.0
+    let xf = x / 1024.0
+    let yf = y / 1024.0
     let n1 = periodic_noise_xy(xf, yf, 48i64, 48i64, seed + 5u64)
     let n2 = periodic_noise_xy(xf, yf, 128i64, 128i64, seed + 9u64)
-    // interior sealant joints every 256 px (never on the tile boundary so
-    // the wrapped normals stay continuous across the seam)
     let jx = std.f64.abs(x - 128.0)
-    let jy = std.f64.abs(y - 128.0)
+    let jy = std.f64.abs(y - 256.0)
     let jx2 = std.f64.abs(x - 384.0)
-    let jy2 = std.f64.abs(y - 384.0)
-    let dj = fmin(fmin(jx, jx2), fmin(jy, jy2))
-    let joint = smoothstep(0.0, 4.0, dj)
+    let jx3 = std.f64.abs(x - 640.0)
+    let jy2 = std.f64.abs(y - 768.0)
+    let jx4 = std.f64.abs(x - 896.0)
+    let dj = fmin(fmin(fmin(jx, jx2), fmin(jx3, jx4)), fmin(jy, jy2))
+    let joint = smoothstep(0.0, 5.0, dj)
     0.55 + (0.12 * (n1 - 0.5) + 0.06 * (n2 - 0.5)) * (0.3 + 0.7 * joint) - 0.42 * (1.0 - joint)
 }
 
 /// Civic ashlar: 4 courses (0.6 m) x 3 blocks (0.8 m) over 2.4 m.
 priv fn det_civic(x: f64, y: f64, seed: u64) -> f64 {
-    let by = 512.0 / 4.0
-    let bx = 512.0 / 3.0
+    let by = 1024.0 / 4.0
+    let bx = 1024.0 / 3.0
     let row = std.f64.floor(y / by + 0.5)
     let row_i = row.to_i64()
     let odd = (row_i % 2i64) != 0i64
@@ -129,11 +143,11 @@ priv fn det_civic(x: f64, y: f64, seed: u64) -> f64 {
     let du = fmin(lx, bx - lx)
     let dv = fmin(ly, by - ly)
     let d = fmin(du, dv)
-    let face = smoothstep(0.0, 2.6, d)
+    let face = smoothstep(0.0, 5.0, d)
     let row_m = ((row_i % 4i64) + 4i64) % 4i64
     let col_m = ((col.to_i64() % 3i64) + 3i64) % 3i64
     let bh = hash_unit(row_m.to_u64(), col_m.to_u64(), seed + 7u64)
-    let n = periodic_noise_xy(x / 512.0, y / 512.0, 64i64, 64i64, seed + 11u64)
+    let n = periodic_noise_xy(x / 1024.0, y / 1024.0, 64i64, 64i64, seed + 11u64)
     let face_h = 0.78 + 0.18 * bh + 0.14 * (n - 0.5)
     mixf(-0.28 + 0.05 * (n - 0.5), face_h, face)
 }
@@ -145,47 +159,79 @@ priv fn detail_height(style: u64, x: f64, y: f64) -> f64 {
     else if style == STYLE_WAREHOUSE { det_warehouse(x, y, seed) }
     else if style == STYLE_GRID { det_grid(x, y, seed) }
     else if style == STYLE_CIVIC { det_civic(x, y, seed) }
-    else { 0.0 }
+    else if style == STYLE_GLASS { det_glass(x, y, seed) }
+    else { siding_detail_height(x, y, seed) }
 }
 
-/// 512² detail-normal tile for `style` (linear RGBA8 `0.5n+0.5`, alpha 255).
-/// Tiles a 2.4 m square (~213 px/m); subtle amplitude intended for gpu3d
-/// `detail_texture` with `detail_world_uv = true`, `detail_scale = 1/2.4`
-/// and app-side `normal_strength` 0.8–1.0. Glass returns flat normals.
+/// Height range [lo, hi] per style used to encode alpha = (h - lo)/(hi - lo).
+priv fn detail_alpha(style: u64, h: f64) -> u8 {
+    let lo: f64 = if style == STYLE_BRICK { -0.40 }
+        else if style == STYLE_RENDER { 0.10 }
+        else if style == STYLE_GLASS { 0.05 }
+        else if style == STYLE_GRID { -0.60 }
+        else if style == STYLE_WAREHOUSE { -0.40 }
+        else if style == STYLE_CIVIC { -0.40 }
+        else { -0.25 }
+    let hi: f64 = if style == STYLE_BRICK { 1.30 }
+        else if style == STYLE_RENDER { 0.90 }
+        else if style == STYLE_GLASS { 0.60 }
+        else if style == STYLE_GRID { 1.10 }
+        else if style == STYLE_WAREHOUSE { 1.10 }
+        else if style == STYLE_CIVIC { 1.10 }
+        else { 1.05 }
+    byte_from_unit(clamp01((h - lo) / (hi - lo)))
+}
+
+/// 1024² detail tile for `style`: RGB = tangent-space normal (`0.5n+0.5`,
+/// linear), **alpha = height field** (0 low/joint .. 255 high/face) for
+/// gpu3d v0.14 parallax. Tiles a 2.4 m square (~426.7 px/m).
 pub fn detail_normal_texture(style: u64) -> TexRgba {
     let t = tex_new(DETAIL_W, DETAIL_H)
-    let gain: f64 = if style == STYLE_BRICK { 2.2 }
-        else if style == STYLE_RENDER { 2.4 }
-        else if style == STYLE_WAREHOUSE { 2.0 }
-        else if style == STYLE_GRID { 1.8 }
-        else if style == STYLE_CIVIC { 2.0 }
-        else { 0.0 }
+    let gain: f64 = if style == STYLE_BRICK { 4.4 }
+        else if style == STYLE_RENDER { 4.6 }
+        else if style == STYLE_WAREHOUSE { 4.0 }
+        else if style == STYLE_GRID { 3.6 }
+        else if style == STYLE_CIVIC { 4.0 }
+        else if style == STYLE_SIDING { 4.0 }
+        else { 0.9 }
+    // height grid first (one call per pixel), then central differences with
+    // periodic wrap from the grid — 5x fewer height evaluations.
+    let hs = Vec.with_capacity<f64>(DETAIL_W * DETAIL_H)
+    let y0 = 0u64
+    while y0 < DETAIL_H {
+        let x0 = 0u64
+        while x0 < DETAIL_W {
+            hs.push(detail_height(style, x0.to_f64(), y0.to_f64()))
+            x0 += 1u64
+        }
+        y0 += 1u64
+    }
     let y = 0u64
     while y < DETAIL_H {
         let yf = y.to_f64()
+        let ym = (y + DETAIL_H - 1u64) % DETAIL_H
+        let yp = (y + 1u64) % DETAIL_H
         let x = 0u64
         while x < DETAIL_W {
             let xf = x.to_f64()
-            let mut_nx = 0.0
-            let mut_ny = 0.0
-            let mut_nz = 1.0
-            if gain > 0.0 {
-                let hx1 = detail_height(style, det_wrap(xf + 1.0), yf)
-                let hx0 = detail_height(style, det_wrap(xf - 1.0), yf)
-                let hy1 = detail_height(style, xf, det_wrap(yf + 1.0))
-                let hy0 = detail_height(style, xf, det_wrap(yf - 1.0))
-                mut_nx = -(hx1 - hx0) * 0.5 * gain
-                mut_ny = -(hy1 - hy0) * 0.5 * gain
-                let len = std.f64.sqrt(mut_nx * mut_nx + mut_ny * mut_ny + 1.0)
-                mut_nx = mut_nx / len
-                mut_ny = mut_ny / len
-                mut_nz = 1.0 / len
-            }
+            let xm = (x + DETAIL_W - 1u64) % DETAIL_W
+            let xp = (x + 1u64) % DETAIL_W
+            let hc = hs[y * DETAIL_W + x]
+            let hx1 = hs[y * DETAIL_W + xp]
+            let hx0 = hs[y * DETAIL_W + xm]
+            let hy1 = hs[yp * DETAIL_W + x]
+            let hy0 = hs[ym * DETAIL_W + x]
+            let mut_nx = -(hx1 - hx0) * 0.5 * gain
+            let mut_ny = -(hy1 - hy0) * 0.5 * gain
+            let len = std.f64.sqrt(mut_nx * mut_nx + mut_ny * mut_ny + 1.0)
+            let nx = mut_nx / len
+            let ny = mut_ny / len
+            let nz = 1.0 / len
             let at = (y * DETAIL_W + x) * 4u64
-            t.rgba[at] = byte_from_unit(mut_nx * 0.5 + 0.5)
-            t.rgba[at + 1u64] = byte_from_unit(mut_ny * 0.5 + 0.5)
-            t.rgba[at + 2u64] = byte_from_unit(mut_nz * 0.5 + 0.5)
-            t.rgba[at + 3u64] = 255u8
+            t.rgba[at] = byte_from_unit(nx * 0.5 + 0.5)
+            t.rgba[at + 1u64] = byte_from_unit(ny * 0.5 + 0.5)
+            t.rgba[at + 2u64] = byte_from_unit(nz * 0.5 + 0.5)
+            t.rgba[at + 3u64] = detail_alpha(style, hc)
             x += 1u64
         }
         y += 1u64
@@ -196,4 +242,72 @@ pub fn detail_normal_texture(style: u64) -> TexRgba {
 /// PNG bytes of `detail_normal_texture(style)`.
 pub fn detail_png(style: u64) -> Vec<u8> {
     to_png(detail_normal_texture(style))
+}
+
+/// Height-channel (alpha) summary probe per style: min/max/mean byte, range,
+/// and the height/normal agreement (alpha low where normal slope is high).
+pub struct DetailHeightProbe {
+    pub w: u64
+    pub h: u64
+    pub a_min: u64
+    pub a_max: u64
+    pub a_mean: f64
+    pub a_std: f64
+    pub slope_mean: f64
+    pub unique: u64
+    pub ok: bool
+}
+
+/// Measures the height channel (alpha) of the detail tile for `style`:
+/// decodes RGB normal XY magnitude and alpha together; `ok` requires a wide
+/// height range (>= 80 DN), non-trivial std (>= 8), and many distinct values.
+pub fn detail_height_probe(style: u64) -> DetailHeightProbe {
+    let t = detail_normal_texture(style)
+    let mut_min = 255u64
+    let mut_max = 0u64
+    let mut_sum = 0.0
+    let mut_sum2 = 0.0
+    let mut_slope = 0.0
+    let mut_hits: [u8; 256] = [0u8; 256]
+    let y = 0u64
+    while y < DETAIL_H {
+        let x = 0u64
+        while x < DETAIL_W {
+            let at = (y * DETAIL_W + x) * 4u64
+            let a = t.rgba[at + 3u64]
+            let a_u = a.to_u64()
+            if a_u < mut_min { mut_min = a_u }
+            if a_u > mut_max { mut_max = a_u }
+            mut_sum += a_u.to_f64()
+            mut_sum2 += a_u.to_f64() * a_u.to_f64()
+            mut_hits[a_u] = 1u8
+            let nx = t.rgba[at].to_f64() / 255.0 * 2.0 - 1.0
+            let ny = t.rgba[at + 1u64].to_f64() / 255.0 * 2.0 - 1.0
+            mut_slope += std.f64.sqrt(nx * nx + ny * ny)
+            x += 1u64
+        }
+        y += 1u64
+    }
+    let n = (DETAIL_W * DETAIL_H).to_f64()
+    let mean = mut_sum / n
+    let var = fmax(mut_sum2 / n - mean * mean, 0.0)
+    let std = std.f64.sqrt(var)
+    let mut_unique = 0u64
+    let k = 0u64
+    while k < 256u64 {
+        if mut_hits[k] == 1u8 { mut_unique += 1u64 }
+        k += 1u64
+    }
+    let ok = mut_max - mut_min >= 80u64 && std >= 8.0 && mut_unique >= 32u64
+    DetailHeightProbe {
+        w: DETAIL_W
+        h: DETAIL_H
+        a_min: mut_min
+        a_max: mut_max
+        a_mean: mean
+        a_std: std
+        slope_mean: mut_slope / n
+        unique: mut_unique
+        ok: ok
+    }
 }

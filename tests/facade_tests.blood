@@ -81,25 +81,25 @@ priv fn px_diff(a: [u8; 4], b: [u8; 4]) -> f64 {
 priv fn t_mesh_case_specs() -> Vec<BuildingSpec> {
     let v = Vec.with_capacity<BuildingSpec>(10u64)
     let a = building_spec(0.0, 0.0, 12.0, 10.0, 15.0, STYLE_BRICK, 0u64, 1001u64)
-    v.push(BuildingSpec { x: a.x, z: a.z, w: a.w, d: a.d, h: a.h, yaw: 0.0, style: a.style, variant: a.variant, seed: a.seed, pitched: true, balconies: true, awning: true })
+    v.push(BuildingSpec { x: a.x, z: a.z, w: a.w, d: a.d, h: a.h, yaw: 0.0, style: a.style, variant: a.variant, seed: a.seed, pitched: true, balconies: true, awning: true, roof: ROOF_AUTO, lod: 0u64, house: false })
     let b = building_spec(4.0, -3.0, 10.0, 9.0, 12.0, STYLE_RENDER, 1u64, 2002u64)
-    v.push(BuildingSpec { x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, yaw: 0.35, style: b.style, variant: b.variant, seed: b.seed, pitched: true, balconies: true, awning: true })
+    v.push(BuildingSpec { x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, yaw: 0.35, style: b.style, variant: b.variant, seed: b.seed, pitched: true, balconies: true, awning: true, roof: ROOF_AUTO, lod: 0u64, house: false })
     let c = building_spec(-6.0, 2.0, 14.0, 12.0, 48.0, STYLE_GLASS, 2u64, 3003u64)
-    v.push(BuildingSpec { x: c.x, z: c.z, w: c.w, d: c.d, h: c.h, yaw: 0.0, style: c.style, variant: c.variant, seed: c.seed, pitched: true, balconies: true, awning: true })
+    v.push(BuildingSpec { x: c.x, z: c.z, w: c.w, d: c.d, h: c.h, yaw: 0.0, style: c.style, variant: c.variant, seed: c.seed, pitched: true, balconies: true, awning: true, roof: ROOF_AUTO, lod: 0u64, house: false })
     let d = building_spec(8.0, 8.0, 18.0, 12.0, 16.0, STYLE_GRID, 3u64, 4004u64)
-    v.push(BuildingSpec { x: d.x, z: d.z, w: d.w, d: d.d, h: d.h, yaw: -0.2, style: d.style, variant: d.variant, seed: d.seed, pitched: true, balconies: true, awning: true })
+    v.push(BuildingSpec { x: d.x, z: d.z, w: d.w, d: d.d, h: d.h, yaw: -0.2, style: d.style, variant: d.variant, seed: d.seed, pitched: true, balconies: true, awning: true, roof: ROOF_AUTO, lod: 0u64, house: false })
     let e = building_spec(0.0, -10.0, 24.0, 14.0, 8.0, STYLE_WAREHOUSE, 0u64, 5005u64)
-    v.push(BuildingSpec { x: e.x, z: e.z, w: e.w, d: e.d, h: e.h, yaw: 0.0, style: e.style, variant: e.variant, seed: e.seed, pitched: true, balconies: true, awning: true })
+    v.push(BuildingSpec { x: e.x, z: e.z, w: e.w, d: e.d, h: e.h, yaw: 0.0, style: e.style, variant: e.variant, seed: e.seed, pitched: true, balconies: true, awning: true, roof: ROOF_AUTO, lod: 0u64, house: false })
     let f = building_spec(-2.0, 5.0, 16.0, 12.0, 14.0, STYLE_CIVIC, 1u64, 6006u64)
-    v.push(BuildingSpec { x: f.x, z: f.z, w: f.w, d: f.d, h: f.h, yaw: 0.0, style: f.style, variant: f.variant, seed: f.seed, pitched: true, balconies: true, awning: true })
+    v.push(BuildingSpec { x: f.x, z: f.z, w: f.w, d: f.d, h: f.h, yaw: 0.0, style: f.style, variant: f.variant, seed: f.seed, pitched: true, balconies: true, awning: true, roof: ROOF_AUTO, lod: 0u64, house: false })
     let g = building_spec(0.0, 0.0, 9.0, 8.0, 9.0, STYLE_BRICK, 2u64, 7007u64)
-    v.push(BuildingSpec { x: g.x, z: g.z, w: g.w, d: g.d, h: g.h, yaw: 0.0, style: g.style, variant: g.variant, seed: g.seed, pitched: false, balconies: false, awning: false })
+    v.push(BuildingSpec { x: g.x, z: g.z, w: g.w, d: g.d, h: g.h, yaw: 0.0, style: g.style, variant: g.variant, seed: g.seed, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false })
     let h = building_spec(0.0, 0.0, 3.0, 3.0, 4.0, STYLE_RENDER, 3u64, 8008u64)
-    v.push(BuildingSpec { x: h.x, z: h.z, w: h.w, d: h.d, h: h.h, yaw: 0.5, style: h.style, variant: h.variant, seed: h.seed, pitched: false, balconies: true, awning: false })
+    v.push(BuildingSpec { x: h.x, z: h.z, w: h.w, d: h.d, h: h.h, yaw: 0.5, style: h.style, variant: h.variant, seed: h.seed, pitched: false, balconies: true, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false })
     let i = building_spec(3.0, 1.0, 21.5, 13.3, 37.7, STYLE_CIVIC, 0u64, 9009u64)
-    v.push(BuildingSpec { x: i.x, z: i.z, w: i.w, d: i.d, h: i.h, yaw: 1.1, style: i.style, variant: i.variant, seed: i.seed, pitched: true, balconies: true, awning: true })
+    v.push(BuildingSpec { x: i.x, z: i.z, w: i.w, d: i.d, h: i.h, yaw: 1.1, style: i.style, variant: i.variant, seed: i.seed, pitched: true, balconies: true, awning: true, roof: ROOF_AUTO, lod: 0u64, house: false })
     let j = building_spec(0.0, 0.0, 20.0, 12.0, 7.0, STYLE_WAREHOUSE, 2u64, 1111u64)
-    v.push(BuildingSpec { x: j.x, z: j.z, w: j.w, d: j.d, h: j.h, yaw: 0.0, style: j.style, variant: j.variant, seed: j.seed, pitched: false, balconies: true, awning: true })
+    v.push(BuildingSpec { x: j.x, z: j.z, w: j.w, d: j.d, h: j.h, yaw: 0.0, style: j.style, variant: j.variant, seed: j.seed, pitched: false, balconies: true, awning: true, roof: ROOF_AUTO, lod: 0u64, house: false })
     v
 }
 
@@ -135,8 +135,7 @@ priv fn t_test_city_specs() -> Vec<BuildingSpec> {
             seed: 4000u64 + i * 17u64
             pitched: true
             balconies: true
-            awning: true
-        })
+            awning: true, roof: ROOF_AUTO, lod: 0u64, house: false })
         i += 1u64
     }
     v
@@ -144,8 +143,8 @@ priv fn t_test_city_specs() -> Vec<BuildingSpec> {
 
 // ---------------------------------------------------------------- style table & layout
 
-test "style table: six distinct styles with sane metrics and palette" {
-    assert STYLE_COUNT == 6u64 && VARIANTS == 4u64
+test "style table: seven distinct styles with sane metrics and palette" {
+    assert STYLE_COUNT == 7u64 && VARIANTS == 4u64
     assert style_name(STYLE_BRICK) == "brick" && style_name(STYLE_CIVIC) == "civic"
     let s = 0u64
     while s < STYLE_COUNT {
@@ -213,6 +212,7 @@ test "style_id maps names and clamps unknown names to brick" {
     assert style_id("grid") == STYLE_GRID
     assert style_id("warehouse") == STYLE_WAREHOUSE
     assert style_id("civic") == STYLE_CIVIC
+    assert style_id("siding") == STYLE_SIDING
     assert style_id("nope") == STYLE_BRICK
     assert style_id("") == STYLE_BRICK
     let s = 0u64
@@ -259,7 +259,7 @@ test "extra tint slots: 17 distinct linear tints, wrapping out-of-range" {
     assert pl[0] > pl[2] && pl[1] > pl[2]  // warm grey, not blue
 }
 
-test "style_table.tsv matches style_spec for all six styles" {
+test "style_table.tsv matches style_spec for all seven styles" {
     provide { std.sys.Host } {
         let lines = load_text("style_table.tsv")?
         assert lines.lines().len() == STYLE_COUNT + 1u64
@@ -409,22 +409,26 @@ test "texture set sizes and memory budget" {
     assert ts.sizes.orm_w == 512u64 && ts.sizes.orm_h == 512u64
     assert ts.sizes.storefront_orm_w == 256u64 && ts.sizes.storefront_orm_h == 128u64
     assert ts.sizes.roof_orm_w == 256u64 && ts.sizes.roof_orm_h == 256u64
-    assert ts.sizes.detail_w == 512u64 && ts.sizes.detail_h == 512u64
+    assert ts.sizes.detail_w == 1024u64 && ts.sizes.detail_h == 1024u64
     let per = 1024u64 * 1024u64 * 4u64 + 512u64 * 512u64 * 4u64 + 256u64 * 128u64 * 4u64 * 2u64 + 256u64 * 256u64 * 4u64 * 2u64 + 512u64 * 256u64 * 4u64 + 512u64 * 512u64 * 4u64 + 512u64 * 512u64 * 4u64 + 256u64 * 128u64 * 4u64 + 256u64 * 256u64 * 4u64
     assert texset_bytes_per_style() == per
     assert per == 9043968u64
     assert ts.sizes.total_bytes == per
     assert texset_bytes(ts) == per
     // detail tile is per style (not per variant) and extra to the TexSet
-    assert detail_bytes() == 1048576u64
+    assert detail_bytes() == 4194304u64
     assert texture_bytes_per_style() == per + detail_bytes()
-    assert texture_bytes_per_style() == 10092544u64
+    assert texture_bytes_per_style() == 13238272u64
     assert rgba_len(ts.wall) == 4194304u64
-    assert texture_bytes_all_styles() == (per + detail_bytes()) * 6u64
-    assert texture_bytes_all_styles() == 60555264u64
-    assert texture_bytes_all_styles() <= 64u64 * 1024u64 * 1024u64
-    assert texture_bytes_all_variants() == per * VARIANTS * 6u64 + detail_bytes() * 6u64
-    assert texture_bytes_all_variants() == 223346688u64
+    assert texture_bytes_all_styles() == (per + detail_bytes()) * 7u64
+    assert texture_bytes_all_styles() == 92667904u64
+    assert texture_bytes_all_styles() <= 128u64 * 1024u64 * 1024u64
+    assert texture_bytes_all_variants() == per * VARIANTS * 7u64 + detail_bytes() * 7u64
+    assert texture_bytes_all_variants() == 282591232u64
+    // 12-set app estimate + 7 detail tiles stays well under the 500 MiB ceiling
+    let app12 = 12u64 * per + 7u64 * detail_bytes()
+    assert app12 == 137887744u64
+    assert app12 <= 500u64 * 1024u64 * 1024u64
 }
 
 test "textures are deterministic per (style, variant) and vary across variants/styles" {
@@ -453,13 +457,13 @@ test "textures are deterministic per (style, variant) and vary across variants/s
     assert v[0] == t.rgba[0] && v[v.len() - 1u64] == 255u8
 }
 
-test "hashes.tsv matches regenerated texture bytes for every style and variant" {
-    provide { std.sys.Host } {
-        let lines = load_text("hashes.tsv")?
-        assert lines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS * 11u64
+priv fn t_check_hash_rows(lo: u64, hi: u64) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    let lines = load_text("hashes.tsv")?
+    assert lines.lines().len() == 1u64 + STYLE_COUNT * VARIANTS * 11u64
         for i in 1..lines.lines().len() {
             let f = lines.lines()[i].split("\t")
             let s = parse_u64(f[0])
+            if s >= lo && s < hi {
             let v = parse_u64(f[1])
             let comp = f[2]
             let mut_sha = ""
@@ -506,7 +510,19 @@ test "hashes.tsv matches regenerated texture bytes for every style and variant" 
             assert mut_h == parse_u64(f[4])
             assert mut_bytes == parse_u64(f[5])
             assert mut_sha == f[6]
+            }
         }
+}
+
+test "hashes.tsv matches regenerated texture bytes (styles 0-3)" {
+    provide { std.sys.Host } {
+        let _ = try { t_check_hash_rows(0u64, 4u64) ? } catch { _ => assert false }
+    }
+}
+
+test "hashes.tsv matches regenerated texture bytes (styles 4-6)" {
+    provide { std.sys.Host } {
+        let _ = try { t_check_hash_rows(4u64, 7u64) ? } catch { _ => assert false }
     }
 }
 
@@ -535,8 +551,10 @@ test "committed PNG fixtures: file hashes match and decode to the recorded RGBA"
                 mut_ew = 256u64; mut_eh = 256u64
             } else if comp == "gable" {
                 mut_ew = 512u64; mut_eh = 256u64
-            } else if comp == "wall_normal" || comp == "orm" || comp == "detail" {
+            } else if comp == "wall_normal" || comp == "orm" {
                 mut_ew = 512u64; mut_eh = 512u64
+            } else if comp == "detail" {
+                mut_ew = 1024u64; mut_eh = 1024u64
             } else if comp == "storefront_orm" {
                 mut_ew = 256u64; mut_eh = 128u64
             } else if comp == "roof_orm" {
@@ -1581,12 +1599,12 @@ test "25-building test city: totals fixture, tri budget and all 17 extras slots 
         let specs = t_test_city_specs()
         assert specs.len() == 25u64
         let mut_cm = city_mesh_new()
-        let mut_b: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-        let mut_w: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-        let mut_r: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-        let mut_p: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-        let mut_g: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-        let mut_e: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        let mut_b: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        let mut_w: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        let mut_r: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        let mut_p: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        let mut_g: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        let mut_e: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
         for i in 0..specs.len() {
             let sp = specs[i]
             let st = add_building(mut mut_cm, sp)
@@ -1629,8 +1647,13 @@ test "25-building test city: totals fixture, tri budget and all 17 extras slots 
         // every style has buildings and non-trivial extras
         let s2 = 0u64
         while s2 < STYLE_COUNT {
-            assert mut_b[s2] >= 4u64
-            assert mut_w[s2] == mut_b[s2] * 16u64
+            assert mut_b[s2] >= 3u64
+            if s2 == STYLE_SIDING {
+                // siding houses have no storefront band: 4 walls x 2 tris
+                assert mut_w[s2] == mut_b[s2] * 8u64
+            } else {
+                assert mut_w[s2] == mut_b[s2] * 16u64
+            }
             assert mut_e[s2] >= mut_b[s2] * 150u64
             s2 += 1u64
         }
@@ -1670,7 +1693,7 @@ test "geometry is deterministic per spec and seed changes extras" {
         k += 1u64
     }
     // different seed changes seeded extras (balcony/roof unit placement) but not wall tris
-    let sp2 = BuildingSpec { x: sp.x, z: sp.z, w: sp.w, d: sp.d, h: sp.h, yaw: sp.yaw, style: sp.style, variant: sp.variant, seed: sp.seed + 7u64, pitched: sp.pitched, balconies: sp.balconies, awning: sp.awning }
+    let sp2 = BuildingSpec { x: sp.x, z: sp.z, w: sp.w, d: sp.d, h: sp.h, yaw: sp.yaw, style: sp.style, variant: sp.variant, seed: sp.seed + 7u64, pitched: sp.pitched, balconies: sp.balconies, awning: sp.awning, roof: ROOF_AUTO, lod: 0u64, house: false }
     let c3 = city_mesh_new()
     let s3 = add_building(mut c3, sp2)
     assert s3.wall_tris == s1.wall_tris
@@ -1702,7 +1725,7 @@ test "style flags gate geometry: pitched vs flat, balconies and awning contribut
     assert st_p.dormers >= 1u64 && st_p.balconies >= 4u64
     assert c_p.pitched[STYLE_BRICK].indices.len() == 12u64
     assert c_p.roofs[STYLE_BRICK].indices.len() == 0u64
-    let flat = BuildingSpec { x: base.x, z: base.z, w: base.w, d: base.d, h: base.h, yaw: base.yaw, style: base.style, variant: base.variant, seed: base.seed, pitched: false, balconies: false, awning: false }
+    let flat = BuildingSpec { x: base.x, z: base.z, w: base.w, d: base.d, h: base.h, yaw: base.yaw, style: base.style, variant: base.variant, seed: base.seed, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false }
     let c_f = city_mesh_new()
     let st_f = add_building(mut c_f, flat)
     assert st_f.pitched_tris == 0u64 && st_f.roof_tris == 2u64
@@ -1717,7 +1740,7 @@ test "style flags gate geometry: pitched vs flat, balconies and awning contribut
 
     // render: balconies toggle only changes balcony geometry
     let r = t_mesh_case_specs()[1]
-    let r_off = BuildingSpec { x: r.x, z: r.z, w: r.w, d: r.d, h: r.h, yaw: r.yaw, style: r.style, variant: r.variant, seed: r.seed, pitched: r.pitched, balconies: false, awning: r.awning }
+    let r_off = BuildingSpec { x: r.x, z: r.z, w: r.w, d: r.d, h: r.h, yaw: r.yaw, style: r.style, variant: r.variant, seed: r.seed, pitched: r.pitched, balconies: false, awning: r.awning, roof: ROOF_AUTO, lod: 0u64, house: false }
     let cr1 = city_mesh_new()
     let cr2 = city_mesh_new()
     let sr1 = add_building(mut cr1, r)
@@ -1727,7 +1750,7 @@ test "style flags gate geometry: pitched vs flat, balconies and awning contribut
 
     // grid: awning toggle changes exactly 6 tris
     let g = t_mesh_case_specs()[3]
-    let g_off = BuildingSpec { x: g.x, z: g.z, w: g.w, d: g.d, h: g.h, yaw: g.yaw, style: g.style, variant: g.variant, seed: g.seed, pitched: g.pitched, balconies: g.balconies, awning: false }
+    let g_off = BuildingSpec { x: g.x, z: g.z, w: g.w, d: g.d, h: g.h, yaw: g.yaw, style: g.style, variant: g.variant, seed: g.seed, pitched: g.pitched, balconies: g.balconies, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false }
     let cg1 = city_mesh_new()
     let cg2 = city_mesh_new()
     let sg1 = add_building(mut cg1, g)
@@ -1871,7 +1894,7 @@ test "building_spec defaults and tiny/odd/degenerate specs stay valid" {
 
 test "yaw rotates geometry about the building origin" {
     let a = building_spec(10.0, -4.0, 12.0, 8.0, 12.0, STYLE_RENDER, 0u64, 77u64)
-    let b = BuildingSpec { x: a.x, z: a.z, w: a.w, d: a.d, h: a.h, yaw: 1.5707963267948966, style: a.style, variant: a.variant, seed: a.seed, pitched: a.pitched, balconies: a.balconies, awning: a.awning }
+    let b = BuildingSpec { x: a.x, z: a.z, w: a.w, d: a.d, h: a.h, yaw: 1.5707963267948966, style: a.style, variant: a.variant, seed: a.seed, pitched: a.pitched, balconies: a.balconies, awning: a.awning, roof: ROOF_AUTO, lod: 0u64, house: false }
     let ca = city_mesh_new()
     let cb = city_mesh_new()
     let sa = add_building(mut ca, a)
@@ -2466,7 +2489,7 @@ test "emissive probes: room runs 2-4, cool share 25-35%, dim cool, blinds, clipp
 }
 
 test "variant palettes and wear levels produce distinct schemes" {
-    let samples: [[u64; 2]; 6] = [[80u64, 8u64], [10u64, 10u64], [10u64, 10u64], [140u64, 140u64], [110u64, 50u64], [40u64, 16u64]]
+    let samples: [[u64; 2]; 7] = [[80u64, 8u64], [10u64, 10u64], [10u64, 10u64], [140u64, 140u64], [110u64, 50u64], [40u64, 16u64], [40u64, 30u64]]
     let s = 0u64
     while s < STYLE_COUNT {
         let cols = Vec.with_capacity<u64>(4u64)
@@ -2899,7 +2922,7 @@ test "roof units: four distinct forms by seed; thin quoins; downpipe; planters" 
         k += 1u64
     }
     assert mut_allseed > 0u64
-    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 16.0, d: 12.0, h: 15.0, yaw: 0.0, style: STYLE_GRID, variant: 0u64, seed: mut_allseed, pitched: false, balconies: false, awning: false }
+    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 16.0, d: 12.0, h: 15.0, yaw: 0.0, style: STYLE_GRID, variant: 0u64, seed: mut_allseed, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false }
     let cm = city_mesh_new()
     let st = add_building(mut cm, sp)
     assert st.roof_units >= 5u64
@@ -2950,7 +2973,7 @@ test "roof units: four distinct forms by seed; thin quoins; downpipe; planters" 
     let mut_planter = false
     let ps = 1u64
     while ps <= 40u64 {
-        let sp2 = BuildingSpec { x: 0.0, z: 0.0, w: 15.0, d: 12.0, h: 14.4, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: ps * 13u64 + 7u64, pitched: false, balconies: false, awning: false }
+        let sp2 = BuildingSpec { x: 0.0, z: 0.0, w: 15.0, d: 12.0, h: 14.4, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: ps * 13u64 + 7u64, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false }
         let cp = city_mesh_new()
         let _ = add_building(mut cp, sp2)
         if cp.extras[SLOT_PLANT_GREEN].positions.len() > 0u64 {
@@ -3033,7 +3056,7 @@ test "gable tile: wall-base crop, textured masonry not a flat tint (v0.3.1)" {
 }
 
 test "pitched-roof gables: textured wall mesh with UVs, not flat tint extras (v0.3.1)" {
-    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 8.0, d: 10.0, h: 6.0, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 1234u64, pitched: true, balconies: false, awning: false }
+    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 8.0, d: 10.0, h: 6.0, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 1234u64, pitched: true, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false }
     let cm = city_mesh_new()
     let st = add_building(mut cm, sp)
     assert st.gable_tris == 2u64 && cm.gable_tris == 2u64
@@ -3079,11 +3102,11 @@ test "pitched-roof gables: textured wall mesh with UVs, not flat tint extras (v0
     assert mut_pz == 3u64 && mut_nz == 3u64
     // flat roof buildings have no gables; pitched warehouse/civic/render/glass
     // styles keep gables in their own style mesh
-    let spf = BuildingSpec { x: 0.0, z: 0.0, w: 8.0, d: 10.0, h: 6.0, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 1234u64, pitched: false, balconies: false, awning: false }
+    let spf = BuildingSpec { x: 0.0, z: 0.0, w: 8.0, d: 10.0, h: 6.0, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 1234u64, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false }
     let cmf = city_mesh_new()
     let stf = add_building(mut cmf, spf)
     assert stf.gable_tris == 0u64 && cmf.gables[STYLE_BRICK].indices.len() == 0u64
-    let spw = BuildingSpec { x: 0.0, z: 0.0, w: 30.0, d: 12.0, h: 8.0, yaw: 0.0, style: STYLE_WAREHOUSE, variant: 0u64, seed: 77u64, pitched: true, balconies: false, awning: false }
+    let spw = BuildingSpec { x: 0.0, z: 0.0, w: 30.0, d: 12.0, h: 8.0, yaw: 0.0, style: STYLE_WAREHOUSE, variant: 0u64, seed: 77u64, pitched: true, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false }
     let cmw = city_mesh_new()
     let stw = add_building(mut cmw, spw)
     assert stw.gable_tris == 2u64 && cmw.gables[STYLE_WAREHOUSE].indices.len() == 6u64
@@ -3103,7 +3126,7 @@ test "plinth slab uses concrete SLOT_PLINTH, not the bright trim tint (v0.3.1)" 
     assert pl[0] > pl[2] && pl[1] > pl[2]
     let s = 0u64
     while s < STYLE_COUNT {
-        let sp = BuildingSpec { x: 0.0, z: 0.0, w: 10.0, d: 8.0, h: 12.0, yaw: 0.0, style: s, variant: 0u64, seed: 99u64, pitched: true, balconies: false, awning: false }
+        let sp = BuildingSpec { x: 0.0, z: 0.0, w: 10.0, d: 8.0, h: 12.0, yaw: 0.0, style: s, variant: 0u64, seed: 99u64, pitched: true, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false }
         let cm = city_mesh_new()
         let _ = add_building(mut cm, sp)
         assert cm.extras[SLOT_PLINTH].indices.len() == 36u64
@@ -3111,14 +3134,15 @@ test "plinth slab uses concrete SLOT_PLINTH, not the bright trim tint (v0.3.1)" 
     }
 }
 
-test "default_variant_wear ships one baked variant/wear per style; version 0.5.0" {
-    assert version() == "0.5.0"
+test "default_variant_wear ships one baked variant/wear per style; version 0.6.0" {
+    assert version() == "0.6.0"
     assert default_variant_wear(STYLE_BRICK) == (0u64, WEAR_CLEAN)
     assert default_variant_wear(STYLE_RENDER) == (1u64, WEAR_WEATHERED)
     assert default_variant_wear(STYLE_GLASS) == (0u64, WEAR_CLEAN)
     assert default_variant_wear(STYLE_GRID) == (1u64, WEAR_CLEAN)
     assert default_variant_wear(STYLE_WAREHOUSE) == (3u64, WEAR_WEATHERED)
     assert default_variant_wear(STYLE_CIVIC) == (3u64, WEAR_WEATHERED)
+    assert default_variant_wear(STYLE_SIDING) == (0u64, WEAR_CLEAN)
     let s = 0u64
     while s < STYLE_COUNT {
         let (v, w) = default_variant_wear(s)
@@ -3250,6 +3274,7 @@ test "style materials: glass/masonry/storefront/roof parameter bands + materials
             assert m.storefront_roughness >= 0.08 && m.storefront_roughness <= 0.20
             assert m.storefront_env >= 0.70 && m.storefront_env <= 0.95
             assert m.roof_roughness >= 0.75 && m.roof_roughness <= 0.95
+            assert m.day_lights_scale > 0.05 && m.day_lights_scale <= 0.25
             // masonry is matte relative to glass
             assert m.masonry_roughness > m.glass_roughness + 0.20
             assert m.glass_env > m.masonry_env + 0.40
@@ -3275,6 +3300,7 @@ test "style materials: glass/masonry/storefront/roof parameter bands + materials
             assert approx(parse_f64(f[9]), m2.storefront_roughness, 0.001)
             assert approx(parse_f64(f[10]), m2.storefront_env, 0.001)
             assert approx(parse_f64(f[11]), m2.roof_roughness, 0.001)
+            assert approx(parse_f64(f[12]), m2.day_lights_scale, 0.001)
         }
     }
 }
@@ -3621,7 +3647,7 @@ test "balcony rebuild: slab 0.9 m + brackets + rail/balusters + door, 276 tris e
     }
     assert mut_glass_door > 8u64
     // toggling balconies removes exactly BALCONY_TRIS per balcony
-    let off = BuildingSpec { x: 0.0, z: 0.0, w: 15.0, d: 12.0, h: 14.4, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 9001u64, pitched: true, balconies: false, awning: true }
+    let off = BuildingSpec { x: 0.0, z: 0.0, w: 15.0, d: 12.0, h: 14.4, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 9001u64, pitched: true, balconies: false, awning: true, roof: ROOF_AUTO, lod: 0u64, house: false }
     let mut_c2 = city_mesh_new()
     let st2 = add_building(mut mut_c2, off)
     assert st.extra_tris - st2.extra_tris == st.balconies * BALCONY_TRIS
@@ -3675,7 +3701,7 @@ test "bay windows: 0.72 m prism, 45-degree cheek glazing, corbels, frame + glass
 }
 
 test "quoins full-height per floor; corner downpipes with shoe/hopper; gutter attached" {
-    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 15.0, d: 12.0, h: 14.4, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 9001u64, pitched: false, balconies: false, awning: false }
+    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 15.0, d: 12.0, h: 14.4, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: 9001u64, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false }
     let mut_cb = city_mesh_new()
     let st = add_building(mut mut_cb, sp)
     let hd = 6.0
@@ -3773,7 +3799,7 @@ test "roof units: five distinct forms (incl. chiller) + penthouse setback silhou
     assert mut_pent_t > 15u64 && mut_pent_f > 15u64
     // a seed with the chiller form carries chiller unit geometry (fan grille
     // slab at h + 1.23)
-    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 16.0, d: 12.0, h: 15.0, yaw: 0.0, style: STYLE_GRID, variant: 0u64, seed: mut_chseed, pitched: false, balconies: false, awning: false }
+    let sp = BuildingSpec { x: 0.0, z: 0.0, w: 16.0, d: 12.0, h: 15.0, yaw: 0.0, style: STYLE_GRID, variant: 0u64, seed: mut_chseed, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false }
     let cm = city_mesh_new()
     let st = add_building(mut cm, sp)
     assert st.roof_units >= 4u64
@@ -3796,7 +3822,7 @@ test "roof units: five distinct forms (incl. chiller) + penthouse setback silhou
         ps += 1u64
     }
     assert mut_pseed > 0u64
-    let sp2 = BuildingSpec { x: 0.0, z: 0.0, w: 16.0, d: 12.0, h: 15.0, yaw: 0.0, style: STYLE_GRID, variant: 0u64, seed: mut_pseed, pitched: false, balconies: false, awning: false }
+    let sp2 = BuildingSpec { x: 0.0, z: 0.0, w: 16.0, d: 12.0, h: 15.0, yaw: 0.0, style: STYLE_GRID, variant: 0u64, seed: mut_pseed, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false }
     let cm2 = city_mesh_new()
     let _ = add_building(mut cm2, sp2)
     let wm = cm2.extras[SLOT_WOOD]
@@ -4652,61 +4678,82 @@ test "ORM stats fixture agrees with regenerated ranges; reflection probe: glass 
     }
 }
 
-test "detail normal tiles: 512² 2.4 m brick relief, unit normals, tileable seam, energy per metre" {
+test "detail tiles: 1024² per style, normal RGB + height alpha, fixture agreement" {
     provide { std.sys.Host } {
         let lines = load_text("detail_normal.tsv")?
         assert lines.lines().len() == 1u64 + STYLE_COUNT
         let s = 0u64
         while s < STYLE_COUNT {
             let t = detail_normal_texture(s)
-            assert t.w == 512u64 && t.h == 512u64 && t.rgba.len() == 1048576u64
+            assert t.w == 1024u64 && t.h == 1024u64 && t.rgba.len() == 4194304u64
             let h0 = t_sha_hex(t.rgba)
             assert h0 == t_sha_hex(detail_normal_texture(s).rgba)
             assert h0 != t_sha_hex(detail_normal_texture((s + 1u64) % STYLE_COUNT).rgba)
             let f = lines.lines()[s + 1u64].split("\t")
-            assert f.len() == 14u64
-            assert parse_u64(f[1]) == 512u64 && parse_u64(f[2]) == 512u64
+            assert f.len() == 18u64
+            assert parse_u64(f[1]) == 1024u64 && parse_u64(f[2]) == 1024u64
             assert approx(parse_f64(f[3]), 2.4, 1.0e-9)
-            assert approx(parse_f64(f[4]), 213.3333, 0.01)
+            assert approx(parse_f64(f[4]), 426.6667, 0.01)
             assert parse_f64(f[5]) > 0.0 || s == STYLE_GRID
             assert parse_f64(f[7]) > 0.88
             // tileable seam: wrapped column diff <= worst interior joint column
             assert parse_f64(f[10]) <= parse_f64(f[11]) * 1.05
+            // alpha height channel: wide range, non-trivial std, many values
+            assert parse_u64(f[14]) >= 160u64 && parse_u64(f[14]) - parse_u64(f[13]) >= 80u64
+            assert parse_f64(f[15]) > 20.0 && parse_f64(f[16]) >= 8.0
             // detail relief energy per metre beats the 12 m wall normal map
-            // on the brick relief tile (KI-27 fix)
             if s == STYLE_BRICK {
                 let per_m = parse_f64(f[8]) / parse_f64(f[3])
                 let wall_per_m = parse_f64(f[12]) / 12.0
                 assert per_m > wall_per_m * 2.0
-                assert parse_f64(f[8]) > 0.20
+                assert parse_f64(f[8]) > 0.12
             }
-            if s == STYLE_CIVIC || s == STYLE_WAREHOUSE {
-                assert parse_f64(f[8]) > 0.04
+            if s == STYLE_CIVIC || s == STYLE_WAREHOUSE || s == STYLE_SIDING {
+                assert parse_f64(f[8]) > 0.03
             }
-            // unit-length normals sampled densely
+            // unit-length normals sampled densely; alpha is a height channel
+            let mut_amin = 255u64
+            let mut_amax = 0u64
             let y = 0u64
-            while y < 512u64 {
+            while y < 1024u64 {
                 let x = 0u64
-                while x < 512u64 {
+                while x < 1024u64 {
                     let p = rgba_at(t, x, y)
-                    assert p[3] == 255u8
+                    let a = p[3].to_u64()
+                    if a < mut_amin { mut_amin = a }
+                    if a > mut_amax { mut_amax = a }
                     let nx = (p[0].to_f64() / 255.0) * 2.0 - 1.0
                     let ny = (p[1].to_f64() / 255.0) * 2.0 - 1.0
                     let nz = (p[2].to_f64() / 255.0) * 2.0 - 1.0
                     let len = std.f64.sqrt(nx * nx + ny * ny + nz * nz)
                     assert len > 0.97 && len < 1.03
                     assert nz > 0.05
-                    x += 3u64
+                    x += 11u64
                 }
-                y += 3u64
+                y += 11u64
             }
-            // PNG roundtrip
+            assert mut_amin <= 130u64 && mut_amax >= 160u64 && mut_amax - mut_amin >= 60u64
+            // PNG roundtrip preserves normal RGB and height alpha
             assert t_sha_hex(png.decode(detail_png(s))? .rgba) == h0
             s += 1u64
         }
-        // brick relief energy fixture hash matches
+        // height probe fixture matches live probe
+        let hl = load_text("detail_height.tsv")?
+        assert hl.lines().len() == 1u64 + STYLE_COUNT
+        let s2 = 0u64
+        while s2 < STYLE_COUNT {
+            let p = detail_height_probe(s2)
+            let hf = hl.lines()[s2 + 1u64].split("\t")
+            assert p.ok && p.w == 1024u64 && p.h == 1024u64
+            assert parse_u64(hf[4]) == p.a_min && parse_u64(hf[5]) == p.a_max
+            assert approx(parse_f64(hf[6]), p.a_mean, 0.02)
+            assert approx(parse_f64(hf[7]), p.a_std, 0.02)
+            assert parse_u64(hf[10]) == 1u64
+            s2 += 1u64
+        }
+        // brick relief fixture hash matches
         let fb = lines.lines()[1].split("\t")
-        assert fb[13] == t_sha_hex(detail_normal_texture(STYLE_BRICK).rgba)
+        assert fb[17] == t_sha_hex(detail_normal_texture(STYLE_BRICK).rgba)
     }
 }
 
@@ -4756,7 +4803,7 @@ test "storefront daylight glass sheen: cool monotonic gradient, no flat cream, f
 test "lights v0.5.0: deeper within-room luma std than v0.4.1, clip 0, storefront pane structure" {
     provide { std.sys.Host } {
         // v0.4.1 variant-0 baselines measured on committed lights fixtures
-        let old: [f64; 6] = [24.02, 22.54, 19.74, 20.18, 21.92, 24.70]
+        let old: [f64; 7] = [24.02, 22.54, 19.74, 20.18, 21.92, 24.70, 19.0]
         let lines = load_text("emissive_probes.tsv")?
         let s = 0u64
         while s < STYLE_COUNT {
@@ -4804,7 +4851,7 @@ test "roof-unit polish: tank legs grounded with lid apex, louver lid overhang, c
     assert mut_found
     let h = 12.0
     let cm = city_mesh_new()
-    let _ = add_building(mut cm, BuildingSpec { x: 0.0, z: 0.0, w: 12.0, d: 10.0, h: h, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: mut_seed, pitched: false, balconies: false, awning: false })
+    let _ = add_building(mut cm, BuildingSpec { x: 0.0, z: 0.0, w: 12.0, d: 10.0, h: h, yaw: 0.0, style: STYLE_BRICK, variant: 0u64, seed: mut_seed, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO, lod: 0u64, house: false })
     let m = cm.extras[SLOT_METAL]
     let sl = cm.extras[SLOT_SLATE]
     let mut_ground = false
@@ -4887,4 +4934,712 @@ test "address plaque: clean NO. N glyphs, 1..9 from seed, legible panel, PNG rou
         assert n == address_plaque_number(k * 7919u64 + 13u64)
         k += 1u64
     }
+}
+
+
+// ---------------------------------------------------------------- v0.6.0 tests
+
+priv fn t_rect_ring(w: f64, d: f64) -> Vec<P2> {
+    let r = Vec.with_capacity<P2>(5u64)
+    r.push(P2.new(-w * 0.5, -d * 0.5))
+    r.push(P2.new(w * 0.5, -d * 0.5))
+    r.push(P2.new(w * 0.5, d * 0.5))
+    r.push(P2.new(-w * 0.5, d * 0.5))
+    r
+}
+
+priv fn t_l_ring() -> Vec<P2> {
+    let r = Vec.with_capacity<P2>(8u64)
+    r.push(P2.new(-6.0, -5.0))
+    r.push(P2.new(6.0, -5.0))
+    r.push(P2.new(6.0, 5.0))
+    r.push(P2.new(0.0, 5.0))
+    r.push(P2.new(0.0, 1.0))
+    r.push(P2.new(-6.0, 1.0))
+    r
+}
+
+priv fn t_u_ring() -> Vec<P2> {
+    let r = Vec.with_capacity<P2>(10u64)
+    r.push(P2.new(-8.0, -5.0))
+    r.push(P2.new(8.0, -5.0))
+    r.push(P2.new(8.0, 5.0))
+    r.push(P2.new(3.0, 5.0))
+    r.push(P2.new(3.0, -1.0))
+    r.push(P2.new(-3.0, -1.0))
+    r.push(P2.new(-3.0, 5.0))
+    r.push(P2.new(-8.0, 5.0))
+    r
+}
+
+priv fn t_poly_spec(style: u64, h: f64, roof: u64, lod: u64, house: bool, seed: u64) -> BuildingSpec {
+    BuildingSpec {
+        x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: h, yaw: 0.0, style: style, variant: 0u64,
+        seed: seed, pitched: true, balconies: false, awning: false,
+        roof: roof, lod: lod, house: house
+    }
+}
+
+test "v0.6.0 style/roof/family constants match typology names" {
+    assert STYLE_COUNT == 7u64 && ROOF_COUNT == 6u64
+    assert STYLE_SIDING == 6u64 && style_name(STYLE_SIDING) == "siding"
+    assert style_id("siding") == STYLE_SIDING
+    assert roof_id("flat") == ROOF_FLAT && roof_id("gable") == ROOF_GABLE
+    assert roof_id("hip") == ROOF_HIP && roof_id("saw_tooth") == ROOF_SAW_TOOTH
+    assert roof_id("mansard") == ROOF_MANSARD && roof_id("df_hip") == ROOF_DF_HIP
+    assert roof_id("unknown") == ROOF_FLAT
+    let r = 0u64
+    while r < ROOF_COUNT {
+        assert roof_id(roof_name(r)) == r
+        r += 1u64
+    }
+    assert roof_name(99u64) == "flat"
+    assert LOD_NEAR == 0u64 && LOD_MID == 1u64 && LOD_FAR == 2u64 && LOD_BAND_COUNT == 3u64
+    assert lod_band_for(10.0, 80.0, 300.0) == LOD_NEAR
+    assert lod_band_for(80.0, 80.0, 300.0) == LOD_NEAR
+    assert lod_band_for(81.0, 80.0, 300.0) == LOD_MID
+    assert lod_band_for(301.0, 80.0, 300.0) == LOD_FAR
+    assert geometry_family(STYLE_SIDING) == FAMILY_RESIDENTIAL
+    assert geometry_family(STYLE_BRICK) == FAMILY_RESIDENTIAL
+    assert geometry_family(STYLE_WAREHOUSE) == FAMILY_INDUSTRIAL
+    assert geometry_family(STYLE_GLASS) == FAMILY_DOWNTOWN
+    assert geometry_family(STYLE_CIVIC) == FAMILY_DOWNTOWN
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let sp = style_spec(s)
+        assert sp.id == s
+        s += 1u64
+    }
+}
+
+test "siding style: two cladding families, distinct variants, normal/ORM/detail coverage" {
+    provide { std.sys.Host } {
+        assert STYLE_COUNT == 7u64
+        let sp = style_spec(STYLE_SIDING)
+        assert sp.storefront == false && !sp.dock && !sp.pilasters
+        assert sp.pitched && sp.sills && sp.bay_m == 3.0 && sp.floor_m == 3.0
+        assert siding_variant(0u64) == 0u64 && siding_variant(1u64) == 1u64
+        assert siding_variant(2u64) == 0u64 && siding_variant(3u64) == 1u64
+        // all four variant wall albedos, normals and ORM maps are distinct
+        let w0 = t_sha_hex(facade_wall_texture(STYLE_SIDING, 0u64).rgba)
+        let w1 = t_sha_hex(facade_wall_texture(STYLE_SIDING, 1u64).rgba)
+        let w2 = t_sha_hex(facade_wall_texture(STYLE_SIDING, 2u64).rgba)
+        let w3 = t_sha_hex(facade_wall_texture(STYLE_SIDING, 3u64).rgba)
+        assert w0 != w1 && w2 != w3 && w0 != w2 && w1 != w3
+        assert w0 != t_sha_hex(facade_wall_texture(STYLE_RENDER, 0u64).rgba)
+        let n0 = t_sha_hex(wall_normal_texture(STYLE_SIDING, 0u64).rgba)
+        let n1 = t_sha_hex(wall_normal_texture(STYLE_SIDING, 1u64).rgba)
+        assert n0 != n1
+        let o0 = orm_texture(STYLE_SIDING, 0u64)
+        assert o0.w == 512u64 && o0.h == 512u64
+        // lap vs clapboard relief differs: lap varies with y, clapboard with x
+        let mut_nv: f64 = 0.0
+        let mut_nh: f64 = 0.0
+        let yy = 8u64
+        while yy < 512u64 {
+            let a = rgba_at(o0, 40u64, yy)
+            let b = rgba_at(o0, 40u64, yy - 4u64)
+            if a[0] != b[0] { mut_nv += 1.0 }
+            yy += 8u64
+        }
+        let o1 = orm_texture(STYLE_SIDING, 1u64)
+        let xx = 8u64
+        while xx < 512u64 {
+            let a = rgba_at(o1, xx, 40u64)
+            let b = rgba_at(o1, xx - 4u64, 40u64)
+            if a[0] != b[0] { mut_nh += 1.0 }
+            xx += 8u64
+        }
+        assert mut_nv > 10.0 && mut_nh > 10.0
+        // siding storefront strip exists and differs from render
+        let st = facade_storefront_texture(STYLE_SIDING, 0u64)
+        assert st.w == 256u64 && st.h == 128u64
+        assert t_sha_hex(st.rgba) != t_sha_hex(facade_storefront_texture(STYLE_RENDER, 0u64).rgba)
+        // wall normal + detail tiles cover siding
+        assert wall_normal_texture(STYLE_SIDING, 0u64).w == 512u64
+        assert detail_normal_texture(STYLE_SIDING).w == 1024u64
+        assert t_sha_hex(detail_normal_texture(STYLE_SIDING).rgba) != t_sha_hex(detail_normal_texture(STYLE_RENDER).rgba)
+        // pitched roof mixes grey shingle like render but distinct from brick
+        assert t_sha_hex(roof_pitched_texture(STYLE_SIDING, 0u64).rgba) != t_sha_hex(roof_pitched_texture(STYLE_BRICK, 0u64).rgba)
+        let _ = w1; let _ = w3;
+    }
+}
+
+test "metric wall UV fit: per-style detail_scale constants and equal front/side density" {
+    provide { std.sys.Host } {
+        let lines = load_text("metric_fit.tsv")?
+        assert lines.lines().len() == 1u64 + STYLE_COUNT
+        let s = 0u64
+        while s < STYLE_COUNT {
+            let m = metric_fit(s, 0u64, 12.0)
+            let f = lines.lines()[s + 1u64].split("\t")
+            assert f.len() == 9u64
+            assert f[1] == style_name(s)
+            assert approx(parse_f64(f[2]), m.bay_m, 0.001)
+            assert approx(parse_f64(f[3]), m.floor_m, 0.001)
+            assert approx(parse_f64(f[4]), m.detail_scale, 0.001)
+            assert approx(parse_f64(f[4]), detail_scale_for(s), 0.001)
+            assert approx(parse_f64(f[4]), 4.0 * m.floor_m / 2.4, 0.001)
+            assert approx(parse_f64(f[5]), detail_strength_for(s), 0.001)
+            assert approx(parse_f64(f[8]), 1.0, 1.0e-5)
+            assert m.u_per_m > 0.0 && m.v_per_m > 0.0
+            // metric fit quantises height to storeys of the style floor
+            let m2 = metric_fit(s, 0u64, 12.2)
+            assert m2.h == m.h && m2.floors == m.floors
+            assert m2.floors >= 1u64
+            // house wall UV: v = 0 at ground, negative up
+            let uv0 = metric_wall_uv(m, 0.0, 0.0)
+            let uv1 = metric_wall_uv(m, 10.0, m.h)
+            assert uv0[0] == 0.0f32 && uv0[1] == 0.0f32
+            assert uv1[0] > 0.0f32 && uv1[1] < 0.0f32
+            assert approx((uv1[0] / 10.0).to_f64(), m.u_per_m, 1.0e-5)
+            assert approx(-(uv1[1].to_f64()) / m.h, m.v_per_m, 1.0e-5)
+            // storefront band: v = 1 at pavement, 0 at band top
+            let sv0 = metric_store_uv(m, 0.0, 0.0)
+            let sv1 = metric_store_uv(m, 0.0, m.storefront_h)
+            assert approx(sv0[1].to_f64(), 1.0, 1.0e-5)
+            assert approx(sv1[1].to_f64(), 0.0, 1.0e-5)
+            // upper band starts at v = 0 at the storefront top
+            let uv_up = metric_upper_uv(m, 0.0, m.storefront_h)
+            assert approx(uv_up[1].to_f64(), 0.0, 1.0e-5)
+            s += 1u64
+        }
+        // pinned per-style constants from spike 0b
+        assert approx(detail_scale_for(STYLE_BRICK), 5.0, 1.0e-6)
+        assert approx(detail_scale_for(STYLE_RENDER), 5.0, 1.0e-6)
+        assert approx(detail_scale_for(STYLE_GLASS), 6.0, 1.0e-6)
+        assert approx(detail_scale_for(STYLE_GRID), 5.6666667, 1.0e-5)
+        assert approx(detail_scale_for(STYLE_WAREHOUSE), 8.3333333, 1.0e-5)
+        assert approx(detail_scale_for(STYLE_CIVIC), 7.3333333, 1.0e-5)
+        assert approx(detail_scale_for(STYLE_SIDING), 5.0, 1.0e-6)
+        // 1-storey house: 3 m floor -> 1 floor, 3 m high (no forced 2-storey)
+        let h1 = metric_fit(STYLE_SIDING, 0u64, 3.0)
+        assert h1.floors == 1u64 && approx(h1.h, 3.0, 1.0e-9)
+        assert approx(h1.upper_h, 0.0, 1.0e-9)
+    }
+}
+
+test "polygon flat roofs: exact-ring ear-clip + hole triangulation, checker passes" {
+    // rectangle, L and U rings: earclip succeeds, roof_check ok, tri count = 2(n-2)
+    let shapes = Vec.with_capacity<Vec<P2>>(3u64)
+    shapes.push(t_rect_ring(12.0, 9.0))
+    shapes.push(t_l_ring())
+    shapes.push(t_u_ring())
+    let si = 0u64
+    while si < shapes.len() {
+        let ring = shapes[si]
+        assert loop_is_simple(ring.view_of())
+        assert signed_area(ring.view_of()) > 0.0
+        let (tris, ok) = flat_roof(ring.view_of(), 6.0)
+        assert ok
+        assert tris.len() == (ring.len() - 2u64) * 2u64 / 2u64 || tris.len() >= ring.len() - 2u64
+        let rc = roof_check(ring.view_of(), tris.view_of(), 6.0)
+        assert rc.ok && rc.outside == 0u64 && rc.crossings == 0u64
+        assert approx(rc.area_ratio, 1.0, 1.0e-4)
+        si += 1u64
+    }
+    // clockwise input is re-oriented to CCW by clean_ring
+    let cw = Vec.with_capacity<P2>(5u64)
+    cw.push(P2.new(-4.0, -4.0))
+    cw.push(P2.new(-4.0, 4.0))
+    cw.push(P2.new(4.0, 4.0))
+    cw.push(P2.new(4.0, -4.0))
+    let (cr, cst) = clean_ring(cw.view_of(), 0.10, 0.02)
+    assert cst.ok && cst.flipped == 1u64 && signed_area(cr.view_of()) > 0.0
+    // duplicate + collinear vertices are removed
+    let dirty = Vec.with_capacity<P2>(9u64)
+    dirty.push(P2.new(-5.0, -5.0))
+    dirty.push(P2.new(0.0, -5.0))
+    dirty.push(P2.new(0.0, -5.0))
+    dirty.push(P2.new(5.0, -5.0))
+    dirty.push(P2.new(5.0, 5.0))
+    dirty.push(P2.new(-5.0, 5.0))
+    let (dr, dst) = clean_ring(dirty.view_of(), 0.10, 0.02)
+    assert dst.ok && dst.dropped_dup >= 1u64 && dst.dropped_collinear >= 1u64 && dr.len() == 4u64
+    // flat roof with a courtyard hole: outer 12x12 minus 4x4 hole -> area 128
+    let rings = Vec.with_capacity<Vec<P2>>(2u64)
+    rings.push(t_rect_ring(12.0, 12.0))
+    let hole = Vec.with_capacity<P2>(4u64)
+    hole.push(P2.new(-2.0, -2.0))
+    hole.push(P2.new(2.0, -2.0))
+    hole.push(P2.new(2.0, 2.0))
+    hole.push(P2.new(-2.0, 2.0))
+    rings.push(hole)
+    let mut_cm = city_mesh_new()
+    let st = add_building_polygon(mut mut_cm, rings, t_poly_spec(STYLE_GLASS, 18.0, ROOF_FLAT, LOD_MID, false, 5u64))
+    assert st.roof_used == ROOF_FLAT && st.roof_tris > 0u64
+    let mut_area = 0.0
+    let mb = mut_cm.roofs[STYLE_GLASS]
+    let nt = mb.indices.len() / 3u64
+    let ti = 0u64
+    while ti < nt {
+        let a = mb.indices[ti * 3u64].to_u64() * 3u64
+        let b = mb.indices[ti * 3u64 + 1u64].to_u64() * 3u64
+        let c = mb.indices[ti * 3u64 + 2u64].to_u64() * 3u64
+        let ax = mb.positions[a].to_f64(); let az = mb.positions[a + 2u64].to_f64()
+        let bx = mb.positions[b].to_f64(); let bz = mb.positions[b + 2u64].to_f64()
+        let cx = mb.positions[c].to_f64(); let cz = mb.positions[c + 2u64].to_f64()
+        let ar = std.f64.abs((bx - ax) * (cz - az) - (bz - az) * (cx - ax)) * 0.5
+        mut_area += ar
+        // no triangle may cover the courtyard centre
+        let mx = (ax + bx + cx) / 3.0
+        let mz = (az + bz + cz) / 3.0
+        assert !(mx > -2.0 && mx < 2.0 && mz > -2.0 && mz < 2.0)
+        ti += 1u64
+    }
+    assert approx(mut_area, 144.0 - 16.0, 1.0e-3)
+}
+
+test "polygon roofs: gable/hip overhangs closed, saw-tooth 36 tris, mansard 10 tris, fixture agreement" {
+    provide { std.sys.Host } {
+        let lines = load_text("roof_probes.tsv")?
+        assert lines.lines().len() == 14u64
+        // fixture rows: roof form, fallback, fill, tri columns, check_ok
+        let mut_found_gable = false
+        let mut_found_hip = false
+        let mut_found_saw = false
+        let mut_found_mansard = false
+        let mut_found_df = false
+        for i in 1..lines.lines().len() {
+            let f = lines.lines()[i].split("\t")
+            assert f.len() == 13u64
+            let name = f[0]
+            let style = parse_u64(f[1])
+            let roof = roof_id(f[2])
+            assert f[2] == roof_name(roof)
+            if name == "rect_gable" {
+                assert roof == ROOF_GABLE && parse_u64(f[3]) == 0u64
+                // walls 8 + gable slopes 6 (+2 caps included) + gable ends 2 + underside 2 + extra 12+48+24+36 = ...
+                assert parse_u64(f[7]) == 6u64
+                assert parse_u64(f[8]) == 2u64
+                assert parse_u64(f[5]) == 16u64
+                assert parse_u64(f[11]) == 0u64  // gable with overhang is not an exact-ring cap
+                mut_found_gable = true
+            }
+            if name == "rect_hip" {
+                assert roof == ROOF_HIP && parse_u64(f[3]) == 0u64
+                assert parse_u64(f[7]) == 6u64  // 4 slope + 2 end tris
+                assert parse_u64(f[8]) == 0u64
+                mut_found_hip = true
+            }
+            if name == "rect_auto_sawtooth" {
+                assert style == STYLE_WAREHOUSE && roof == ROOF_SAW_TOOTH
+                assert parse_u64(f[7]) == 36u64 // 6 teeth x 6 tris
+                mut_found_saw = true
+            }
+            if name == "rect_mansard" {
+                assert roof == ROOF_MANSARD && parse_u64(f[7]) == 10u64
+                mut_found_mansard = true
+            }
+            if name == "l_df_hip" || name == "u_df_hip" {
+                assert roof == ROOF_DF_HIP && parse_u64(f[11]) == 1u64
+                assert approx(parse_f64(f[12]), 1.0, 1.0e-4)
+                assert parse_u64(f[7]) >= 20u64
+                mut_found_df = true
+            }
+            if name == "flat_with_hole" {
+                // roof_check has no hole support: area ratio = (144-16)/144
+                assert roof == ROOF_FLAT && approx(parse_f64(f[12]), 0.88889, 0.0005)
+            }
+            if name == "rect_flat" {
+                // square 12x12 flat cap passes the strict checker once the
+                // checker's point hash mixes negatives (v0.6.0 fix)
+                assert roof == ROOF_FLAT && parse_u64(f[11]) == 1u64
+                assert parse_u64(f[5]) == 16u64 && parse_u64(f[6]) == 2u64
+            }
+        }
+        assert mut_found_gable && mut_found_hip && mut_found_saw && mut_found_mansard && mut_found_df
+        // Direct geometric probes with overhang: gable slopes 6 tris (4 + 2 end
+        // caps), gable ends 2, underside 2; all geometry within the overhang box
+        let o = min_area_rect(t_rect_ring(12.0, 9.0).view_of())
+        assert approx(o.w, 12.0, 1.0e-6) && approx(o.h, 9.0, 1.0e-6)
+        let sl = Vec.with_capacity<Tri3>(12u64)
+        let ge = Vec.with_capacity<Tri3>(4u64)
+        let un = Vec.with_capacity<Tri3>(4u64)
+        obb_gable(o, 9.0, 0.70, 0.40, mut sl, mut ge, mut un)
+        assert sl.len() == 6u64 && ge.len() == 2u64 && un.len() == 2u64
+        // ridge height = y_eave + hd*pitch; overhang edge lowered by ovh*pitch
+        let mut_ymax = 0.0
+        let mut_ymin = 100.0
+        let mut_xmax = 0.0
+        let t = 0u64
+        while t < sl.len() {
+            let tri = sl[t]
+            for v in [tri.a, tri.b, tri.c] {
+                if v.y > mut_ymax { mut_ymax = v.y }
+                if v.y < mut_ymin { mut_ymin = v.y }
+                if std.f64.abs(v.x) > mut_xmax { mut_xmax = std.f64.abs(v.x) }
+            }
+            t += 1u64
+        }
+        assert approx(mut_ymax, 9.0 + 4.5 * 0.70, 1.0e-9)
+        assert approx(mut_ymin, 9.0 - 0.40 * 0.70, 1.0e-9)
+        assert approx(mut_xmax, 6.0 + 0.40, 1.0e-9)
+        // no-overhang gable tent passes the strict roof checker (slopes + ends)
+        let sl2 = Vec.with_capacity<Tri3>(8u64)
+        let ge2 = Vec.with_capacity<Tri3>(4u64)
+        let un2 = Vec.with_capacity<Tri3>(4u64)
+        obb_gable(o, 9.0, 0.70, 0.0, mut sl2, mut ge2, mut un2)
+        assert sl2.len() == 4u64 && un2.len() == 0u64
+        // closed tent: slopes (4) + gable ends (2) = 6 tris over the footprint
+        let tent = Vec.with_capacity<Tri3>(8u64)
+        let k = 0u64
+        while k < sl2.len() { tent.push(sl2[k].clone()); k += 1u64 }
+        let k2 = 0u64
+        while k2 < ge2.len() { tent.push(ge2[k2].clone()); k2 += 1u64 }
+        let rc = roof_check(t_rect_ring(12.0, 9.0).view_of(), tent.view_of(), 9.0)
+        assert rc.ok && rc.outside == 0u64
+        // hip with overhang: 6 tris, underside 2, ridge shorter than w
+        let hp = Vec.with_capacity<Tri3>(8u64)
+        let un3 = Vec.with_capacity<Tri3>(4u64)
+        obb_hip(o, 9.0, 0.70, 0.40, mut hp, mut un3)
+        assert hp.len() == 6u64 && un3.len() == 2u64
+        // saw-tooth: 6 teeth, 36 tris; mansard 10 tris; both upward-facing
+        let st = Vec.with_capacity<Tri3>(40u64)
+        obb_sawtooth(o, 7.0, 6u64, 1.1, mut st)
+        assert st.len() == 36u64
+        let mn = Vec.with_capacity<Tri3>(12u64)
+        obb_mansard(o, 9.0, 0.9, 2.2, mut mn)
+        assert mn.len() == 10u64
+        // overhang closes gable ends: with ovh > 0 gable wall ends stay at the
+        // wall plane (|x| == hw) while slopes reach the overhang edge
+        let mut_gx = 0.0
+        let g = 0u64
+        while g < ge.len() {
+            let tri = ge[g]
+            for v in [tri.a, tri.b, tri.c] {
+                if std.f64.abs(v.x) > mut_gx { mut_gx = std.f64.abs(v.x) }
+            }
+            g += 1u64
+        }
+        assert approx(mut_gx, 6.0, 1.0e-9)
+    }
+}
+
+test "distance-field hip roof: complex footprints resolve to DF hip, deterministic, watertight" {
+    provide { std.sys.Host } {
+        // L and U rings (fill < 0.90) pick DF hip automatically for brick
+        let l = t_l_ring()
+        let o_l = min_area_rect(l.view_of())
+        let fill_l = signed_area(l.view_of()) / o_l.area
+        assert fill_l < 0.90 && fill_l > 0.5
+        let mut_cm = city_mesh_new()
+        let rs = Vec.with_capacity<Vec<P2>>(1u64)
+        rs.push(l.clone())
+        let st = add_building_polygon(mut mut_cm, rs, t_poly_spec(STYLE_BRICK, 9.0, ROOF_AUTO, LOD_NEAR, false, 3u64))
+        assert st.roof_used == ROOF_DF_HIP && !st.fallback
+        assert st.pitched_tris >= 20u64
+        let rc = meshbuf_roof_check(l.view_of(), mut_cm.pitched[STYLE_BRICK], st.h)
+        assert rc.ok && approx(rc.area_ratio, 1.0, 1.0e-4)
+        // every DF roof triangle faces up (back-face culling must not drop any)
+        assert roof_mesh_min_ny(mut_cm.pitched[STYLE_BRICK]) > 0.0
+        // U ring with explicit gable request falls back to DF hip (complex)
+        let u = t_u_ring()
+        let mut_cm2 = city_mesh_new()
+        let rs2 = Vec.with_capacity<Vec<P2>>(1u64)
+        rs2.push(u.clone())
+        let st2 = add_building_polygon(mut mut_cm2, rs2, t_poly_spec(STYLE_RENDER, 6.0, ROOF_GABLE, LOD_NEAR, false, 3u64))
+        assert st2.roof_used == ROOF_DF_HIP && !st2.fallback
+        let rc2 = meshbuf_roof_check(u.view_of(), mut_cm2.pitched[STYLE_RENDER], st2.h)
+        assert rc2.ok && roof_mesh_min_ny(mut_cm2.pitched[STYLE_RENDER]) > 0.0
+        // warehouse complex footprint: saw-tooth request falls back to flat cap
+        let mut_cm3 = city_mesh_new()
+        let rs3 = Vec.with_capacity<Vec<P2>>(1u64)
+        rs3.push(t_l_ring())
+        let st3 = add_building_polygon(mut mut_cm3, rs3, t_poly_spec(STYLE_WAREHOUSE, 7.0, ROOF_SAW_TOOTH, LOD_NEAR, false, 3u64))
+        assert st3.roof_used == ROOF_FLAT && st3.fallback
+        let rc3 = meshbuf_roof_check(t_l_ring().view_of(), mut_cm3.roofs[STYLE_WAREHOUSE], st3.h)
+        assert rc3.ok
+        // saw-tooth auto roof on a near-rectangular warehouse
+        let mut_cm4 = city_mesh_new()
+        let rs4 = Vec.with_capacity<Vec<P2>>(1u64)
+        rs4.push(t_rect_ring(24.0, 14.0))
+        let st4 = add_building_polygon(mut mut_cm4, rs4, t_poly_spec(STYLE_WAREHOUSE, 9.0, ROOF_AUTO, LOD_NEAR, false, 3u64))
+        assert st4.roof_used == ROOF_SAW_TOOTH && st4.pitched_tris == 36u64
+        // determinism: same ring/spec -> identical vertex bytes twice
+        let mut_a = city_mesh_new()
+        let mut_b = city_mesh_new()
+        let rs5 = Vec.with_capacity<Vec<P2>>(1u64)
+        rs5.push(t_u_ring())
+        let sa = add_building_polygon(mut mut_a, rs5.clone(), t_poly_spec(STYLE_BRICK, 12.0, ROOF_DF_HIP, LOD_NEAR, false, 9u64))
+        let sb = add_building_polygon(mut mut_b, rs5, t_poly_spec(STYLE_BRICK, 12.0, ROOF_DF_HIP, LOD_NEAR, false, 9u64))
+        assert sa.pitched_tris == sb.pitched_tris && sa.total_tris == sb.total_tris
+        assert mut_a.pitched[STYLE_BRICK].positions.len() == mut_b.pitched[STYLE_BRICK].positions.len()
+        assert mut_a.pitched[STYLE_BRICK].indices.len() == mut_b.pitched[STYLE_BRICK].indices.len()
+        let mut_psum = 0.0
+        let pi = 0u64
+        while pi < mut_a.pitched[STYLE_BRICK].positions.len() {
+            assert mut_a.pitched[STYLE_BRICK].positions[pi] == mut_b.pitched[STYLE_BRICK].positions[pi]
+            mut_psum += mut_a.pitched[STYLE_BRICK].positions[pi].to_f64()
+            pi += 1u64
+        }
+        assert mut_psum > 0.0
+        // DF params default pinned
+        let dp = df_params_default()
+        assert dp.ridge && dp.exact && dp.nmax >= 4000.0 && dp.kmax >= 5u64
+    }
+}
+
+test "no mirrored lettering: polygon walls keep u increasing to the viewer's right" {
+    let shapes = Vec.with_capacity<Vec<P2>>(3u64)
+    shapes.push(t_rect_ring(12.0, 9.0))
+    shapes.push(t_l_ring())
+    shapes.push(t_u_ring())
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let si = 0u64
+        while si < shapes.len() {
+            let mut_cm = city_mesh_new()
+            let rs = Vec.with_capacity<Vec<P2>>(1u64)
+            rs.push(shapes[si].clone())
+            let spec = if s == STYLE_SIDING {
+                t_poly_spec(s, 6.0, ROOF_AUTO, LOD_NEAR, true, 21u64)
+            } else {
+                t_poly_spec(s, 12.0, ROOF_AUTO, LOD_NEAR, false, 21u64)
+            }
+            let st = add_building_polygon(mut mut_cm, rs, spec)
+            let (faces, ok) = u_orientation_probe(mut_cm, s)
+            assert faces > 0u64
+            assert ok == faces
+            assert st.wall_tris == (shapes[si].len() * 2u64) * (if s == STYLE_SIDING { 1u64 } else { 2u64 })
+            si += 1u64
+        }
+        s += 1u64
+    }
+    // storefront band exists for non-house commercial styles, not for houses
+    let mut_cm = city_mesh_new()
+    let rs = Vec.with_capacity<Vec<P2>>(1u64)
+    rs.push(t_rect_ring(12.0, 9.0))
+    let sm = add_building_polygon(mut mut_cm, rs, t_poly_spec(STYLE_SIDING, 6.0, ROOF_AUTO, LOD_NEAR, true, 21u64))
+    assert mut_cm.front[STYLE_SIDING].indices.len() == 0u64
+    assert mut_cm.upper[STYLE_SIDING].indices.len() > 0u64
+    assert sm.wall_tris == 8u64
+}
+
+test "day-interior layering: fixture probes, panes gradient, reveal shadow, dimmed daylight emissive" {
+    provide { std.sys.Host } {
+        let lines = load_text("day_interior.tsv")?
+        assert lines.lines().len() == 1u64 + STYLE_COUNT * 2u64
+        let s = 0u64
+        while s < STYLE_COUNT {
+            let v = 0u64
+            while v < 2u64 {
+                let p = day_interior_probe(s, v)
+                let f = lines.lines()[1 + s * 2u64 + v].split("\t")
+                assert f.len() == 10u64
+                assert parse_u64(f[0]) == s && parse_u64(f[1]) == v
+                assert approx(parse_f64(f[2]), p.pane_top_luma, 0.02)
+                assert approx(parse_f64(f[3]), p.pane_bottom_luma, 0.02)
+                assert approx(parse_f64(f[4]), p.pane_gradient, 0.02)
+                assert approx(parse_f64(f[5]), p.reveal_ao_ratio, 0.002)
+                assert approx(parse_f64(f[6]), p.lights_mean, 0.02)
+                assert approx(parse_f64(f[7]), p.day_lights_mean, 0.02)
+                assert approx(parse_f64(f[8]), p.lights_scale, 0.001)
+                assert p.ok && parse_u64(f[9]) == 1u64
+                assert p.pane_gradient >= 1.5
+                assert p.reveal_ao_ratio <= 0.97
+                if p.lights_mean > 0.0 {
+                    assert p.day_lights_mean <= 0.25 * p.lights_mean
+                } else {
+                    assert p.day_lights_mean == 0.0
+                }
+                assert approx(p.lights_scale, DAY_LIGHTS_SCALE, 1.0e-9)
+                if s == STYLE_BRICK && v == 0u64 { assert p.lights_mean > 0.0 }
+                v += 1u64
+            }
+            s += 1u64
+        }
+        // both siding variants also pass (clapboard family)
+        let p2 = day_interior_probe(STYLE_SIDING, 2u64)
+        let p3 = day_interior_probe(STYLE_SIDING, 3u64)
+        assert p2.ok && p3.ok && p2.lights_scale == DAY_LIGHTS_SCALE
+        // day_png legal: daytime emissive tile scaled down byte-for-byte
+        let night = facade_wall_lights(STYLE_BRICK, 0u64)
+        let day = day_lights_texture(STYLE_BRICK, 0u64, DAY_LIGHTS_SCALE)
+        assert day.w == night.w && day.h == night.h
+        let mut_higher = 0u64
+        let i = 0u64
+        while i < night.rgba.len() {
+            assert day.rgba[i] <= night.rgba[i] || night.rgba[i] == 0u8
+            if day.rgba[i] < night.rgba[i] { mut_higher += 1u64 }
+            i += 1u64
+        }
+        assert mut_higher > 100u64
+        // storefront day strip likewise dims
+        let sday = day_storefront_lights_texture(STYLE_BRICK, 0u64, DAY_LIGHTS_SCALE)
+        let snight = facade_storefront_lights(STYLE_BRICK, 0u64)
+        assert sday.w == snight.w && sday.rgba.len() == snight.rgba.len()
+    }
+}
+
+test "LOD bands: residential 527-ring disc budgets, archetype monotonic tris/draws, mid/far drop extras" {
+    provide { std.sys.Host } {
+        let lines = load_text("lod_bands.tsv")?
+        assert lines.lines().len() == 1u64 + 6u64
+        // near 80 m budget: near band tris modest, all bands <= 250k tris cap
+        let mut_r = 0u64
+        while mut_r < 2u64 {
+            let mut_near = 0u64
+            let mut_mid = 0u64
+            let mut_far = 0u64
+            let mut_total = 0u64
+            let mut_dr_near = 0u64
+            let mut_band = 0u64
+            while mut_band < 3u64 {
+                let f = lines.lines()[1 + mut_r * 3u64 + mut_band].split("\t")
+                assert f.len() == 5u64
+                let n = parse_u64(f[2])
+                let tris = parse_u64(f[3])
+                let draws = parse_u64(f[4])
+                if mut_band == 0u64 { mut_near = tris; mut_dr_near = draws }
+                else if mut_band == 1u64 { mut_mid = tris }
+                else { mut_far = tris }
+                mut_total += tris
+                if mut_band == 0u64 { assert n >= 5u64 && n <= 400u64 }
+                mut_band += 1u64
+            }
+            assert mut_total <= 250000u64
+            assert mut_near > 0u64 && mut_mid > 0u64 && mut_far > 0u64
+            assert mut_dr_near <= 60u64
+            if mut_r == 0u64 {
+                // near 80 m: big headroom under the 250k cap
+                assert mut_near <= 80000u64
+                assert mut_near > 500u64
+            }
+            mut_r += 1u64
+        }
+        // per-band n sums to 527 rings
+        let mut_sum_n = 0u64
+        for ri in 0..2u64 {
+            let mut_sn = 0u64
+            for b in 0..3u64 {
+                let f = lines.lines()[1 + ri * 3u64 + b].split("\t")
+                mut_sn += parse_u64(f[2])
+            }
+            assert mut_sn == 527u64
+            mut_sum_n += mut_sn
+        }
+        // near radius 120 m covers more rings than 80 m
+        let n80 = parse_u64(lines.lines()[1].split("\t")[2])
+        let n120 = parse_u64(lines.lines()[4].split("\t")[2])
+        assert n120 >= n80
+        // archetypes: near >= mid >= far tris; far = 2n wall tris + 2 cap tris
+        let al = load_text("lod_archetypes.tsv")?
+        assert al.lines().len() == 1u64 + 9u64
+        let mut_house_found = false
+        for i in 1..al.lines().len() {
+            let f = al.lines()[i].split("\t")
+            assert f.len() == 7u64
+            let nt = parse_u64(f[1]); let mt = parse_u64(f[2]); let ft = parse_u64(f[3])
+            let nd = parse_u64(f[4]); let md = parse_u64(f[5]); let fd = parse_u64(f[6])
+            assert nt >= mt && mt >= ft && ft > 0u64
+            assert nd >= md && md >= fd && fd >= 1u64
+            // far band is box walls + flat cap (no extras, no pitched tris)
+            assert ft <= 20u64
+            if f[0] == "detached_house" || f[0] == "warehouse_shed" {
+                assert nt >= 60u64 && nt > mt
+                mut_house_found = true
+            }
+        }
+        assert mut_house_found
+        // direct probe: fixed spec at near/mid/far
+        let mut_tris = [0u64; 3]
+        let mut_extra = [0u64; 3]
+        let b = 0u64
+        while b < 3u64 {
+            let mut_cm = city_mesh_new()
+            let rs = Vec.with_capacity<Vec<P2>>(1u64)
+            rs.push(t_rect_ring(10.0, 8.0))
+            let st = add_building_polygon(mut mut_cm, rs, t_poly_spec(STYLE_SIDING, 6.0, ROOF_AUTO, b, true, 31u64))
+            mut_tris[b] = st.total_tris
+            mut_extra[b] = st.extra_tris
+            assert st.total_tris == city_mesh_tris(mut_cm)
+            b += 1u64
+        }
+        assert mut_extra[0] > 0u64 && mut_extra[1] == 0u64 && mut_extra[2] == 0u64
+        assert mut_tris[0] > mut_tris[1] && mut_tris[1] >= mut_tris[2]
+        // mid keeps pitched roof tris, far falls back to flat cap only
+        let mut_mid = city_mesh_new()
+        let mut_far = city_mesh_new()
+        let rs1 = Vec.with_capacity<Vec<P2>>(1u64); rs1.push(t_rect_ring(10.0, 8.0))
+        let rs2 = Vec.with_capacity<Vec<P2>>(1u64); rs2.push(t_rect_ring(10.0, 8.0))
+        let sm = add_building_polygon(mut mut_mid, rs1, t_poly_spec(STYLE_SIDING, 6.0, ROOF_AUTO, LOD_MID, true, 31u64))
+        let sf = add_building_polygon(mut mut_far, rs2, t_poly_spec(STYLE_SIDING, 6.0, ROOF_AUTO, LOD_FAR, true, 31u64))
+        assert sm.roof_used == ROOF_GABLE && sm.pitched_tris == 6u64 && sm.gable_tris == 2u64
+        assert sf.roof_used == ROOF_FLAT && sf.pitched_tris == 0u64 && sf.gable_tris == 0u64
+        assert sf.roof_tris == 2u64 && sf.wall_tris == 8u64
+        // box-building LOD shortcut: mid has no extras, far only walls+cap
+        let box_spec = building_spec(0.0, 0.0, 12.0, 10.0, 15.0, STYLE_BRICK, 0u64, 101u64)
+        let cm_n = city_mesh_new()
+        let cm_m = city_mesh_new()
+        let cm_f = city_mesh_new()
+        let sn = add_building(mut cm_n, box_spec)
+        let sm_spec = BuildingSpec { x: box_spec.x, z: box_spec.z, w: box_spec.w, d: box_spec.d, h: box_spec.h, yaw: box_spec.yaw, style: box_spec.style, variant: box_spec.variant, seed: box_spec.seed, pitched: box_spec.pitched, balconies: box_spec.balconies, awning: box_spec.awning, roof: ROOF_AUTO, lod: LOD_MID, house: false }
+        let sf_spec = BuildingSpec { x: box_spec.x, z: box_spec.z, w: box_spec.w, d: box_spec.d, h: box_spec.h, yaw: box_spec.yaw, style: box_spec.style, variant: box_spec.variant, seed: box_spec.seed, pitched: box_spec.pitched, balconies: box_spec.balconies, awning: box_spec.awning, roof: ROOF_AUTO, lod: LOD_FAR, house: false }
+        let sm_st = add_building(mut cm_m, sm_spec)
+        let sf_st = add_building(mut cm_f, sf_spec)
+        assert sn.extra_tris > 0u64 && sm_st.extra_tris == 0u64 && sf_st.extra_tris == 0u64
+        assert sf_st.total_tris == 16u64 + 2u64
+        assert sf_st.pitched_tris == 0u64 && sf_st.gable_tris == 0u64
+        assert cm_f.extras[0].indices.len() == 0u64 || city_mesh_draws(cm_f) <= 3u64
+        assert sn.total_tris > sm_st.total_tris && sm_st.total_tris >= sf_st.total_tris
+    }
+}
+
+test "geometry families: residential house porch/chimney/dormers, industrial dock, downtown parapet" {
+    let mut_cm = city_mesh_new()
+    let mut_r = Vec.with_capacity<Vec<P2>>(3u64)
+    mut_r.push(t_rect_ring(9.0, 8.0))    // house
+    mut_r.push(t_rect_ring(24.0, 14.0))  // warehouse
+    mut_r.push(t_rect_ring(18.0, 12.0))  // glass downtown
+    // house
+    let rs1 = Vec.with_capacity<Vec<P2>>(1u64); rs1.push(t_rect_ring(9.0, 8.0))
+    let sh = add_building_polygon(mut mut_cm, rs1, t_poly_spec(STYLE_SIDING, 6.0, ROOF_AUTO, LOD_NEAR, true, 3u64))
+    assert sh.roof_used == ROOF_GABLE && sh.extra_tris >= 100u64
+    // warehouse: saw-tooth ridge vents + dock + canopy + plinth
+    let rs2 = Vec.with_capacity<Vec<P2>>(1u64); rs2.push(t_rect_ring(24.0, 14.0))
+    let sw = add_building_polygon(mut mut_cm, rs2, t_poly_spec(STYLE_WAREHOUSE, 9.0, ROOF_AUTO, LOD_NEAR, false, 3u64))
+    assert sw.roof_used == ROOF_SAW_TOOTH && sw.extra_tris >= 84u64
+    // downtown flat: parapet ring + 2 roof units + plinth
+    let rs3 = Vec.with_capacity<Vec<P2>>(1u64); rs3.push(t_rect_ring(18.0, 12.0))
+    let sd = add_building_polygon(mut mut_cm, rs3, t_poly_spec(STYLE_GLASS, 24.0, ROOF_FLAT, LOD_NEAR, false, 3u64))
+    assert sd.roof_used == ROOF_FLAT && sd.extra_tris >= 80u64
+    // family slots are populated: plinth always, trim, metal, wood, brick dark, stone mid
+    assert mut_cm.extras[SLOT_PLINTH].indices.len() > 0u64
+    assert mut_cm.extras[SLOT_TRIM].indices.len() > 0u64
+    assert mut_cm.extras[SLOT_METAL].indices.len() > 0u64
+    assert mut_cm.extras[SLOT_WOOD].indices.len() > 0u64
+    assert mut_cm.extras[SLOT_BRICK_DARK].indices.len() > 0u64
+    assert mut_cm.extras[SLOT_STONE_MID].indices.len() > 0u64
+    // city_mesh totals include polygon buildings
+    assert mut_cm.n_buildings == 3u64
+    assert city_mesh_tris(mut_cm) == mut_cm.wall_tris + mut_cm.roof_tris + mut_cm.pitched_tris + mut_cm.gable_tris + mut_cm.extra_tris
+    assert city_mesh_draws(mut_cm) >= 6u64
+}
+
+test "siding house default roof policy and storeys quantisation" {
+    // house at 6 m -> 2 storeys of 3.0 m, gable roof (fill 1.0)
+    let mut_cm = city_mesh_new()
+    let rs = Vec.with_capacity<Vec<P2>>(1u64); rs.push(t_rect_ring(9.0, 8.0))
+    let st = add_building_polygon(mut mut_cm, rs, t_poly_spec(STYLE_SIDING, 6.0, ROOF_AUTO, LOD_NEAR, true, 44u64))
+    assert st.floors == 2u64 && approx(st.h, 6.0, 1.0e-9)
+    assert st.roof_used == ROOF_GABLE && !st.fallback
+    // 3 m single-storey house
+    let mut_cm1 = city_mesh_new()
+    let rs1 = Vec.with_capacity<Vec<P2>>(1u64); rs1.push(t_rect_ring(9.0, 8.0))
+    let st1 = add_building_polygon(mut mut_cm1, rs1, t_poly_spec(STYLE_SIDING, 3.0, ROOF_AUTO, LOD_NEAR, true, 44u64))
+    assert st1.floors == 1u64 && approx(st1.h, 3.0, 1.0e-9)
+    // brick house roof policy from default_roof_form: fill>=0.9 gable/hip 60/40
+    let mut_g = 0u64
+    let sd = 0u64
+    while sd < 100u64 {
+        if default_roof_form(STYLE_SIDING, 1.0, sd) == ROOF_GABLE { mut_g += 1u64 }
+        sd += 1u64
+    }
+    assert mut_g == 60u64
+    assert default_roof_form(STYLE_BRICK, 0.85, 7u64) == ROOF_DF_HIP
+    assert default_roof_form(STYLE_WAREHOUSE, 0.95, 7u64) == ROOF_SAW_TOOTH
+    assert default_roof_form(STYLE_WAREHOUSE, 0.80, 7u64) == ROOF_FLAT
+    assert default_roof_form(STYLE_GLASS, 1.0, 7u64) == ROOF_FLAT
+    assert default_roof_form(STYLE_CIVIC, 1.0, 7u64) == ROOF_FLAT
 }

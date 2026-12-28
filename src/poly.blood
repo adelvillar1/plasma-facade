@@ -1,0 +1,1798 @@
+/// Polygon-footprint building geometry for `facade` v0.6.0: exact-ring
+/// walls with metric UV fit and per-wall u orientation, exact-ring flat roofs
+/// (with optional holes via bridging ear-clip), OBB gable/hip roofs with
+/// closed overhangs (eave/gable ends + underside), saw-tooth and mansard
+/// roofs, the distance-field hip roof (`df.blood`), LOD bands (near / mid /
+/// far), per-style metric `detail_scale` constants and the geometry families
+/// (residential house extras, industrial shed extras, downtown parapet/units).
+///
+/// Coordinates: ring vertices are (x, z) in metres, CCW (positive signed
+/// area); y is up. All output goes into a `CityMesh` so consumers batch
+/// polygons exactly like box buildings (per style: upper/front/roofs/pitched/
+/// gables; extras per tint slot).
+namespace facade
+
+// ---------------------------------------------------------------- LOD bands
+
+/// LOD band ids for `BuildingSpec.lod`: near = walls + roof + extras,
+/// mid = walls + roof, far = box + flat cap (no pitched roof, no extras).
+pub const LOD_NEAR: u64 = 0
+pub const LOD_MID: u64 = 1
+pub const LOD_FAR: u64 = 2
+pub const LOD_BAND_COUNT: u64 = 3
+
+/// Default near-radius (m) and mid-radius (m) used by the residential LOD
+/// budget fixture: near <= 80 m, mid <= 300 m, far beyond.
+pub const LOD_NEAR_RADIUS_M: f64 = 80.0
+pub const LOD_MID_RADIUS_M: f64 = 300.0
+
+/// LOD band for an eye distance given near/mid radii.
+pub fn lod_band_for(dist_m: f64, near_r: f64, mid_r: f64) -> u64 {
+    if dist_m <= near_r { LOD_NEAR } else if dist_m <= mid_r { LOD_MID } else { LOD_FAR }
+}
+
+// ---------------------------------------------------------------- 2D / 3D types
+
+@derive(Copy, Eq, Default)
+pub struct P2 {
+    pub x: f64
+    pub z: f64
+}
+
+pub fn P2.new(x: f64, z: f64) -> P2 { P2 { x: x, z: z } }
+
+pub fn p2_dist(a: P2, b: P2) -> f64 {
+    std.f64.sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z))
+}
+
+@derive(Copy, Eq, Default)
+pub struct V3 {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+pub fn V3.new(x: f64, y: f64, z: f64) -> V3 { V3 { x: x, y: y, z: z } }
+
+pub struct Tri3 {
+    pub a: V3
+    pub b: V3
+    pub c: V3
+}
+
+pub fn fmin_f(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+pub fn fmax_f(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+
+pub fn same_pt(a: P2, b: P2) -> bool {
+    std.f64.abs(a.x - b.x) < 1.0e-9 && std.f64.abs(a.z - b.z) < 1.0e-9
+}
+
+pub fn orient2p(a: P2, b: P2, c: P2) -> f64 {
+    (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+}
+
+/// Shoelace signed area (positive for CCW in the x-right / z-up plane).
+pub fn signed_area(r: [P2]) -> f64 {
+    let n = r.len()
+    if n < 3u64 { return 0.0 }
+    let s = 0.0
+    let i = 0u64
+    while i < n {
+        let a = r[i]
+        let b = r[(i + 1u64) % n]
+        s += a.x * b.z - b.x * a.z
+        i += 1u64
+    }
+    s * 0.5
+}
+
+pub fn ring_perimeter(r: [P2]) -> f64 {
+    let n = r.len()
+    if n < 2u64 { return 0.0 }
+    let s = 0.0
+    let i = 0u64
+    while i < n {
+        s += p2_dist(r[i], r[(i + 1u64) % n])
+        i += 1u64
+    }
+    s
+}
+
+/// Centroid (vertex mean) of a ring.
+pub fn ring_centroid(r: [P2]) -> P2 {
+    let s = 0.0
+    let sz = 0.0
+    let i = 0u64
+    while i < r.len() {
+        s += r[i].x
+        sz += r[i].z
+        i += 1u64
+    }
+    if r.len() > 0u64 { P2.new(s / r.len().to_f64(), sz / r.len().to_f64()) } else { P2.new(0.0, 0.0) }
+}
+
+/// Ring bounds (min_x, max_x, min_z, max_z).
+pub fn ring_bounds(r: [P2]) -> (f64, f64, f64, f64) {
+    if r.len() == 0u64 { return (0.0, 0.0, 0.0, 0.0) }
+    let mut_xmin = r[0].x
+    let mut_xmax = r[0].x
+    let mut_zmin = r[0].z
+    let mut_zmax = r[0].z
+    let i = 1u64
+    while i < r.len() {
+        if r[i].x < mut_xmin { mut_xmin = r[i].x }
+        if r[i].x > mut_xmax { mut_xmax = r[i].x }
+        if r[i].z < mut_zmin { mut_zmin = r[i].z }
+        if r[i].z > mut_zmax { mut_zmax = r[i].z }
+        i += 1u64
+    }
+    (mut_xmin, mut_xmax, mut_zmin, mut_zmax)
+}
+
+/// Ray-casting point-in-polygon (boundary counts as inside).
+pub fn point_in_ring(p: P2, r: [P2]) -> bool {
+    let n = r.len()
+    if n < 3u64 { return false }
+    let inside = false
+    let i = 0u64
+    while i < n {
+        let a = r[i]
+        let b = r[(i + 1u64) % n]
+        let cross = (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x)
+        if std.f64.abs(cross) < 1.0e-9 {
+            let within = p.x >= fmin_f(a.x, b.x) - 1.0e-9 && p.x <= fmax_f(a.x, b.x) + 1.0e-9
+                && p.z >= fmin_f(a.z, b.z) - 1.0e-9 && p.z <= fmax_f(a.z, b.z) + 1.0e-9
+            if within { return true }
+        }
+        if (a.z > p.z) != (b.z > p.z) {
+            let xint = a.x + (p.z - a.z) * (b.x - a.x) / (b.z - a.z)
+            if p.x < xint { inside = !inside }
+        }
+        i += 1u64
+    }
+    inside
+}
+
+fn orient2(a: P2, b: P2, c: P2) -> f64 {
+    (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+}
+
+/// Proper crossing of segments ab and cd (strictly interior to both).
+pub fn segs_proper_cross(a: P2, b: P2, c: P2, d: P2) -> bool {
+    let o1 = orient2(a, b, c)
+    let o2 = orient2(a, b, d)
+    let o3 = orient2(c, d, a)
+    let o4 = orient2(c, d, b)
+    let eps = 1.0e-12
+    ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) && ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
+}
+
+/// True when p lies on the closed segment ab (within 1e-9).
+pub fn pt_on_seg(p: P2, a: P2, b: P2) -> bool {
+    if std.f64.abs(orient2p(a, b, p)) > 1.0e-9 { return false }
+    fmin_f(a.x, b.x) - 1.0e-9 <= p.x && p.x <= fmax_f(a.x, b.x) + 1.0e-9
+        && fmin_f(a.z, b.z) - 1.0e-9 <= p.z && p.z <= fmax_f(a.z, b.z) + 1.0e-9
+}
+
+/// True for any intersection of the closed segments ab and cd.
+pub fn segs_touch(a: P2, b: P2, c: P2, d: P2) -> bool {
+    if segs_proper_cross(a, b, c, d) { return true }
+    if pt_on_seg(c, a, b) || pt_on_seg(d, a, b) { return true }
+    if pt_on_seg(a, c, d) || pt_on_seg(b, c, d) { return true }
+    false
+}
+
+/// True when the polygon loop is simple (no crossing / collinear overlap).
+pub fn loop_is_simple(pts: [P2]) -> bool {
+    let n = pts.len()
+    if n < 3u64 { return false }
+    let i = 0u64
+    while i < n {
+        let a = pts[i]
+        let b = pts[(i + 1u64) % n]
+        if p2_dist(a, b) < 1.0e-9 { return false }
+        i += 1u64
+    }
+    let i2 = 0u64
+    while i2 < n {
+        let a = pts[i2]
+        let b = pts[(i2 + 1u64) % n]
+        let j = i2 + 1u64
+        while j < n {
+            if (j + 1u64) % n != i2 {
+                let c = pts[j]
+                let d = pts[(j + 1u64) % n]
+                if segs_proper_cross(a, b, c, d) { return false }
+                if std.f64.abs(orient2p(a, b, c)) < 1.0e-9 && std.f64.abs(orient2p(a, b, d)) < 1.0e-9 {
+                    let ex = b.x - a.x
+                    let ez = b.z - a.z
+                    let l2 = ex * ex + ez * ez
+                    let tc = ((c.x - a.x) * ex + (c.z - a.z) * ez) / l2
+                    let td = ((d.x - a.x) * ex + (d.z - a.z) * ez) / l2
+                    let lo = fmin_f(tc, td)
+                    let hi = fmax_f(tc, td)
+                    if hi > 1.0e-9 && lo < 1.0 - 1.0e-9 { return false }
+                }
+            }
+            j += 1u64
+        }
+        i2 += 1u64
+    }
+    true
+}
+
+/// True when any edge of A properly crosses an edge of B.
+pub fn loops_cross(a_loop: [P2], b_loop: [P2]) -> bool {
+    let na = a_loop.len()
+    let nb = b_loop.len()
+    let i = 0u64
+    while i < na {
+        let a = a_loop[i]
+        let b = a_loop[(i + 1u64) % na]
+        let j = 0u64
+        while j < nb {
+            let c = b_loop[j]
+            let d = b_loop[(j + 1u64) % nb]
+            if segs_proper_cross(a, b, c, d) { return true }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// True when loop B lies strictly inside loop A.
+pub fn loop_inside(b_loop: [P2], a_loop: [P2]) -> bool {
+    let i = 0u64
+    while i < b_loop.len() {
+        let p = b_loop[i]
+        if !point_in_ring(p, a_loop) { return false }
+        let q = b_loop[(i + 1u64) % b_loop.len()]
+        if !point_in_ring(P2.new(0.5 * (p.x + q.x), 0.5 * (p.z + q.z)), a_loop) { return false }
+        i += 1u64
+    }
+    let i2 = 0u64
+    while i2 < b_loop.len() {
+        let p = b_loop[i2]
+        let j = 0u64
+        while j < a_loop.len() {
+            if std.f64.abs(p.x - a_loop[j].x) < 1.0e-7 && std.f64.abs(p.z - a_loop[j].z) < 1.0e-7 { return false }
+            j += 1u64
+        }
+        i2 += 1u64
+    }
+    !loops_cross(b_loop, a_loop)
+}
+
+/// True when p lies in the region (inside outer, outside every hole).
+pub fn pt_in_region(p: P2, outer: [P2], holes: [[P2]]) -> bool {
+    if !point_in_ring(p, outer) { return false }
+    let i = 0u64
+    while i < holes.len() {
+        if point_in_ring(p, holes[i]) { return false }
+        i += 1u64
+    }
+    true
+}
+
+@derive(Copy, Eq)
+pub struct CleanStats {
+    pub dropped_dup: u64
+    pub dropped_short: u64
+    pub dropped_collinear: u64
+    pub flipped: u64
+    pub in_verts: u64
+    pub out_verts: u64
+    pub area: f64
+    pub ok: bool
+}
+
+/// Cleans a raw ring (dupes, short edges, collinear vertices, CCW orient).
+pub fn clean_ring(pts: [P2], min_edge: f64, collinear_sin: f64) -> (Vec<P2>, CleanStats) {
+    let st = CleanStats {
+        dropped_dup: 0u64
+        dropped_short: 0u64
+        dropped_collinear: 0u64
+        flipped: 0u64
+        in_verts: pts.len()
+        out_verts: 0u64
+        area: 0.0
+        ok: false
+    }
+    let v = Vec.with_capacity<P2>(pts.len())
+    let i = 0u64
+    while i < pts.len() {
+        let p = pts[i]
+        let dup = if v.len() > 0u64 {
+            let q = v[v.len() - 1u64]
+            p2_dist(p, q) < 0.0001
+        } else { false }
+        if dup { st.dropped_dup += 1u64 } else { v.push(p) }
+        i += 1u64
+    }
+    if v.len() > 1u64 {
+        let a = v[0]
+        let b = v[v.len() - 1u64]
+        if p2_dist(a, b) < 0.0001 {
+            let _dp = v.pop() ?? P2.new(0.0, 0.0)
+            st.dropped_dup += 1u64
+        }
+    }
+    let changed = true
+    let guard = 0u64
+    while changed && guard < 64u64 {
+        changed = false
+        guard += 1u64
+        let n = v.len()
+        if n >= 4u64 {
+            let j = 0u64
+            let hit = -1i64
+            while j < n && hit < 0i64 {
+                let a = v[j]
+                let b = v[(j + 1u64) % n]
+                if p2_dist(a, b) < min_edge { hit = j.to_i64() }
+                j += 1u64
+            }
+            if hit >= 0i64 {
+                let k = (hit.to_u64() + 1u64) % n
+                let _tk = std.Vec.remove(mut v, k) ?? P2.new(0.0, 0.0)
+                st.dropped_short += 1u64
+                changed = true
+            }
+        }
+        let n2 = v.len()
+        if !changed && n2 >= 4u64 {
+            let j = 0u64
+            let hit = -1i64
+            while j < n2 && hit < 0i64 {
+                let a = v[(j + n2 - 1u64) % n2]
+                let b = v[j]
+                let c = v[(j + 1u64) % n2]
+                let ax = b.x - a.x
+                let az = b.z - a.z
+                let bx = c.x - b.x
+                let bz = c.z - b.z
+                let la = std.f64.sqrt(ax * ax + az * az)
+                let lb = std.f64.sqrt(bx * bx + bz * bz)
+                if la > 1.0e-9 && lb > 1.0e-9 {
+                    let cross = ax * bz - az * bx
+                    let sn = std.f64.abs(cross) / (la * lb)
+                    if sn < collinear_sin { hit = j.to_i64() }
+                } else {
+                    hit = j.to_i64()
+                }
+                j += 1u64
+            }
+            if hit >= 0i64 {
+                let _tk = std.Vec.remove(mut v, hit.to_u64()) ?? P2.new(0.0, 0.0)
+                st.dropped_collinear += 1u64
+                changed = true
+            }
+        }
+    }
+    let a = signed_area(v.view_of())
+    if a < 0.0 {
+        v.reverse()
+        st.flipped = 1u64
+    }
+    let a2 = signed_area(v.view_of())
+    st.area = a2
+    st.out_verts = v.len()
+    st.ok = v.len() >= 3u64 && a2 > 4.0
+    (v, st)
+}
+
+/// Insertion-sorted copy of points by (x, z).
+pub fn sort_pts(pts: [P2]) -> Vec<P2> {
+    let v = Vec.with_capacity<P2>(pts.len())
+    let i = 0u64
+    while i < pts.len() {
+        v.push(pts[i])
+        i += 1u64
+    }
+    let k = 1u64
+    while k < v.len() {
+        let cur = v[k]
+        let j = k
+        while j > 0u64 {
+            let pr = v[j - 1u64]
+            let gt = pr.x > cur.x || (pr.x == cur.x && pr.z > cur.z)
+            if gt {
+                v[j] = pr
+                j -= 1u64
+            } else {
+                break
+            }
+        }
+        v[j] = cur
+        k += 1u64
+    }
+    v
+}
+
+/// Andrew monotone-chain convex hull (CCW).
+pub fn convex_hull(pts: [P2]) -> Vec<P2> {
+    let s = sort_pts(pts)
+    let n = s.len()
+    let out = Vec.with_capacity<P2>(n + 1u64)
+    if n < 3u64 {
+        let i = 0u64
+        while i < n {
+            out.push(s[i])
+            i += 1u64
+        }
+        return out
+    }
+    let i = 0u64
+    while i < n {
+        let p = s[i]
+        while out.len() >= 2u64 {
+            let a = out[out.len() - 2u64]
+            let b = out[out.len() - 1u64]
+            if orient2(a, b, p) <= 0.0 { let _dp = out.pop() ?? P2.new(0.0, 0.0) } else { break }
+        }
+        out.push(p)
+        i += 1u64
+    }
+    let lower_len = out.len() + 1u64
+    let j = n
+    while j > 0u64 {
+        j -= 1u64
+        let p = s[j]
+        while out.len() >= lower_len {
+            let a = out[out.len() - 2u64]
+            let b = out[out.len() - 1u64]
+            if orient2(a, b, p) <= 0.0 { let _dp = out.pop() ?? P2.new(0.0, 0.0) } else { break }
+        }
+        out.push(p)
+    }
+    let _dp = out.pop() ?? P2.new(0.0, 0.0)
+    out
+}
+
+@derive(Copy, Eq)
+pub struct Obb {
+    pub cx: f64
+    pub cz: f64
+    pub w: f64
+    pub h: f64
+    pub angle: f64
+    pub area: f64
+}
+
+/// OBB-local (u along w, v across h) -> world (x, z).
+pub fn obb_world(o: Obb, u: f64, v: f64) -> P2 {
+    let ca = std.f64.cos(o.angle)
+    let sa = std.f64.sin(o.angle)
+    P2.new(o.cx + u * ca - v * sa, o.cz + u * sa + v * ca)
+}
+
+/// Minimum-area oriented bounding box over convex-hull edges (returns w >= h).
+pub fn min_area_rect(r: [P2]) -> Obb {
+    let hull = convex_hull(r)
+    let n = hull.len()
+    if n < 3u64 {
+        return Obb { cx: 0.0, cz: 0.0, w: 0.0, h: 0.0, angle: 0.0, area: 0.0 }
+    }
+    let best = Obb { cx: 0.0, cz: 0.0, w: 0.0, h: 0.0, angle: 0.0, area: 1.0e30 }
+    let i = 0u64
+    while i < n {
+        let p0 = hull[i]
+        let p1 = hull[(i + 1u64) % n]
+        let dx = p1.x - p0.x
+        let dz = p1.z - p0.z
+        let l = std.f64.sqrt(dx * dx + dz * dz)
+        if l > 1.0e-9 {
+            let ux = dx / l
+            let uz = dz / l
+            let vx = -uz
+            let vz = ux
+            let umin = 1.0e30
+            let umax = -1.0e30
+            let vmin = 1.0e30
+            let vmax = -1.0e30
+            let j = 0u64
+            while j < n {
+                let q = hull[j]
+                let uu = q.x * ux + q.z * uz
+                let vv = q.x * vx + q.z * vz
+                if uu < umin { umin = uu }
+                if uu > umax { umax = uu }
+                if vv < vmin { vmin = vv }
+                if vv > vmax { vmax = vv }
+                j += 1u64
+            }
+            let w0 = umax - umin
+            let h0 = vmax - vmin
+            let area = w0 * h0
+            if area < best.area - 1.0e-9 {
+                let cu = 0.5 * (umin + umax)
+                let cv = 0.5 * (vmin + vmax)
+                let cx = cu * ux + cv * vx
+                let cz = cu * uz + cv * vz
+                if w0 >= h0 {
+                    let ang = std.f64.atan2(uz, ux)
+                    best = Obb { cx: cx, cz: cz, w: w0, h: h0, angle: ang, area: area }
+                } else {
+                    let ang = std.f64.atan2(vz, vx)
+                    best = Obb { cx: cx, cz: cz, w: h0, h: w0, angle: ang, area: area }
+                }
+            }
+        }
+        i += 1u64
+    }
+    best
+}
+
+/// Ear clipping of a CCW simple polygon: returns (flat index triplets, ok).
+pub fn earclip(r: [P2], eps: f64) -> (Vec<u32>, bool) {
+    let n = r.len()
+    let idx = Vec.with_capacity<u32>(n)
+    let i = 0u64
+    while i < n {
+        idx.push(i.to_u32())
+        i += 1u64
+    }
+    let out = Vec.with_capacity<u32>(if n >= 3u64 { (n - 2u64) * 3u64 } else { 0u64 })
+    let mut_guard = 0u64
+    while idx.len() > 3u64 && mut_guard < n * n + 8u64 {
+        mut_guard += 1u64
+        let m = idx.len()
+        let clip = -1i64
+        let j = 0u64
+        while j < m && clip < 0i64 {
+            let ia = idx[(j + m - 1u64) % m]
+            let ib = idx[j]
+            let ic = idx[(j + 1u64) % m]
+            let a = r[ia.to_u64()]
+            let b = r[ib.to_u64()]
+            let c = r[ic.to_u64()]
+            let cross = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+            if cross > eps {
+                let mut_bad = false
+                let k = 0u64
+                while k < m && !mut_bad {
+                    let ik = idx[k]
+                    if ik != ia && ik != ib && ik != ic {
+                        let p = r[ik.to_u64()]
+                        if pt_in_tri(p, a, b, c, eps) { mut_bad = true }
+                    }
+                    k += 1u64
+                }
+                if !mut_bad { clip = j.to_i64() }
+            }
+            j += 1u64
+        }
+        if clip < 0i64 { return (out, false) }
+        let c0 = clip.to_u64()
+        let ia = idx[(c0 + m - 1u64) % m]
+        let ib = idx[c0]
+        let ic = idx[(c0 + 1u64) % m]
+        out.push(ia)
+        out.push(ib)
+        out.push(ic)
+        let _tk = std.Vec.remove(mut idx, c0) ?? 0u32
+    }
+    if idx.len() == 3u64 {
+        out.push(idx[0])
+        out.push(idx[1])
+        out.push(idx[2])
+    }
+    let ok = out.len() / 3u64 == n - 2u64
+    (out, ok)
+}
+
+fn pt_in_tri(p: P2, a: P2, b: P2, c: P2, eps: f64) -> bool {
+    let d1 = orient2(a, b, p)
+    let d2 = orient2(b, c, p)
+    let d3 = orient2(c, a, p)
+    let neg = -eps
+    d1 >= neg && d2 >= neg && d3 >= neg
+}
+
+// ---------------------------------------------------------------- roof forms
+
+pub const ROOF_OVERHANG_M: f64 = 0.4
+
+/// Outward horizontal direction of the OBB u (long) axis.
+pub fn obb_dir_u(o: Obb, sgn: f64) -> V3 {
+    let ca = std.f64.cos(o.angle)
+    let sa = std.f64.sin(o.angle)
+    V3.new(sgn * ca, 0.0, sgn * sa)
+}
+
+/// Outward horizontal direction of the OBB v (short) axis.
+pub fn obb_dir_v(o: Obb, sgn: f64) -> V3 {
+    let ca = std.f64.cos(o.angle)
+    let sa = std.f64.sin(o.angle)
+    V3.new(sgn * -sa, 0.0, sgn * ca)
+}
+
+pub fn obb_v3(o: Obb, u: f64, v: f64, y: f64) -> V3 {
+    let q = obb_world(o, u, v)
+    V3.new(q.x, y, q.z)
+}
+
+pub fn push_tri_up(mut out: Vec<Tri3>, p: V3, q: V3, r: V3) -> () {
+    let ny = (q.z - p.z) * (r.x - p.x) - (q.x - p.x) * (r.z - p.z)
+    if ny < -1.0e-14 {
+        out.push(Tri3 { a: p, b: r, c: q })
+    } else if ny > 1.0e-14 {
+        out.push(Tri3 { a: p, b: q, c: r })
+    }
+}
+
+pub fn push_tri_down(mut out: Vec<Tri3>, p: V3, q: V3, r: V3) -> () {
+    let ny = (q.z - p.z) * (r.x - p.x) - (q.x - p.x) * (r.z - p.z)
+    if ny > 1.0e-14 {
+        out.push(Tri3 { a: p, b: r, c: q })
+    } else if ny < -1.0e-14 {
+        out.push(Tri3 { a: p, b: q, c: r })
+    }
+}
+
+pub fn push_tri_dir(mut out: Vec<Tri3>, p: V3, q: V3, r: V3, desired: V3) -> () {
+    let ux = q.x - p.x
+    let uy = q.y - p.y
+    let uz = q.z - p.z
+    let vx = r.x - p.x
+    let vy = r.y - p.y
+    let vz = r.z - p.z
+    let nx = uy * vz - uz * vy
+    let ny = uz * vx - ux * vz
+    let nz = ux * vy - uy * vx
+    let dot = nx * desired.x + ny * desired.y + nz * desired.z
+    if dot < 0.0 {
+        out.push(Tri3 { a: p, b: r, c: q })
+    } else {
+        out.push(Tri3 { a: p, b: q, c: r })
+    }
+}
+
+pub fn push_quad_up(mut out: Vec<Tri3>, a: V3, b: V3, c: V3, d: V3) -> () {
+    push_tri_up(mut out, a, b, c)
+    push_tri_up(mut out, a, c, d)
+}
+
+pub fn push_quad_down(mut out: Vec<Tri3>, a: V3, b: V3, c: V3, d: V3) -> () {
+    push_tri_down(mut out, a, b, c)
+    push_tri_down(mut out, a, c, d)
+}
+
+/// Closed undersides of an overhanging roof: one downward quad over the full
+/// overhang rectangle at the lowered eave height `ye` (hidden inside the wall
+/// box where it crosses the footprint, visible as the eave soffit outside).
+pub fn push_roof_underside(mut under: Vec<Tri3>, o: Obb, we: f64, de: f64, ye: f64) -> () {
+    let a = obb_v3(o, -we, de, ye)
+    let b = obb_v3(o, we, de, ye)
+    let c = obb_v3(o, we, -de, ye)
+    let d = obb_v3(o, -we, -de, ye)
+    push_quad_down(mut under, a, b, c, d)
+}
+
+/// Flat roof over the exact ring at height `y` (ear-clipped, upward).
+pub fn flat_roof(ring: [P2], y: f64) -> (Vec<Tri3>, bool) {
+    let (idx, ok) = earclip(ring, 1.0e-9)
+    let out = Vec.with_capacity<Tri3>(ring.len())
+    let i = 0u64
+    while i + 2u64 < idx.len() {
+        let a = ring[idx[i].to_u64()]
+        let b = ring[idx[i + 1u64].to_u64()]
+        let c = ring[idx[i + 2u64].to_u64()]
+        push_tri_up(mut out, V3.new(a.x, y, a.z), V3.new(b.x, y, b.z), V3.new(c.x, y, c.z))
+        i += 3u64
+    }
+    (out, ok)
+}
+
+/// Flat roof over an exact ring with holes (bridged ear-clip with per-vertex
+/// heights). Returns ok=false when the ring set cannot be triangulated (the
+/// caller then falls back to the outer ring only).
+pub fn flat_roof_holes(ring: [P2], holes: [Vec<P2>], y: f64) -> (Vec<Tri3>, bool) {
+    if holes.len() == 0u64 {
+        return flat_roof(ring, y)
+    }
+    let ys = Vec.with_capacity<f64>(holes.len())
+    let hi = 0u64
+    while hi < holes.len() { ys.push(y); hi += 1u64 }
+    let out = Vec.with_capacity<Tri3>(ring.len() + 16u64)
+    let (ok, why) = triangulate_band(ring, y, holes, ys.view_of(), mut out)
+    let _ = why
+    if !ok { return flat_roof(ring, y) }
+    (out, ok)
+}
+
+/// OBB gable roof with overhang: ridge along the long axis `w`. Emits
+/// `slopes` (4 slope tris + 2 overhang end-cap tris at u = +-we), `ends`
+/// (2 wall-plane gable triangles at u = +-hw for the masonry gable mesh) and
+/// `under` (downward soffit quad at the lowered eave `ye`). With `ovh = 0`
+/// the caps collapse onto the wall-plane ends (skipped when degenerate).
+pub fn obb_gable(o: Obb, y_eave: f64, pitch: f64, ovh: f64, mut slopes: Vec<Tri3>, mut ends: Vec<Tri3>, mut under: Vec<Tri3>) -> () {
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let we = hw + ovh
+    let de = hd + ovh
+    let ye = y_eave - ovh * pitch
+    let yr = y_eave + hd * pitch
+    let a = obb_v3(o, -we, de, ye)
+    let b = obb_v3(o, we, de, ye)
+    let c = obb_v3(o, we, 0.0, yr)
+    let d = obb_v3(o, -we, 0.0, yr)
+    push_quad_up(mut slopes, a, b, c, d)
+    let e = obb_v3(o, -we, -de, ye)
+    let f = obb_v3(o, we, -de, ye)
+    push_quad_up(mut slopes, f, e, d, c)
+    // gable end caps at the overhang edge (close the tent; walls stay exact)
+    if ovh > 1.0e-6 {
+        let cap_r = obb_v3(o, we, 0.0, yr)
+        let cap1 = obb_v3(o, we, de, ye)
+        let cap2 = obb_v3(o, we, -de, ye)
+        push_tri_dir(mut slopes, cap1, cap2, cap_r, obb_dir_u(o, 1.0))
+        let cap_l = obb_v3(o, -we, 0.0, yr)
+        let cap3 = obb_v3(o, -we, -de, ye)
+        let cap4 = obb_v3(o, -we, de, ye)
+        push_tri_dir(mut slopes, cap3, cap4, cap_l, obb_dir_u(o, -1.0))
+        push_roof_underside(mut under, o, we, de, ye)
+    }
+    // wall-plane gable ends (masonry gable mesh)
+    let g1 = obb_v3(o, hw, hd, y_eave)
+    let g2 = obb_v3(o, hw, -hd, y_eave)
+    let g3 = obb_v3(o, hw, 0.0, yr)
+    push_tri_dir(mut ends, g1, g2, g3, obb_dir_u(o, 1.0))
+    let h1 = obb_v3(o, -hw, -hd, y_eave)
+    let h2 = obb_v3(o, -hw, hd, y_eave)
+    let h3 = obb_v3(o, -hw, 0.0, yr)
+    push_tri_dir(mut ends, h1, h2, h3, obb_dir_u(o, -1.0))
+}
+
+/// OBB hip roof with equal pitch and overhang: 2 trapezoid slopes + 2 hip
+/// end triangles into `tris`, downward soffit quad into `under`.
+pub fn obb_hip(o: Obb, y_eave: f64, pitch: f64, ovh: f64, mut tris: Vec<Tri3>, mut under: Vec<Tri3>) -> () {
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let we = hw + ovh
+    let de = hd + ovh
+    let ye = y_eave - ovh * pitch
+    let yr = y_eave + hd * pitch
+    let rh = fmax_f(0.0, hw - hd)
+    let a = obb_v3(o, -we, de, ye)
+    let b = obb_v3(o, we, de, ye)
+    let c = obb_v3(o, rh, 0.0, yr)
+    let d = obb_v3(o, -rh, 0.0, yr)
+    push_quad_up(mut tris, a, b, c, d)
+    let e = obb_v3(o, -we, -de, ye)
+    let f = obb_v3(o, we, -de, ye)
+    push_quad_up(mut tris, f, e, d, c)
+    push_tri_up(mut tris, a, d, e)
+    push_tri_up(mut tris, b, f, c)
+    if ovh > 1.0e-6 {
+        push_roof_underside(mut under, o, we, de, ye)
+    }
+}
+
+/// Saw-tooth shed roof: `teeth` saw-tooth bays along the long axis `w`
+/// (slope + vertical glazed face + side triangles per tooth; 6 tris/tooth
+/// at 6 teeth = 36 tris). No overhang.
+pub fn obb_sawtooth(o: Obb, y_eave: f64, teeth: u64, rise: f64, mut tris: Vec<Tri3>) -> () {
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let k = if teeth < 1u64 { 1u64 } else { teeth }
+    let l = o.w / k.to_f64()
+    let i = 0u64
+    while i < k {
+        let u0 = -hw + i.to_f64() * l
+        let u1 = u0 + l
+        let s0 = obb_v3(o, u0, hd, y_eave)
+        let s1 = obb_v3(o, u1, hd, y_eave + rise)
+        let s2 = obb_v3(o, u1, -hd, y_eave + rise)
+        let s3 = obb_v3(o, u0, -hd, y_eave)
+        push_quad_up(mut tris, s0, s1, s2, s3)
+        let v0 = obb_v3(o, u1, hd, y_eave)
+        let v1 = obb_v3(o, u1, hd, y_eave + rise)
+        let v2 = obb_v3(o, u1, -hd, y_eave + rise)
+        let v3 = obb_v3(o, u1, -hd, y_eave)
+        let du = obb_dir_u(o, 1.0)
+        push_tri_dir(mut tris, v0, v1, v2, du)
+        push_tri_dir(mut tris, v0, v2, v3, du)
+        push_tri_dir(mut tris, s0, s1, obb_v3(o, u1, hd, y_eave), obb_dir_v(o, 1.0))
+        push_tri_dir(mut tris, obb_v3(o, u0, -hd, y_eave), obb_v3(o, u1, -hd, y_eave), s2, obb_dir_v(o, -1.0))
+        i += 1u64
+    }
+}
+
+/// Mansard roof on the OBB: steep lower skirt on all four sides plus the
+/// flat top deck (10 tris).
+pub fn obb_mansard(o: Obb, y_eave: f64, inset: f64, hm: f64, mut tris: Vec<Tri3>) -> () {
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let yt = y_eave + hm
+    let bw = hw - inset
+    let bd = hd - inset
+    push_quad_up(mut tris, obb_v3(o, -hw, hd, y_eave), obb_v3(o, hw, hd, y_eave), obb_v3(o, bw, bd, yt), obb_v3(o, -bw, bd, yt))
+    push_quad_up(mut tris, obb_v3(o, hw, -hd, y_eave), obb_v3(o, -hw, -hd, y_eave), obb_v3(o, -bw, -bd, yt), obb_v3(o, bw, -bd, yt))
+    push_quad_up(mut tris, obb_v3(o, hw, hd, y_eave), obb_v3(o, hw, -hd, y_eave), obb_v3(o, bw, -bd, yt), obb_v3(o, bw, bd, yt))
+    push_quad_up(mut tris, obb_v3(o, -hw, -hd, y_eave), obb_v3(o, -hw, hd, y_eave), obb_v3(o, -bw, bd, yt), obb_v3(o, -bw, -bd, yt))
+    push_quad_up(mut tris, obb_v3(o, -bw, bd, yt), obb_v3(o, bw, bd, yt), obb_v3(o, bw, -bd, yt), obb_v3(o, -bw, -bd, yt))
+}
+
+// ---------------------------------------------------------------- roof checker
+
+pub struct RoofCheck {
+    pub tris: u64
+    pub area_ratio: f64
+    pub outside: u64
+    pub crossings: u64
+    pub height_bad: u64
+    pub nonmanifold: u64
+    pub boundary_edges: u64
+    pub boundary_len_err: f64
+    pub boundary_h_bad: u64
+    pub open_len: f64
+    pub ok: bool
+}
+
+priv struct EK {
+    key: u64
+    hlo: i64
+    hhi: i64
+    ax: f64
+    ay: f64
+    az: f64
+    bx: f64
+    by: f64
+    bz: f64
+    len: f64
+}
+
+/// SplitMix64 finalizer: avalanche mixing (the plain XOR `hash_u` is
+/// symmetric under negating both operands, which collapsed point keys on
+/// centrally symmetric rings such as exact squares into paired edges).
+priv fn mix64(x: u64) -> u64 {
+    let z = x.wrapping_add(0x9E3779B97F4A7C15u64)
+    let z1 = (z ^ (z >> 30u64)).wrapping_mul(0xBF58476D1CE4E5B9u64)
+    let z2 = (z1 ^ (z1 >> 27u64)).wrapping_mul(0x94D049BB133111EBu64)
+    z2 ^ (z2 >> 31u64)
+}
+
+priv fn qpt(x: f64, z: f64) -> u64 {
+    let qx = std.f64.round(x * 1.0e4).to_i64()
+    let qz = std.f64.round(z * 1.0e4).to_i64()
+    mix64(qx.to_u64() ^ mix64(qz.to_u64() ^ 0x51u64))
+}
+
+priv fn edge_key(p: V3, q: V3) -> EK {
+    let kp = qpt(p.x, p.z)
+    let kq = qpt(q.x, q.z)
+    let p_first = p.x < q.x - 1.0e-9 || (std.f64.abs(p.x - q.x) <= 1.0e-9 && p.z < q.z)
+    let (a, b) = if p_first { (p, q) } else { (q, p) }
+    let (ka, kb) = if p_first { (kp, kq) } else { (kq, kp) }
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    EK {
+        key: mix64(ka ^ mix64(kb ^ 0x9E37u64))
+        hlo: std.f64.round(a.y * 1.0e4).to_i64()
+        hhi: std.f64.round(b.y * 1.0e4).to_i64()
+        ax: a.x, ay: a.y, az: a.z
+        bx: b.x, by: b.y, bz: b.z
+        len: std.f64.sqrt(dx * dx + dz * dz)
+    }
+}
+
+priv fn pt_on_ring(p: P2, ring: [P2]) -> bool {
+    let n = ring.len()
+    let i = 0u64
+    while i < n {
+        let a = ring[i]
+        let b = ring[(i + 1u64) % n]
+        let ex = b.x - a.x
+        let ez = b.z - a.z
+        let l2 = ex * ex + ez * ez
+        if l2 > 1.0e-18 {
+            let t = ((p.x - a.x) * ex + (p.z - a.z) * ez) / l2
+            if t >= -1.0e-6 && t <= 1.0 + 1.0e-6 {
+                let qx = a.x + t * ex
+                let qz = a.z + t * ez
+                let dx = p.x - qx
+                let dz = p.z - qz
+                if dx * dx + dz * dz < 1.0e-10 { return true }
+            }
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn chord_covered(e: EK, ek: [EK], self_i: u64) -> bool {
+    let lo = Vec.with_capacity<f64>(8u64)
+    let hi = Vec.with_capacity<f64>(8u64)
+    let ex = e.bx - e.ax
+    let ez = e.bz - e.az
+    let l2 = ex * ex + ez * ez
+    if l2 < 1.0e-14 { return true }
+    let i = 0u64
+    while i < ek.len() {
+        let key = ek[i].key
+        let j = i
+        while j < ek.len() && ek[j].key == key { j += 1u64 }
+        if j - i == 1u64 && i != self_i {
+            let g = ek[i]
+            let ta = ((g.ax - e.ax) * ex + (g.az - e.az) * ez) / l2
+            let tb = ((g.bx - e.ax) * ex + (g.bz - e.az) * ez) / l2
+            let pa_x = e.ax + ta * ex
+            let pa_z = e.az + ta * ez
+            let pb_x = e.ax + tb * ex
+            let pb_z = e.az + tb * ez
+            let da = std.f64.sqrt((g.ax - pa_x) * (g.ax - pa_x) + (g.az - pa_z) * (g.az - pa_z))
+            let db = std.f64.sqrt((g.bx - pb_x) * (g.bx - pb_x) + (g.bz - pb_z) * (g.bz - pb_z))
+            if da < 1.0e-5 && db < 1.0e-5 {
+                let ha = e.ay + ta * (e.by - e.ay)
+                let hb = e.ay + tb * (e.by - e.ay)
+                if std.f64.abs(ha - g.ay) < 2.0e-3 && std.f64.abs(hb - g.by) < 2.0e-3 {
+                    let mut_lo = ta
+                    let mut_hi = tb
+                    if mut_lo > mut_hi {
+                        let tmp = mut_lo
+                        mut_lo = mut_hi
+                        mut_hi = tmp
+                    }
+                    if mut_hi > 0.0 && mut_lo < 1.0 {
+                        lo.push(mut_lo)
+                        hi.push(mut_hi)
+                    }
+                }
+            }
+        }
+        i = j
+    }
+    if lo.len() == 0u64 { return false }
+    let mut_end = 0.0
+    let r = 0u64
+    while r < lo.len() {
+        let a = lo[r]
+        let b = hi[r]
+        if a <= 1.0e-6 && b > mut_end { mut_end = b }
+        r += 1u64
+    }
+    let mut_progress = true
+    while mut_progress {
+        mut_progress = false
+        let r2 = 0u64
+        while r2 < lo.len() {
+            let a = lo[r2]
+            let b = hi[r2]
+            if a <= mut_end + 1.0e-6 && b > mut_end + 1.0e-9 {
+                mut_end = b
+                mut_progress = true
+            }
+            r2 += 1u64
+        }
+    }
+    mut_end >= 1.0 - 1.0e-4
+}
+
+priv fn v3_same2(a: V3, b: V3) -> bool {
+    std.f64.abs(a.x - b.x) < 1.0e-7 && std.f64.abs(a.z - b.z) < 1.0e-7
+}
+
+priv fn tri_tri_cross(t1: Tri3, t2: Tri3) -> bool {
+    let e1: [V3; 6] = [t1.a, t1.b, t1.b, t1.c, t1.c, t1.a]
+    let e2: [V3; 6] = [t2.a, t2.b, t2.b, t2.c, t2.c, t2.a]
+    let i = 0u64
+    while i < 3u64 {
+        let a = P2.new(e1[i * 2u64].x, e1[i * 2u64].z)
+        let b = P2.new(e1[i * 2u64 + 1u64].x, e1[i * 2u64 + 1u64].z)
+        let j = 0u64
+        while j < 3u64 {
+            let c = P2.new(e2[j * 2u64].x, e2[j * 2u64].z)
+            let d = P2.new(e2[j * 2u64 + 1u64].x, e2[j * 2u64 + 1u64].z)
+            if segs_proper_cross(a, b, c, d) { return true }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Strict roof validity check (area = ring, triangles inside, no crossings,
+/// shared edges agree in height, boundary ring perimeter covered).
+pub fn roof_check(ring: [P2], tris: [Tri3], y0: f64) -> RoofCheck {
+    let out = RoofCheck {
+        tris: tris.len()
+        area_ratio: 0.0
+        outside: 0u64
+        crossings: 0u64
+        height_bad: 0u64
+        nonmanifold: 0u64
+        boundary_edges: 0u64
+        boundary_len_err: 0.0
+        boundary_h_bad: 0u64
+        open_len: 0.0
+        ok: false
+    }
+    let n = tris.len()
+    let poly_a = signed_area(ring)
+    let perim = ring_perimeter(ring)
+    if n == 0u64 || poly_a <= 0.0 {
+        return out
+    }
+    let area = 0.0
+    let i = 0u64
+    while i < n {
+        let t = tris[i]
+        let cx = (t.a.x + t.b.x + t.c.x) / 3.0
+        let cz = (t.a.z + t.b.z + t.c.z) / 3.0
+        area += 0.5 * std.f64.abs((t.b.x - t.a.x) * (t.c.z - t.a.z) - (t.b.z - t.a.z) * (t.c.x - t.a.x))
+        if !point_in_ring(P2.new(cx, cz), ring) { out.outside += 1u64 }
+        i += 1u64
+    }
+    out.area_ratio = area / poly_a
+    let i2 = 0u64
+    while i2 < n {
+        let t1 = tris[i2]
+        let minx1 = fmin_f(t1.a.x, fmin_f(t1.b.x, t1.c.x))
+        let maxx1 = fmax_f(t1.a.x, fmax_f(t1.b.x, t1.c.x))
+        let minz1 = fmin_f(t1.a.z, fmin_f(t1.b.z, t1.c.z))
+        let maxz1 = fmax_f(t1.a.z, fmax_f(t1.b.z, t1.c.z))
+        let j2 = i2 + 1u64
+        while j2 < n {
+            let t2 = tris[j2]
+            let minx2 = fmin_f(t2.a.x, fmin_f(t2.b.x, t2.c.x))
+            let maxx2 = fmax_f(t2.a.x, fmax_f(t2.b.x, t2.c.x))
+            let minz2 = fmin_f(t2.a.z, fmin_f(t2.b.z, t2.c.z))
+            let maxz2 = fmax_f(t2.a.z, fmax_f(t2.b.z, t2.c.z))
+            let overlap = minx1 < maxx2 - 1.0e-9 && minx2 < maxx1 - 1.0e-9 && minz1 < maxz2 - 1.0e-9 && minz2 < maxz1 - 1.0e-9
+            if overlap {
+                let shares = v3_same2(t1.a, t2.a) || v3_same2(t1.a, t2.b) || v3_same2(t1.a, t2.c)
+                    || v3_same2(t1.b, t2.a) || v3_same2(t1.b, t2.b) || v3_same2(t1.b, t2.c)
+                    || v3_same2(t1.c, t2.a) || v3_same2(t1.c, t2.b) || v3_same2(t1.c, t2.c)
+                if !shares && tri_tri_cross(t1, t2) { out.crossings += 1u64 }
+            }
+            j2 += 1u64
+        }
+        i2 += 1u64
+    }
+    let ek = Vec.with_capacity<EK>(n * 3u64 + 4u64)
+    let i3 = 0u64
+    while i3 < n {
+        let t = tris[i3]
+        ek.push(edge_key(t.a, t.b))
+        ek.push(edge_key(t.b, t.c))
+        ek.push(edge_key(t.c, t.a))
+        i3 += 1u64
+    }
+    let k = 1u64
+    while k < ek.len() {
+        let cur = ek[k]
+        let j = k
+        while j > 0u64 && ek[j - 1u64].key > cur.key {
+            ek[j] = ek[j - 1u64]
+            j -= 1u64
+        }
+        ek[j] = cur
+        k += 1u64
+    }
+    let n_single = 0u64
+    let ring_len = 0.0
+    let i4 = 0u64
+    while i4 < ek.len() {
+        let key = ek[i4].key
+        let j = i4
+        while j < ek.len() && ek[j].key == key { j += 1u64 }
+        let cnt = j - i4
+        if cnt == 1u64 {
+            let e = ek[i4]
+            n_single += 1u64
+            let hq = std.f64.round(y0 * 1.0e4).to_i64()
+            let at_y0 = (e.hlo - hq) <= 1i64 && (hq - e.hlo) <= 1i64 && (e.hhi - hq) <= 1i64 && (hq - e.hhi) <= 1i64
+            let midx = 0.5 * (e.ax + e.bx)
+            let midz = 0.5 * (e.az + e.bz)
+            if at_y0 && pt_on_ring(P2.new(midx, midz), ring) {
+                ring_len += e.len
+            } else {
+                let covered = chord_covered(e, ek.view_of(), i4)
+                if !covered {
+                    out.boundary_h_bad += 1u64
+                    out.open_len += e.len
+                }
+            }
+        } else if cnt == 2u64 {
+            let dh0 = std.f64.abs((ek[i4].hlo - ek[i4 + 1u64].hlo).to_f64())
+            let dh1 = std.f64.abs((ek[i4].hhi - ek[i4 + 1u64].hhi).to_f64())
+            if dh0 > 1.0 || dh1 > 1.0 { out.height_bad += 1u64 }
+        } else {
+            out.nonmanifold += 1u64
+        }
+        i4 = j
+    }
+    out.boundary_edges = n_single
+    let lerr = std.f64.abs(ring_len - perim)
+    out.boundary_len_err = lerr
+    let mut_fail = out.outside > 0u64 || out.crossings > 0u64 || out.height_bad > 0u64
+        || out.nonmanifold > 0u64
+        || lerr > 1.0e-3 + perim * 1.0e-5
+        || out.open_len > 0.05
+        || out.area_ratio < 0.9999 || out.area_ratio > 1.0001
+    out.ok = !mut_fail
+    out
+}
+
+/// Roof-check a `MeshBuf` produced by `add_building_polygon` (roofs or
+/// pitched style buffer): rebuilds world `Tri3`s from positions/indices and
+/// runs `roof_check` against the footprint ring.
+pub fn meshbuf_roof_check(ring: [P2], mb: MeshBuf, y0: f64) -> RoofCheck {
+    let ntri = mb.indices.len() / 3u64
+    let tris = Vec.with_capacity<Tri3>(ntri)
+    let i = 0u64
+    while i < ntri {
+        let ia = mb.indices[i * 3u64].to_u64() * 3u64
+        let ib = mb.indices[i * 3u64 + 1u64].to_u64() * 3u64
+        let ic = mb.indices[i * 3u64 + 2u64].to_u64() * 3u64
+        tris.push(Tri3 {
+            a: V3.new(mb.positions[ia].to_f64(), mb.positions[ia + 1u64].to_f64(), mb.positions[ia + 2u64].to_f64())
+            b: V3.new(mb.positions[ib].to_f64(), mb.positions[ib + 1u64].to_f64(), mb.positions[ib + 2u64].to_f64())
+            c: V3.new(mb.positions[ic].to_f64(), mb.positions[ic + 1u64].to_f64(), mb.positions[ic + 2u64].to_f64())
+        })
+        i += 1u64
+    }
+    roof_check(ring, tris.view_of(), y0)
+}
+
+/// Counts wall triangles in a polygon building's upper/front/walls output
+/// whose texture u increases to the viewer's right (no mirrored storefront
+/// lettering). Returns (faces_checked, faces_ok). Each face is checked as a
+/// triangle: the vertex with the largest u must lie on the viewer's right
+/// (`right = cross(-normal, up)`), i.e. dot(right, p_maxu - p_minu) > 0.
+pub fn u_orientation_probe(cm: CityMesh, style: u64) -> (u64, u64) {
+    let mut_faces = 0u64
+    let mut_ok = 0u64
+    let mut_bufs: [MeshBuf; 2] = [cm.front[style].clone(), cm.upper[style].clone()]
+    let bi = 0u64
+    while bi < 2u64 {
+        let mb = mut_bufs[bi]
+        let ntri = mb.indices.len() / 3u64
+        let t = 0u64
+        while t < ntri {
+            let i0 = mb.indices[t * 3u64].to_u64()
+            let i1 = mb.indices[t * 3u64 + 1u64].to_u64()
+            let i2 = mb.indices[t * 3u64 + 2u64].to_u64()
+            let u0 = mb.uvs[i0 * 2u64]
+            let u1 = mb.uvs[i1 * 2u64]
+            let u2 = mb.uvs[i2 * 2u64]
+            let nx = mb.normals[i0 * 3u64].to_f64()
+            let nz = mb.normals[i0 * 3u64 + 2u64].to_f64()
+            // right = cross(-n, up) in xz = (-n x up): (-nz, 0, nx)? cross((a,0,c),(0,1,0)) = (-c, 0, a)
+            let rx = -(-nz)
+            let rz = -nx
+            let du01 = u1 - u0
+            let du02 = u2 - u0
+            // pick edge among verts with distinct u: project world delta onto right
+            let mut_dot = 0.0
+            if du01 > 1.0e-6 {
+                mut_dot = rx * (mb.positions[i1 * 3u64].to_f64() - mb.positions[i0 * 3u64].to_f64())
+                    + rz * (mb.positions[i1 * 3u64 + 2u64].to_f64() - mb.positions[i0 * 3u64 + 2u64].to_f64())
+            } else if du02 > 1.0e-6 {
+                mut_dot = rx * (mb.positions[i2 * 3u64].to_f64() - mb.positions[i0 * 3u64].to_f64())
+                    + rz * (mb.positions[i2 * 3u64 + 2u64].to_f64() - mb.positions[i0 * 3u64 + 2u64].to_f64())
+            } else if du01 < -1.0e-6 {
+                mut_dot = -(rx * (mb.positions[i1 * 3u64].to_f64() - mb.positions[i0 * 3u64].to_f64())
+                    + rz * (mb.positions[i1 * 3u64 + 2u64].to_f64() - mb.positions[i0 * 3u64 + 2u64].to_f64()))
+            } else if du02 < -1.0e-6 {
+                mut_dot = -(rx * (mb.positions[i2 * 3u64].to_f64() - mb.positions[i0 * 3u64].to_f64())
+                    + rz * (mb.positions[i2 * 3u64 + 2u64].to_f64() - mb.positions[i0 * 3u64 + 2u64].to_f64()))
+            }
+            mut_faces += 1u64
+            if mut_dot > 0.0 { mut_ok += 1u64 }
+            t += 1u64
+        }
+        bi += 1u64
+    }
+    (mut_faces, mut_ok)
+}
+
+// ---------------------------------------------------------------- metric fit
+
+/// Metric wall UV fit per style (spike 0b): 1 UV unit = one 4x4-cell wall
+/// tile = 4*bay_m metres horizontally and 4*floor_m vertically, heights
+/// quantised to storeys of the style `floor_m` (floor 1 storey minimum, so
+/// one-storey houses are supported). `detail_scale = 4*floor_m / 2.4` is the
+/// single style constant for the 2.4 m detail tile (per-style table below).
+pub struct MetricFit {
+    pub style: u64
+    pub variant: u64
+    pub bay_m: f64
+    pub floor_m: f64
+    pub floors: u64
+    pub storefront_h: f64
+    pub upper_h: f64
+    pub u_per_m: f64
+    pub v_per_m: f64
+    pub detail_scale: f64
+    pub h: f64
+}
+
+/// Metric fit for `style`/`variant` at requested wall height `height` (m).
+/// Heights quantise to whole storeys of `style_spec_variant(style,variant).floor_m`.
+pub fn metric_fit(style: u64, variant: u64, height: f64) -> MetricFit {
+    let sp = style_spec_variant(style, variant)
+    let fm = sp.floor_m
+    let floors_f = std.f64.round(fmax(height, 2.0) / fm)
+    let floors = if floors_f < 1.0 { 1u64 } else { floors_f.to_u64() }
+    let h = floors.to_f64() * fm
+    MetricFit {
+        style: style
+        variant: variant
+        bay_m: sp.bay_m
+        floor_m: fm
+        floors: floors
+        storefront_h: fm
+        upper_h: fmax(h - fm, 0.0)
+        u_per_m: 1.0 / (4.0 * sp.bay_m)
+        v_per_m: 1.0 / (4.0 * fm)
+        detail_scale: 4.0 * fm / DETAIL_TILE_M
+        h: h
+    }
+}
+
+/// Upper-band metric UV for wall-local offset `s` (m, measured left-to-right
+/// as seen from outside the wall) and height `y`: v = 0 at the storefront
+/// top, decreasing upward.
+pub fn metric_upper_uv(m: MetricFit, s: f64, y: f64) -> [f32; 2] {
+    [(s * m.u_per_m).to_f32(), (-(y - m.storefront_h) * m.v_per_m).to_f32()]
+}
+
+/// House single-band metric UV (no storefront band): v = 0 at the ground,
+/// decreasing upward, from the same 4-flight wall tile.
+pub fn metric_wall_uv(m: MetricFit, s: f64, y: f64) -> [f32; 2] {
+    [(s * m.u_per_m).to_f32(), (-y * m.v_per_m).to_f32()]
+}
+
+/// Storefront-band metric UV: v = 1 at the pavement, 0 at the band top.
+pub fn metric_store_uv(m: MetricFit, s: f64, y: f64) -> [f32; 2] {
+    [(s * m.u_per_m).to_f32(), (1.0 - y / m.storefront_h).to_f32()]
+}
+
+/// Per-style constant detail-tile UV scale (`4*floor_m / 2.4`) for the
+/// 2.4 m detail tile on mesh-UV walls (brick 5.0, render 5.0, glass 6.0,
+/// grid 5.667, warehouse 8.333, civic 7.333, siding 5.0).
+pub fn detail_scale_for(style: u64) -> f64 {
+    let sp = style_spec(style)
+    4.0 * sp.floor_m / DETAIL_TILE_M
+}
+
+/// Per-style recommended detail-normal strength for gpu3d `detail_strength`
+/// (0..1): brick/siding strongest, render/warehouse/grid/civic medium, glass
+/// flat.
+pub fn detail_strength_for(style: u64) -> f64 {
+    if style == STYLE_BRICK { 0.88 }
+    else if style == STYLE_SIDING { 0.85 }
+    else if style == STYLE_RENDER { 0.70 }
+    else if style == STYLE_GRID { 0.78 }
+    else if style == STYLE_WAREHOUSE { 0.80 }
+    else if style == STYLE_CIVIC { 0.76 }
+    else { 0.35 }
+}
+
+/// Roof pitch (tan of slope) per style used when callers leave `pitch` at 0:
+/// masonry / siding 0.70 (~35°), warehouse 0.50, civic 0.55, others 0.60.
+pub fn style_roof_pitch(style: u64) -> f64 {
+    if style == STYLE_WAREHOUSE { 0.50 }
+    else if style == STYLE_CIVIC { 0.55 }
+    else if style == STYLE_GLASS || style == STYLE_GRID { 0.60 }
+    else { 0.70 }
+}
+
+/// Default roof form for a footprint of `fill` (ring area / OBB area) and a
+/// building `seed`: near-rectangular (fill >= 0.90) brick/render/siding get
+/// OBB gable (60 %) / hip (40 %); complex footprints (fill < 0.90) get the
+/// distance-field hip; warehouse gets saw-tooth (near-rect) or flat; glass /
+/// grid / civic are flat. Matches `typology.RoofForm` names.
+pub fn default_roof_form(style: u64, fill: f64, seed: u64) -> u64 {
+    if style == STYLE_WAREHOUSE {
+        if fill >= 0.90 { ROOF_SAW_TOOTH } else { ROOF_FLAT }
+    } else if style == STYLE_BRICK || style == STYLE_RENDER || style == STYLE_SIDING {
+        if fill >= 0.90 {
+            if (seed % 5u64) < 3u64 { ROOF_GABLE } else { ROOF_HIP }
+        } else {
+            ROOF_DF_HIP
+        }
+    } else {
+        ROOF_FLAT
+    }
+}
+
+// ---------------------------------------------------------------- poly builder
+
+pub struct PolyStats {
+    pub wall_tris: u64
+    pub roof_tris: u64
+    pub pitched_tris: u64
+    pub gable_tris: u64
+    pub extra_tris: u64
+    pub total_tris: u64
+    pub roof_used: u64
+    pub fallback: bool
+    pub h: f64
+    pub floors: u64
+    pub bays: u64
+    pub rng: u64
+}
+
+fn up_v() -> geom.Vec3 { geom.Vec3.new(0.0, 1.0, 0.0) }
+
+priv fn out_normal(ax: f64, az: f64, bx: f64, bz: f64) -> geom.Vec3 {
+    let ex = bx - ax
+    let ez = bz - az
+    let l = std.f64.sqrt(ex * ex + ez * ez)
+    if l < 1.0e-12 { geom.Vec3.new(0.0, 0.0, 1.0) } else { geom.Vec3.new(ez / l, 0.0, -ex / l) }
+}
+
+priv fn obb_g(o: Obb, u: f64, v: f64, y: f64) -> geom.Vec3 {
+    let q = obb_world(o, u, v)
+    geom.Vec3.new(q.x, y, q.z)
+}
+
+priv fn obb_gu(o: Obb, sgn: f64) -> geom.Vec3 {
+    let ca = std.f64.cos(o.angle)
+    let sa = std.f64.sin(o.angle)
+    geom.Vec3.new(sgn * ca, 0.0, sgn * sa)
+}
+
+priv fn obb_gv(o: Obb, sgn: f64) -> geom.Vec3 {
+    let ca = std.f64.cos(o.angle)
+    let sa = std.f64.sin(o.angle)
+    geom.Vec3.new(sgn * -sa, 0.0, sgn * ca)
+}
+
+/// Adds a box in the OBB local frame (u along w, v across, y up) into `mb`
+/// with UV [0,0] (tint-only extras).
+pub fn box_obb(mut mb: MeshBuf, o: Obb, cu: f64, cv: f64, cy: f64, su: f64, sv: f64, sy: f64) -> () {
+    let hu = su * 0.5
+    let hv = sv * 0.5
+    let hy = sy * 0.5
+    let u0 = cu - hu
+    let u1 = cu + hu
+    let v0 = cv - hv
+    let v1 = cv + hv
+    let y0 = cy - hy
+    let y1 = cy + hy
+    let z: [f32; 2] = [0.0f32, 0.0f32]
+    let eu = obb_gu(o, 1.0)
+    let ev = obb_gv(o, 1.0)
+    let ey = geom.Vec3.new(0.0, 1.0, 0.0)
+    mb.quad(obb_g(o, u0, v1, y0), obb_g(o, u1, v1, y0), obb_g(o, u1, v1, y1), obb_g(o, u0, v1, y1), ev, z, z, z, z)
+    mb.quad(obb_g(o, u0, v0, y0), obb_g(o, u1, v0, y0), obb_g(o, u1, v0, y1), obb_g(o, u0, v0, y1), ev.scale(-1.0), z, z, z, z)
+    mb.quad(obb_g(o, u1, v0, y0), obb_g(o, u1, v1, y0), obb_g(o, u1, v1, y1), obb_g(o, u1, v0, y1), eu, z, z, z, z)
+    mb.quad(obb_g(o, u0, v0, y0), obb_g(o, u0, v1, y0), obb_g(o, u0, v1, y1), obb_g(o, u0, v0, y1), eu.scale(-1.0), z, z, z, z)
+    mb.quad(obb_g(o, u0, v0, y1), obb_g(o, u1, v0, y1), obb_g(o, u1, v1, y1), obb_g(o, u0, v1, y1), ey, z, z, z, z)
+    mb.quad(obb_g(o, u0, v0, y0), obb_g(o, u1, v0, y0), obb_g(o, u1, v1, y0), obb_g(o, u0, v1, y0), ey.scale(-1.0), z, z, z, z)
+}
+
+/// Pushes world-space roof tris into a MeshBuf with flat normals; `uv_mode`
+/// 0 = flat roof metre scale (/8), 1 = pitched shingle scale (/4). Upward
+/// triangles get upward normals; downward (soffit) triangles keep their
+/// downward winding/normal.
+priv fn push_roof_tris(mut mb: MeshBuf, tris: [Tri3], uv_mode: u64) -> () {
+    let i = 0u64
+    while i < tris.len() {
+        let t = tris[i]
+        let a = geom.Vec3.new(t.a.x, t.a.y, t.a.z)
+        let b = geom.Vec3.new(t.b.x, t.b.y, t.b.z)
+        let c = geom.Vec3.new(t.c.x, t.c.y, t.c.z)
+        let n = b.sub(a).cross(c.sub(a))
+        let l = n.length()
+        let nn = if l > 1.0e-12 { n.scale(1.0 / l) } else { up_v() }
+        let sc = if uv_mode == 0u64 { 8.0 } else { 4.0 }
+        let ua = [(t.a.x / sc).to_f32(), (t.a.z / sc).to_f32()]
+        let ub = [(t.b.x / sc).to_f32(), (t.b.z / sc).to_f32()]
+        let uc = [(t.c.x / sc).to_f32(), (t.c.z / sc).to_f32()]
+        mb.flat_tri(a, b, c, nn, ua, ub, uc)
+        i += 1u64
+    }
+}
+
+/// Like `push_roof_tris` but forces every triangle to face upward (winding
+/// + normal): the distance-field generator emits triangles without a winding
+/// guarantee, and back-face culling dropped half of them in the renderer.
+priv fn push_roof_tris_up(mut mb: MeshBuf, tris: [Tri3], uv_mode: u64) -> () {
+    let i = 0u64
+    while i < tris.len() {
+        let t = tris[i]
+        let mut_a = t.a
+        let mut_b = t.b
+        let mut_c = t.c
+        let n = V3.new(
+            (mut_b.y - mut_a.y) * (mut_c.z - mut_a.z) - (mut_b.z - mut_a.z) * (mut_c.y - mut_a.y),
+            (mut_b.z - mut_a.z) * (mut_c.x - mut_a.x) - (mut_b.x - mut_a.x) * (mut_c.z - mut_a.z),
+            (mut_b.x - mut_a.x) * (mut_c.y - mut_a.y) - (mut_b.y - mut_a.y) * (mut_c.x - mut_a.x)
+        )
+        if n.y < 0.0 {
+            let tmp = mut_b
+            mut_b = mut_c
+            mut_c = tmp
+        }
+        let a = geom.Vec3.new(mut_a.x, mut_a.y, mut_a.z)
+        let b = geom.Vec3.new(mut_b.x, mut_b.y, mut_b.z)
+        let c = geom.Vec3.new(mut_c.x, mut_c.y, mut_c.z)
+        let nn = if n.y < 0.0 { geom.Vec3.new(-n.x, -n.y, -n.z) } else { geom.Vec3.new(n.x, n.y, n.z) }
+        let l = nn.length()
+        let unit = if l > 1.0e-12 { nn.scale(1.0 / l) } else { up_v() }
+        let sc = if uv_mode == 0u64 { 8.0 } else { 4.0 }
+        let ua = [(mut_a.x / sc).to_f32(), (mut_a.z / sc).to_f32()]
+        let ub = [(mut_b.x / sc).to_f32(), (mut_b.z / sc).to_f32()]
+        let uc = [(mut_c.x / sc).to_f32(), (mut_c.z / sc).to_f32()]
+        mb.flat_tri(a, b, c, unit, ua, ub, uc)
+        i += 1u64
+    }
+}
+
+/// Minimum geometric normal.y over all triangles of a `MeshBuf` (upward
+/// facing check for roof buffers; > 0 means no back-facing roof triangle).
+pub fn roof_mesh_min_ny(mb: MeshBuf) -> f64 {
+    let ntri = mb.indices.len() / 3u64
+    let mut_m = 1.0
+    let i = 0u64
+    while i < ntri {
+        let ia = mb.indices[i * 3u64].to_u64() * 3u64
+        let ib = mb.indices[i * 3u64 + 1u64].to_u64() * 3u64
+        let ic = mb.indices[i * 3u64 + 2u64].to_u64() * 3u64
+        let ax = mb.positions[ia].to_f64(); let ay = mb.positions[ia + 1u64].to_f64(); let az = mb.positions[ia + 2u64].to_f64()
+        let bx = mb.positions[ib].to_f64(); let by = mb.positions[ib + 1u64].to_f64(); let bz = mb.positions[ib + 2u64].to_f64()
+        let cx = mb.positions[ic].to_f64(); let cy = mb.positions[ic + 1u64].to_f64(); let cz = mb.positions[ic + 2u64].to_f64()
+        let nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay)
+        let ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
+        let nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        let l = std.f64.sqrt(nx * nx + ny * ny + nz * nz)
+        let uy = if l > 1.0e-12 { ny / l } else { 0.0 }
+        if uy < mut_m { mut_m = uy }
+        i += 1u64
+    }
+    mut_m
+}
+
+/// Pushes gable-end wall triangles (masonry gable tile UVs: u = wall offset /
+/// (2*bay_m), v = height above eave / floor_m) into the gables mesh.
+priv fn push_gable_tris(mut mb: MeshBuf, tris: [Tri3], y_base: f64, bay_m: f64, floor_m: f64, o: Obb) -> () {
+    let i = 0u64
+    while i < tris.len() {
+        let t = tris[i]
+        let a = geom.Vec3.new(t.a.x, t.a.y, t.a.z)
+        let b = geom.Vec3.new(t.b.x, t.b.y, t.b.z)
+        let c = geom.Vec3.new(t.c.x, t.c.y, t.c.z)
+        let n = b.sub(a).cross(c.sub(a))
+        let l = n.length()
+        let nn = if l > 1.0e-12 { n.scale(1.0 / l) } else { up_v() }
+        let ua = [gable_u(o, t.a).to_f32(), (-(t.a.y - y_base) / floor_m).to_f32()]
+        let ub = [gable_u(o, t.b).to_f32(), (-(t.b.y - y_base) / floor_m).to_f32()]
+        let uc = [gable_u(o, t.c).to_f32(), (-(t.c.y - y_base) / floor_m).to_f32()]
+        mb.flat_tri(a, b, c, nn, ua, ub, uc)
+        i += 1u64
+    }
+}
+
+priv fn gable_u(o: Obb, p: V3) -> f64 {
+    let ca = std.f64.cos(o.angle)
+    let sa = std.f64.sin(o.angle)
+    let v = (p.x - o.cx) * (-sa) + (p.z - o.cz) * ca
+    (v + o.h * 0.5) / (2.0 * 2.6)
+}
+
+/// Draw-call count for a `CityMesh`: one per non-empty buffer (per style
+/// upper/front/roofs/pitched/gables + each extras slot).
+pub fn city_mesh_draws(cm: CityMesh) -> u64 {
+    let n = 0u64
+    let s = 0u64
+    while s < cm.upper.len() {
+        if cm.upper[s].indices.len() > 0u64 { n += 1u64 }
+        if cm.front[s].indices.len() > 0u64 { n += 1u64 }
+        if cm.roofs[s].indices.len() > 0u64 { n += 1u64 }
+        if cm.pitched[s].indices.len() > 0u64 { n += 1u64 }
+        if cm.gables[s].indices.len() > 0u64 { n += 1u64 }
+        s += 1u64
+    }
+    let k = 0u64
+    while k < cm.extras.len() {
+        if cm.extras[k].indices.len() > 0u64 { n += 1u64 }
+        k += 1u64
+    }
+    n
+}
+
+/// Adds one polygon-footprint building into `cm`: walls extruded along the
+/// exact outer ring with metric UV fit and per-wall left-to-right u
+/// orientation, the resolved roof form (flat / gable / hip / distance-field
+/// hip / saw-tooth / mansard) with overhangs, LOD band behaviour and the
+/// geometry-family extras at the near band.
+///
+/// `rings[0]` is the outer ring (CCW (x,z) metres, cleaned internally from
+/// `min_edge 0.10 m`); `rings[1..]` are optional courtyard holes — the roof
+/// cap (flat or DF hip) respects holes; walls are extruded along the outer
+/// ring only (documented limitation: no inner courtyard walls).
+///
+/// Roof policy when `spec.roof == ROOF_AUTO`: `default_roof_form(style,
+/// fill, seed)` — fill >= 0.90 OBB gable (60 %) / hip (40 %), fill < 0.90
+/// distance-field hip (fallback to flat when the DF generator fails), flat
+/// for glass/grid/civic, saw-tooth for near-rectangular warehouse.
+pub fn add_building_polygon(mut cm: CityMesh, rings: [Vec<P2>], spec: BuildingSpec) -> PolyStats {
+    let zero = PolyStats {
+        wall_tris: 0u64, roof_tris: 0u64, pitched_tris: 0u64, gable_tris: 0u64,
+        extra_tris: 0u64, total_tris: 0u64, roof_used: ROOF_FLAT, fallback: false,
+        h: 0.0, floors: 0u64, bays: 0u64, rng: 0u64
+    }
+    if rings.len() == 0u64 { return zero }
+    let (ring_v, cst) = clean_ring(rings[0].view_of(), 0.10, 0.02)
+    if !cst.ok { return zero }
+    let ring = ring_v.view_of()
+    let holes = Vec.with_capacity<Vec<P2>>(rings.len() - 1u64)
+    let hi = 1u64
+    while hi < rings.len() {
+        let (hv, hst) = clean_ring(rings[hi].view_of(), 0.10, 0.02)
+        if hst.ok { holes.push(hv) }
+        hi += 1u64
+    }
+    let style = spec.style
+    let sp = style_spec_variant(style, spec.variant)
+    let mf = metric_fit(style, spec.variant, spec.h)
+    let h = mf.h
+    let o = min_area_rect(ring)
+    let area = signed_area(ring)
+    let fill = if o.area > 1.0e-9 { area / o.area } else { 0.0 }
+    let n = ring.len()
+    let lod = spec.lod % LOD_BAND_COUNT
+    let far = lod == LOD_FAR
+    let house = spec.house
+    let store = !house && sp.storefront
+    let mut_fallback = false
+    let mut_roof = spec.roof
+    if mut_roof == ROOF_AUTO { mut_roof = default_roof_form(style, fill, spec.seed) }
+    let pitch = style_roof_pitch(style)
+    let ovh = if house { 0.45 } else { ROOF_OVERHANG_M }
+    if house && spec.roof == ROOF_AUTO {
+        mut_roof = if fill >= 0.90 { ROOF_GABLE } else { ROOF_DF_HIP }
+    }
+    // a gable/hip/saw/mansard roof requires a near-rectangular footprint
+    if !far && o.area > 1.0e-9 {
+        if (mut_roof == ROOF_GABLE || mut_roof == ROOF_HIP || mut_roof == ROOF_SAW_TOOTH || mut_roof == ROOF_MANSARD) && fill < 0.90 {
+            // complex footprint: complex hips use the distance-field generator
+            if style == STYLE_BRICK || style == STYLE_RENDER || style == STYLE_SIDING || house {
+                mut_roof = ROOF_DF_HIP
+            } else {
+                mut_roof = ROOF_FLAT
+                mut_fallback = true
+            }
+        }
+    }
+    let w0 = cm.wall_tris
+    let r0 = cm.roof_tris
+    let p0 = cm.pitched_tris
+    let g0 = cm.gable_tris
+    let e0 = cm.extra_tris
+
+    // ---- walls: exact ring, metric fit, per-wall u left-to-right from outside
+    let mut_s = 0.0
+    let i = 0u64
+    while i < n {
+        let a = ring[i]
+        let b = ring[(i + 1u64) % n]
+        let len = p2_dist(a, b)
+        let s_end = mut_s + len
+        let nrm = out_normal(a.x, a.z, b.x, b.z)
+        let vb = geom.Vec3.new(a.x, 0.0, a.z)
+        let vc = geom.Vec3.new(b.x, 0.0, b.z)
+        let vt = geom.Vec3.new(a.x, h, a.z)
+        let vu = geom.Vec3.new(b.x, h, b.z)
+        // local left-to-right offset: 0 at vertex b (viewer's left), len at a (right)
+        let (uv_a0, uv_b0, uv_b1, uv_a1) = if store {
+            (
+                metric_store_uv(mf, len, 0.0), metric_store_uv(mf, 0.0, 0.0),
+                metric_store_uv(mf, 0.0, mf.storefront_h), metric_store_uv(mf, len, mf.storefront_h)
+            )
+        } else {
+            (
+                metric_wall_uv(mf, len, 0.0), metric_wall_uv(mf, 0.0, 0.0),
+                metric_wall_uv(mf, 0.0, h), metric_wall_uv(mf, len, h)
+            )
+        }
+        if far {
+            cm.upper[style].quad(vb, vc, vu, vt, nrm, uv_a0, uv_b0, uv_b1, uv_a1)
+            cm.wall_tris += 2u64
+        } else if store {
+            let gh = mf.storefront_h
+            let sa = geom.Vec3.new(a.x, 0.0, a.z)
+            let sb = geom.Vec3.new(b.x, 0.0, b.z)
+            let sc = geom.Vec3.new(b.x, gh, b.z)
+            let sd = geom.Vec3.new(a.x, gh, a.z)
+            cm.front[style].quad(sa, sb, sc, sd, nrm,
+                metric_store_uv(mf, len, 0.0), metric_store_uv(mf, 0.0, 0.0),
+                metric_store_uv(mf, 0.0, gh), metric_store_uv(mf, len, gh))
+            cm.wall_tris += 2u64
+            let ua = geom.Vec3.new(a.x, gh, a.z)
+            let ub = geom.Vec3.new(b.x, gh, b.z)
+            cm.upper[style].quad(ua, ub, vu, vt, nrm,
+                metric_upper_uv(mf, len, gh), metric_upper_uv(mf, 0.0, gh),
+                metric_upper_uv(mf, 0.0, h), metric_upper_uv(mf, len, h))
+            cm.wall_tris += 2u64
+        } else {
+            cm.upper[style].quad(vb, vc, vu, vt, nrm, uv_a0, uv_b0, uv_b1, uv_a1)
+            cm.wall_tris += 2u64
+        }
+        let _ = s_end
+        mut_s += len
+        i += 1u64
+    }
+
+    // ---- roof
+    let mut_roof_used = mut_roof
+    let mut_gable_tris = 0u64
+    let mut_pitched_tris = 0u64
+    let mut_raw_roof_tris = 0u64
+    if far {
+        mut_roof_used = ROOF_FLAT
+        let (ft, _ok) = flat_roof_holes(ring, holes.view_of(), h)
+        push_roof_tris(mut cm.roofs[style], ft.view_of(), 0u64)
+        mut_raw_roof_tris = ft.len()
+    } else if mut_roof == ROOF_FLAT {
+        let (ft, _ok) = flat_roof_holes(ring, holes.view_of(), h)
+        push_roof_tris(mut cm.roofs[style], ft.view_of(), 0u64)
+        mut_raw_roof_tris = ft.len()
+    } else if mut_roof == ROOF_GABLE {
+        let sl = Vec.with_capacity<Tri3>(12u64)
+        let ge = Vec.with_capacity<Tri3>(4u64)
+        let un = Vec.with_capacity<Tri3>(4u64)
+        obb_gable(o, h, pitch, ovh, mut sl, mut ge, mut un)
+        push_roof_tris(mut cm.pitched[style], sl.view_of(), 1u64)
+        push_gable_tris(mut cm.gables[style], ge.view_of(), h, mf.bay_m, mf.floor_m, o)
+        push_roof_tris(mut cm.roofs[style], un.view_of(), 0u64)
+        mut_pitched_tris = sl.len()
+        mut_gable_tris = ge.len()
+        mut_raw_roof_tris = un.len()
+    } else if mut_roof == ROOF_HIP {
+        let hp = Vec.with_capacity<Tri3>(8u64)
+        let un = Vec.with_capacity<Tri3>(4u64)
+        obb_hip(o, h, pitch, ovh, mut hp, mut un)
+        push_roof_tris(mut cm.pitched[style], hp.view_of(), 1u64)
+        push_roof_tris(mut cm.roofs[style], un.view_of(), 0u64)
+        mut_pitched_tris = hp.len()
+        mut_raw_roof_tris = un.len()
+    } else if mut_roof == ROOF_DF_HIP {
+        let res = roof_df(ring, h, pitch, holes, df_params_default())
+        if res.ok {
+            push_roof_tris_up(mut cm.pitched[style], res.tris.view_of(), 1u64)
+            mut_pitched_tris = res.tris.len()
+        } else {
+            mut_roof_used = ROOF_FLAT
+            mut_fallback = true
+            let (ft, _ok) = flat_roof_holes(ring, holes.view_of(), h)
+            push_roof_tris(mut cm.roofs[style], ft.view_of(), 0u64)
+            mut_raw_roof_tris = ft.len()
+        }
+    } else if mut_roof == ROOF_SAW_TOOTH {
+        let st = Vec.with_capacity<Tri3>(40u64)
+        obb_sawtooth(o, h, 6u64, 1.1, mut st)
+        push_roof_tris(mut cm.pitched[style], st.view_of(), 1u64)
+        mut_pitched_tris = st.len()
+    } else if mut_roof == ROOF_MANSARD {
+        let mn = Vec.with_capacity<Tri3>(12u64)
+        obb_mansard(o, h, 0.9, 2.2, mut mn)
+        push_roof_tris(mut cm.pitched[style], mn.view_of(), 1u64)
+        mut_pitched_tris = mn.len()
+    } else {
+        mut_roof_used = ROOF_FLAT
+        let (ft, _ok) = flat_roof_holes(ring, holes.view_of(), h)
+        push_roof_tris(mut cm.roofs[style], ft.view_of(), 0u64)
+        mut_raw_roof_tris = ft.len()
+    }
+
+    // ---- near-band extras (geometry families)
+    if lod == LOD_NEAR {
+        let tr = SLOT_TRIM
+        let mt = SLOT_METAL
+        box_obb(mut cm.extras[SLOT_PLINTH], o, 0.0, 0.0, 0.06, o.w + 2.2, o.h + 2.2, 0.12)
+        cm.extra_tris += 12u64
+        if house || (style == STYLE_SIDING && mut_roof_used != ROOF_FLAT) || (style == STYLE_RENDER && mut_roof_used == ROOF_GABLE) {
+            // residential family: eave fascia, gutters, chimney, porch, dormers
+            if mut_roof_used == ROOF_GABLE || mut_roof_used == ROOF_HIP {
+                let hw = o.w * 0.5
+                let hd = o.h * 0.5
+                let ye = h - ovh * pitch
+                box_obb(mut cm.extras[tr], o, 0.0, hd + ovh, ye - 0.09, o.w + 2.0 * ovh, 0.10, 0.20)
+                box_obb(mut cm.extras[tr], o, 0.0, -(hd + ovh), ye - 0.09, o.w + 2.0 * ovh, 0.10, 0.20)
+                box_obb(mut cm.extras[tr], o, hw + ovh, 0.0, ye - 0.09, 0.10, o.h + 2.0 * ovh, 0.20)
+                box_obb(mut cm.extras[tr], o, -(hw + ovh), 0.0, ye - 0.09, 0.10, o.h + 2.0 * ovh, 0.20)
+                cm.extra_tris += 48u64
+                box_obb(mut cm.extras[mt], o, 0.0, hd + ovh + 0.04, ye - 0.22, o.w + 2.0 * ovh, 0.08, 0.08)
+                box_obb(mut cm.extras[mt], o, 0.0, -(hd + ovh + 0.04), ye - 0.22, o.w + 2.0 * ovh, 0.08, 0.08)
+                cm.extra_tris += 24u64
+                let yr = h + hd * pitch
+                box_obb(mut cm.extras[SLOT_BRICK_DARK], o, 0.25 * hw, 0.18 * hd, yr + 0.5, 0.65, 0.65, 1.7)
+                cm.extra_tris += 12u64
+                if house {
+                    // porch: slab + 2 posts + porch roof + hood
+                    box_obb(mut cm.extras[tr], o, 0.0, hd + 0.9, 0.09, 2.6, 1.8, 0.18)
+                    box_obb(mut cm.extras[SLOT_WOOD], o, -1.1, hd + 1.6, 1.25, 0.14, 0.14, 2.3)
+                    box_obb(mut cm.extras[SLOT_WOOD], o, 1.1, hd + 1.6, 1.25, 0.14, 0.14, 2.3)
+                    box_obb(mut cm.extras[tr], o, 0.0, hd + 0.95, 2.55, 2.9, 1.9, 0.14)
+                    box_obb(mut cm.extras[tr], o, 0.0, hd + 0.45, 2.3, 1.5, 0.9, 0.10)
+                    cm.extra_tris += 60u64
+                    // two dormers on the front slope
+                    let dp = h + hd * pitch * 0.35
+                    box_obb(mut cm.extras[tr], o, -o.w * 0.22, hd * 0.55, dp + 0.35, 0.9, 0.7, 0.7)
+                    box_obb(mut cm.extras[tr], o, o.w * 0.22, hd * 0.55, dp + 0.35, 0.9, 0.7, 0.7)
+                    cm.extra_tris += 24u64
+                }
+            } else if mut_roof_used == ROOF_DF_HIP {
+                // DF hip: eave gutter line only (overhang is a documented carry-over).
+                // OBB-aligned extras (gutter/porch) only when the footprint is
+                // near-rectangular; on L/U footprints they would float across
+                // the notch (v0.6.0 render finding, KI-34).
+                if fill >= 0.90 {
+                    box_obb(mut cm.extras[mt], o, 0.0, o.h * 0.5 + 0.05, h - 0.10, o.w, 0.08, 0.08)
+                    cm.extra_tris += 12u64
+                    if house {
+                        box_obb(mut cm.extras[tr], o, 0.0, o.h * 0.5 + 0.9, 0.09, 2.6, 1.8, 0.18)
+                        box_obb(mut cm.extras[SLOT_WOOD], o, -1.1, o.h * 0.5 + 1.6, 1.25, 0.14, 0.14, 2.3)
+                        box_obb(mut cm.extras[SLOT_WOOD], o, 1.1, o.h * 0.5 + 1.6, 1.25, 0.14, 0.14, 2.3)
+                        box_obb(mut cm.extras[tr], o, 0.0, o.h * 0.5 + 0.95, 2.55, 2.9, 1.9, 0.14)
+                        cm.extra_tris += 48u64
+                    }
+                }
+            }
+        } else if style == STYLE_WAREHOUSE {
+            // industrial family: ridge vents + loading dock + canopy
+            if mut_roof_used == ROOF_SAW_TOOTH {
+                box_obb(mut cm.extras[mt], o, -o.w * 0.25, 0.0, h + 1.35, 0.5, o.h * 0.5, 0.5)
+                box_obb(mut cm.extras[mt], o, 0.0, 0.0, h + 1.35, 0.5, o.h * 0.5, 0.5)
+                box_obb(mut cm.extras[mt], o, o.w * 0.25, 0.0, h + 1.35, 0.5, o.h * 0.5, 0.5)
+                cm.extra_tris += 36u64
+            } else {
+                let ph = 0.75
+                box_obb(mut cm.extras[tr], o, 0.0, o.h * 0.5, h + ph * 0.5, o.w, 0.30, ph)
+                box_obb(mut cm.extras[tr], o, 0.0, -o.h * 0.5, h + ph * 0.5, o.w, 0.30, ph)
+                box_obb(mut cm.extras[tr], o, o.w * 0.5, 0.0, h + ph * 0.5, 0.30, o.h, ph)
+                box_obb(mut cm.extras[tr], o, -o.w * 0.5, 0.0, h + ph * 0.5, 0.30, o.h, ph)
+                cm.extra_tris += 48u64
+            }
+            box_obb(mut cm.extras[SLOT_STONE_MID], o, 0.0, o.h * 0.5 + 0.6, 0.7, 7.0, 1.2, 1.4)
+            box_obb(mut cm.extras[mt], o, 0.0, o.h * 0.5 + 1.2, 3.0, 7.4, 2.2, 0.16)
+            box_obb(mut cm.extras[mt], o, -3.4, o.h * 0.5 + 2.2, 1.5, 0.16, 0.16, 3.0)
+            box_obb(mut cm.extras[mt], o, 3.4, o.h * 0.5 + 2.2, 1.5, 0.16, 0.16, 3.0)
+            cm.extra_tris += 48u64
+        } else {
+            // downtown family: parapet ring + 2 roof units on flat roofs
+            if mut_roof_used == ROOF_FLAT {
+                let ph = 0.75
+                box_obb(mut cm.extras[tr], o, 0.0, o.h * 0.5, h + ph * 0.5, o.w, 0.30, ph)
+                box_obb(mut cm.extras[tr], o, 0.0, -o.h * 0.5, h + ph * 0.5, o.w, 0.30, ph)
+                box_obb(mut cm.extras[tr], o, o.w * 0.5, 0.0, h + ph * 0.5, 0.30, o.h, ph)
+                box_obb(mut cm.extras[tr], o, -o.w * 0.5, 0.0, h + ph * 0.5, 0.30, o.h, ph)
+                cm.extra_tris += 48u64
+            }
+            box_obb(mut cm.extras[mt], o, 0.25 * o.w, 0.2 * o.h, h + 0.5, 1.4, 1.1, 1.0)
+            box_obb(mut cm.extras[SLOT_STONE_MID], o, -0.2 * o.w, -0.15 * o.h, h + 0.45, 1.0, 1.0, 0.9)
+            cm.extra_tris += 24u64
+        }
+    }
+
+    cm.n_buildings += 1u64
+    cm.roof_tris += mut_raw_roof_tris
+    cm.pitched_tris += mut_pitched_tris
+    cm.gable_tris += mut_gable_tris
+    let wt = cm.wall_tris - w0
+    let rt = cm.roof_tris - r0
+    let pt = cm.pitched_tris - p0
+    let gt = cm.gable_tris - g0
+    let et = cm.extra_tris - e0
+    PolyStats {
+        wall_tris: wt
+        roof_tris: rt
+        pitched_tris: pt
+        gable_tris: gt
+        extra_tris: et
+        total_tris: wt + rt + pt + gt + et
+        roof_used: mut_roof_used
+        fallback: mut_fallback
+        h: h
+        floors: mf.floors
+        bays: (o.w / mf.bay_m).to_u64()
+        rng: 0u64
+    }
+}

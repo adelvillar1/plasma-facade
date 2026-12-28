@@ -9,7 +9,63 @@ pub const STYLE_GLASS: u64 = 2
 pub const STYLE_GRID: u64 = 3
 pub const STYLE_WAREHOUSE: u64 = 4
 pub const STYLE_CIVIC: u64 = 5
-pub const STYLE_COUNT: u64 = 6
+/// Residential cladding style added in v0.6.0 (2 variants: horizontal lap,
+/// gable clapboard / board-and-batten). Name `"siding"` matches
+/// `typology.Style.Siding`.
+pub const STYLE_SIDING: u64 = 6
+pub const STYLE_COUNT: u64 = 7
+
+// ---------------------------------------------------------------- roof forms
+
+/// Roof form ids matching `typology.RoofForm` names ("flat", "gable", "hip",
+/// "saw_tooth", "mansard", "df_hip"); `ROOF_AUTO` lets `add_building_polygon`
+/// resolve the form from style/fill/seed.
+pub const ROOF_FLAT: u64 = 0
+pub const ROOF_GABLE: u64 = 1
+pub const ROOF_HIP: u64 = 2
+pub const ROOF_SAW_TOOTH: u64 = 3
+pub const ROOF_MANSARD: u64 = 4
+pub const ROOF_DF_HIP: u64 = 5
+pub const ROOF_AUTO: u64 = 99
+pub const ROOF_COUNT: u64 = 6
+
+/// Roof-form id from a typology roof name; unknown names map to flat.
+pub fn roof_id(name: str) -> u64 {
+    if name == "flat" { ROOF_FLAT }
+    else if name == "gable" { ROOF_GABLE }
+    else if name == "hip" { ROOF_HIP }
+    else if name == "saw_tooth" { ROOF_SAW_TOOTH }
+    else if name == "mansard" { ROOF_MANSARD }
+    else if name == "df_hip" { ROOF_DF_HIP }
+    else { ROOF_FLAT }
+}
+
+/// Canonical roof-form name (matches `typology.roof_name`; out-of-range ids
+/// clamp to "flat").
+pub fn roof_name(roof: u64) -> str {
+    if roof == ROOF_GABLE { "gable" }
+    else if roof == ROOF_HIP { "hip" }
+    else if roof == ROOF_SAW_TOOTH { "saw_tooth" }
+    else if roof == ROOF_MANSARD { "mansard" }
+    else if roof == ROOF_DF_HIP { "df_hip" }
+    else { "flat" }
+}
+
+/// Geometry family constants (v0.6.0): which extras family a polygon building
+/// uses. `FAMILY_DOWNTOWN` = parapet/roof units/plinth; `FAMILY_RESIDENTIAL`
+/// = fascia/gutter/chimney/porch/dormers; `FAMILY_INDUSTRIAL` = saw-tooth
+/// ridge vents/loading dock/canopy.
+pub const FAMILY_DOWNTOWN: u64 = 0
+pub const FAMILY_RESIDENTIAL: u64 = 1
+pub const FAMILY_INDUSTRIAL: u64 = 2
+
+/// Default geometry family for a style: warehouse -> industrial, brick /
+/// render / siding -> residential, others -> downtown.
+pub fn geometry_family(style: u64) -> u64 {
+    if style == STYLE_WAREHOUSE { FAMILY_INDUSTRIAL }
+    else if style == STYLE_BRICK || style == STYLE_RENDER || style == STYLE_SIDING { FAMILY_RESIDENTIAL }
+    else { FAMILY_DOWNTOWN }
+}
 
 /// Recommended number of albedo variants per style (0..VARIANTS-1).
 pub const VARIANTS: u64 = 4
@@ -85,6 +141,7 @@ pub fn style_id(name: str) -> u64 {
     else if name == "grid" { STYLE_GRID }
     else if name == "warehouse" { STYLE_WAREHOUSE }
     else if name == "civic" { STYLE_CIVIC }
+    else if name == "siding" { STYLE_SIDING }
     else { STYLE_BRICK }
 }
 
@@ -95,6 +152,8 @@ pub fn style_name(style: u64) -> str {
     else if style == STYLE_GLASS { "glass" }
     else if style == STYLE_GRID { "grid" }
     else if style == STYLE_WAREHOUSE { "warehouse" }
+    else if style == STYLE_CIVIC { "civic" }
+    else if style == STYLE_SIDING { "siding" }
     else { "civic" }
 }
 
@@ -329,6 +388,39 @@ pub fn style_spec(style: u64) -> StyleSpec {
             roof_tone: [0.36f32, 0.38f32, 0.40f32]
             accent_tone: [0.55f32, 0.40f32, 0.05f32]
         }
+    } else if style == STYLE_SIDING {
+        StyleSpec {
+            id: STYLE_SIDING
+            bay_m: 3.0
+            floor_m: 3.0
+            ground_scale: 1.0
+            parapet_h: 0.0
+            cornice_bands: 0u64
+            cornice_out: 0.0
+            cornice_h: 0.0
+            dentils: false
+            quoins: false
+            pilasters: false
+            sills: true
+            lintels: false
+            balconies: false
+            pitched: true
+            dormers: true
+            awning: false
+            storefront: false
+            plinth: true
+            roof_units: false
+            entrance_steps: 0u64
+            canopy: false
+            dock: false
+            win_w: 0.44
+            win_h: 0.52
+            lit_fraction: 0.46
+            roof_extra: SLOT_SLATE
+            wall_tone: [0.48f32, 0.44f32, 0.38f32]
+            roof_tone: [0.30f32, 0.31f32, 0.33f32]
+            accent_tone: [0.18f32, 0.24f32, 0.26f32]
+        }
     } else {
         StyleSpec {
             id: STYLE_CIVIC
@@ -503,7 +595,8 @@ pub fn default_variant_wear(style: u64) -> (u64, u64) {
     else if style == STYLE_GLASS { (0u64, WEAR_CLEAN) }
     else if style == STYLE_GRID { (1u64, WEAR_CLEAN) }
     else if style == STYLE_WAREHOUSE { (3u64, WEAR_WEATHERED) }
-    else { (3u64, WEAR_WEATHERED) }
+    else if style == STYLE_CIVIC { (3u64, WEAR_WEATHERED) }
+    else { (0u64, WEAR_CLEAN) }
 }
 
 /// Linear tint for an extras slot (see the slot table in the README). Out of
@@ -548,6 +641,14 @@ pub struct BuildingSpec {
     pub balconies: bool
     /// Request the storefront awning (applies only where the style allows it).
     pub awning: bool
+    /// Roof form (`ROOF_*`; `ROOF_AUTO` resolves from style/fill/seed).
+    pub roof: u64
+    /// LOD band (`LOD_NEAR` / `LOD_MID` / `LOD_FAR`); box buildings honour
+    /// near (all) / mid (no extras) / far (walls + flat cap only).
+    pub lod: u64
+    /// Residential house flag for polygon buildings: one-shot walls (no
+    /// storefront band), gable/DF-hip default roof and porch/dormer extras.
+    pub house: bool
 }
 
 /// Convenience constructor: glazing/flag requests default to true (the style
@@ -568,5 +669,8 @@ pub fn building_spec(
         pitched: true
         balconies: true
         awning: true
+        roof: ROOF_AUTO
+        lod: 0u64
+        house: false
     }
 }

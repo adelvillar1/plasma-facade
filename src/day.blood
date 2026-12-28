@@ -1,0 +1,167 @@
+/// Day-interior layering for `facade` v0.6.0 (no interior mapping): in
+/// daylight the emissive wall/storefront tiles are dimmed by the material
+/// `day_lights_scale` (0.14), window panes carry a painted albedo gradient
+/// (sky sheen top -> darker interior bottom), and the wall normal/ORM maps
+/// carry a recessed reveal shadow ring around every pane. `day_lights_texture`
+/// returns the dimmed emissive tile; `day_interior_probe` measures all three
+/// layers for a style/variant against thresholds.
+namespace facade
+
+/// Day emissive scale applied to wall / storefront lights tiles in daylight
+/// (matches `StyleMaterial.day_lights_scale`; night uses 1.0).
+pub const DAY_LIGHTS_SCALE: f64 = 0.14
+
+/// Multiplies every RGB channel of an emissive tile by `scale` (alpha 255),
+/// clamping at 255. Deterministic and pure.
+pub fn scale_lights_texture(t: TexRgba, scale: f64) -> TexRgba {
+    let out = tex_new(t.w, t.h)
+    let n = t.w * t.h
+    let i = 0u64
+    while i < n {
+        let at = i * 4u64
+        out.rgba[at] = byte_from_unit((t.rgba[at].to_f64() / 255.0) * clamp(scale, 0.0, 4.0))
+        out.rgba[at + 1u64] = byte_from_unit((t.rgba[at + 1u64].to_f64() / 255.0) * clamp(scale, 0.0, 4.0))
+        out.rgba[at + 2u64] = byte_from_unit((t.rgba[at + 2u64].to_f64() / 255.0) * clamp(scale, 0.0, 4.0))
+        out.rgba[at + 3u64] = 255u8
+        i += 1u64
+    }
+    out
+}
+
+/// Daytime wall emissive tile: `facade_wall_lights(style, variant)` scaled by
+/// `scale` (use `style_material(style).day_lights_scale`, default `DAY_LIGHTS_SCALE`).
+pub fn day_lights_texture(style: u64, variant: u64, scale: f64) -> TexRgba {
+    scale_lights_texture(facade_wall_lights(style, variant), scale)
+}
+
+/// Daytime storefront emissive strip scaled by `scale`.
+pub fn day_storefront_lights_texture(style: u64, variant: u64, scale: f64) -> TexRgba {
+    scale_lights_texture(facade_storefront_lights(style, variant), scale)
+}
+
+/// Day-interior layering probe for `(style, variant)`.
+@derive(Copy, Eq)
+pub struct DayInteriorProbe {
+    pub pane_top_luma: f64
+    pub pane_bottom_luma: f64
+    pub pane_gradient: f64
+    pub reveal_ao_ratio: f64
+    pub lights_mean: f64
+    pub day_lights_mean: f64
+    pub lights_scale: f64
+    pub ok: bool
+}
+
+/// Measures the three day-interior layers for `(style, variant)`:
+/// (1) pane albedo gradient — mean luma of the top vs bottom row of the first
+/// glass pane in the logical 128 px wall-albedo cell (sky sheen lighter at
+/// the top; strongest 6–19 DN on glass/grid/brick); (2) reveal shadow — mean
+/// ORM AO in a 1..3 px ring around that pane vs the non-pane wall AO;
+/// (3) dimmed emissive — mean non-zero luma of `facade_wall_lights`
+/// before/after the material `day_lights_scale`. `ok` requires gradient >=
+/// 1.5 DN, reveal ratio <= 0.97, and (when the variant has lit cells) day
+/// emissive <= 25 % of night (a variant with zero lit cells is trivially dim).
+pub fn day_interior_probe(style: u64, variant: u64) -> DayInteriorProbe {
+    let wall = wall_cell_stage_probe(style, variant)
+    let panes = glass_panes(style)
+    let g = panes.r[0]
+    // 128 px logical cell: full window span across all panes vertically
+    let x0 = g.x0
+    let x1 = g.x1
+    let y0 = g.y0
+    let y1 = g.y1
+    let pi = 0u64
+    while pi < panes.n {
+        if panes.r[pi].y0 < y0 { y0 = panes.r[pi].y0 }
+        if panes.r[pi].y1 > y1 { y1 = panes.r[pi].y1 }
+        pi += 1u64
+    }
+    let mut_top = 0.0
+    let mut_bot = 0.0
+    let mut_nt = 0u64
+    let x = x0 + 1i64
+    while x < x1 - 1i64 {
+        let pt = rgba_at(wall, x.to_u64(), (y0 + 1i64).to_u64())
+        let pb = rgba_at(wall, x.to_u64(), (y1 - 2i64).to_u64())
+        mut_top += (pt[0].to_f64() + pt[1].to_f64() + pt[2].to_f64()) / 3.0
+        mut_bot += (pb[0].to_f64() + pb[1].to_f64() + pb[2].to_f64()) / 3.0
+        mut_nt += 1u64
+        x += 1i64
+    }
+    let top = if mut_nt > 0u64 { mut_top / mut_nt.to_f64() } else { 0.0 }
+    let bot = if mut_nt > 0u64 { mut_bot / mut_nt.to_f64() } else { 0.0 }
+    let grad = std.f64.abs(top - bot)
+    // ORM reveal ring around the first pane in cell (0,0), 128 px logical
+    let orm = orm_texture(style, variant)
+    let mut_ring = 0.0
+    let mut_nr = 0u64
+    let mut_wall = 0.0
+    let mut_nw = 0u64
+    let cy = 0i64
+    while cy < 128i64 {
+        let cx = 0i64
+        while cx < 128i64 {
+            let in_pane = cx >= g.x0 && cx < g.x1 && cy >= g.y0 && cy < g.y1
+            let aot = rgba_at(orm, cx.to_u64(), cy.to_u64())[0].to_f64() / 255.0
+            if !in_pane {
+                mut_wall += aot
+                mut_nw += 1u64
+                let dx = if cx < g.x0 { g.x0 - cx } else if cx >= g.x1 { cx - g.x1 + 1i64 } else { 0i64 }
+                let dy = if cy < g.y0 { g.y0 - cy } else if cy >= g.y1 { cy - g.y1 + 1i64 } else { 0i64 }
+                let d = dx + dy
+                if d >= 1i64 && d <= 3i64 {
+                    mut_ring += aot
+                    mut_nr += 1u64
+                }
+            }
+            cx += 1i64
+        }
+        cy += 1i64
+    }
+    let ring_mean = if mut_nr > 0u64 { mut_ring / mut_nr.to_f64() } else { 1.0 }
+    let wall_mean = if mut_nw > 0u64 { mut_wall / mut_nw.to_f64() } else { 1.0 }
+    let ratio = if wall_mean > 1.0e-6 { ring_mean / wall_mean } else { 1.0 }
+    // emissive mean over non-zero pixels
+    let lights = facade_wall_lights(style, variant)
+    let mut_ls = 0.0
+    let mut_ln = 0u64
+    let n = lights.w * lights.h
+    let i = 0u64
+    while i < n {
+        let at = i * 4u64
+        let r = lights.rgba[at].to_f64() + lights.rgba[at + 1u64].to_f64() + lights.rgba[at + 2u64].to_f64()
+        if r > 0.0 {
+            mut_ls += r / 3.0
+            mut_ln += 1u64
+        }
+        i += 1u64
+    }
+    let lmean = if mut_ln > 0u64 { mut_ls / mut_ln.to_f64() } else { 0.0 }
+    let scale = style_material(style).day_lights_scale
+    let day = day_lights_texture(style, variant, scale)
+    let mut_ds = 0.0
+    let mut_dn = 0u64
+    let j = 0u64
+    while j < n {
+        let at = j * 4u64
+        let r = day.rgba[at].to_f64() + day.rgba[at + 1u64].to_f64() + day.rgba[at + 2u64].to_f64()
+        if r > 0.0 {
+            mut_ds += r / 3.0
+            mut_dn += 1u64
+        }
+        j += 1u64
+    }
+    let dmean = if mut_dn > 0u64 { mut_ds / mut_dn.to_f64() } else { 0.0 }
+    let lights_ok = if lmean > 0.0 { dmean <= 0.25 * lmean } else { dmean == 0.0 }
+    let ok = grad >= 1.5 && ratio <= 0.97 && lights_ok && scale == DAY_LIGHTS_SCALE
+    DayInteriorProbe {
+        pane_top_luma: top
+        pane_bottom_luma: bot
+        pane_gradient: grad
+        reveal_ao_ratio: ratio
+        lights_mean: lmean
+        day_lights_mean: dmean
+        lights_scale: scale
+        ok: ok
+    }
+}

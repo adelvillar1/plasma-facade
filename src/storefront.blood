@@ -207,6 +207,25 @@ pub fn draw_storefront_bay_variant(mut t: TexRgba, style: u64, b: u64, seed: u64
             fill_rect(mut t, x0 + 22i64, 82i64, x0 + 42i64, 86i64, [190u8, 194u8, 198u8])
         }
         fill_rect(mut t, x0, 124i64, x0 + 64i64, 128i64, [100u8, 96u8, 88u8])
+    } else if style == STYLE_SIDING {
+        // house entry strip: siding-bay door + side window, sky-gradient glass
+        draw_sign_for(mut t, x0, style, seed, b, variant)
+        fill_rect(mut t, x0, 124i64, x0 + 64i64, 128i64, [96u8, 92u8, 84u8])
+        if b == door_b {
+            fill_rect(mut t, x0 + 14i64, 30i64, x0 + 50i64, 124i64, [226u8, 220u8, 208u8])
+            fill_rect(mut t, x0 + 18i64, 34i64, x0 + 46i64, 124i64, [46u8, 66u8, 72u8])
+            fill_glass_v(mut t, x0 + 21i64, 38i64, x0 + 43i64, 66i64, [88u8, 112u8, 132u8], [38u8, 56u8, 72u8])
+            shop_interior(mut t, x0 + 22i64, 39i64, x0 + 42i64, 65i64, seed + b * 5u64, true)
+            fill_rect(mut t, x0 + 21i64, 72i64, x0 + 43i64, 118i64, [40u8, 58u8, 64u8])
+            fill_rect(mut t, x0 + 40i64, 80i64, x0 + 42i64, 89i64, [196u8, 180u8, 126u8])
+        } else {
+            fill_rect(mut t, x0 + 8i64, 32i64, x0 + 56i64, 110i64, [232u8, 226u8, 214u8])
+            fill_rect(mut t, x0 + 12i64, 36i64, x0 + 52i64, 106i64, [42u8, 54u8, 66u8])
+            fill_glass_v(mut t, x0 + 13i64, 37i64, x0 + 51i64, 105i64, [92u8, 118u8, 140u8], [38u8, 56u8, 72u8])
+            shop_interior(mut t, x0 + 13i64, 37i64, x0 + 51i64, 105i64, seed + b * 7u64, false)
+            fill_rect(mut t, x0 + 30i64, 36i64, x0 + 34i64, 106i64, [232u8, 226u8, 214u8])
+            fill_rect(mut t, x0 + 4i64, 114i64, x0 + 60i64, 124i64, [128u8, 122u8, 112u8])
+        }
     } else if style == STYLE_GLASS {
         // clear podium: slim dark fascia + tall glazing
         fill_rect(mut t, x0, 0i64, x0 + 64i64, 4i64, [64u8, 70u8, 78u8])
@@ -518,7 +537,7 @@ pub fn draw_storefront_lights_bay_variant(mut t: TexRgba, style: u64, b: u64, se
             light_pane(mut t, x0 + 10i64, 36i64, x0 + 30i64, 108i64, 0, bright, true)
             light_pane(mut t, x0 + 34i64, 36i64, x0 + 54i64, 108i64, 0, bright * 0.94, true)
         }
-    } else if style == STYLE_RENDER {
+    } else if style == STYLE_RENDER || style == STYLE_SIDING {
         draw_sign_glow(mut t, x0, style, seed, b, variant, 0.62 + 0.22 * h3)
         if b == door_b {
             if h < 0.80 { light_pane(mut t, x0 + 21i64, 38i64, x0 + 43i64, 66i64, 0, 0.58 + 0.18 * h2, true) }
@@ -863,6 +882,7 @@ pub fn roof_pitched_texture(style: u64, variant: u64) -> TexRgba {
         else if style == STYLE_RENDER { 1u64 }         // grey shingle
         else if style == STYLE_WAREHOUSE { 4u64 }      // galvanised standing-seam metal (calm)
         else if style == STYLE_CIVIC { 2u64 }          // slate
+        else if style == STYLE_SIDING { 1u64 }         // grey asphalt shingle
         else { 3u64 }                                   // tar membrane
     let y = 0u64
     while y < ROOF_H {

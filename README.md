@@ -1,17 +1,23 @@
 # facade
 
-Use when a 3D city/map view needs procedural building facades — six building
-styles with fitted window grids, storefront strips with legible pseudo-lettering
-signage, roof materials, room-based lit-window emissive tiles, tangent-space
-wall normal maps, ORM (occlusion/roughness/metalness) maps, a 2.4 m world-UV
-brick detail-normal tile, and PBR material parameters for gpu3d material v2/v3
-(ORM slot 5, detail overlay slot 9, env face-set), plus batched
-geometry extras (cornice, parapet, balconies, bay windows, corner quoins and
-downpipes, entrance steps/canopy, roof units, pitched roofs) — without any
-model files or textures shipped with the app.
+Use when a 3D city/map view needs procedural building facades — seven building
+styles (brick, render, glass, grid, warehouse, civic, siding) with fitted
+window grids, storefront strips with legible pseudo-lettering signage, roof
+materials, room-based lit-window emissive tiles, tangent-space wall normal
+maps, ORM (occlusion/roughness/metalness) maps, 1024² world-UV detail tiles
+with height in alpha, PBR material parameters for gpu3d material v2/v3/v14
+(ORM slot 5, detail overlay slot 9 + detail layer B slot 8 + parallax from
+slot-9 alpha, env face-set), batched box geometry extras (cornice, parapet,
+balconies, bay windows, corner quoins and downpipes, entrance steps/canopy,
+roof units, pitched roofs) AND polygon-footprint buildings (exact-ring walls,
+exact-ring flat roofs with optional holes, OBB gable/hip, distance-field hip,
+saw-tooth, mansard roofs with closed overhangs), day-interior layering and
+LOD bands (near / mid / far) — without any model files or textures shipped
+with the app.
 
-Status: **v0.5.0** (Blood 0.0.19; Wave 10 Phase 2 — shader leap, no rooms /
-no interior mapping per Decision 4 0b NO-GO). Pure library:
+Status: **v0.6.0** (Blood 0.0.19; Wave 11 Phase 3 — high-end realism: polygon
+geometry families, roofing policy, siding style, 1024² detail tiles with
+height alpha, metric wall UV fit, day-interior layering, LOD bands). Pure library:
 no services (`grep -n "needs\s*{" src/` is empty), deterministic, no
 rendering/GPU types, no sky or app vocabulary. Depends on `geom` (`Vec3`) and
 `png` (`png.encode` / `png.Image` for PNG helpers and fixtures). gpu3d v0.13
@@ -35,13 +41,22 @@ function is deterministic for its arguments (seeded extras use the caller's
 ### Styles (`styles.blood`)
 
 ```
-STYLE_BRICK=0  STYLE_RENDER=1  STYLE_GLASS=2  STYLE_GRID=3  STYLE_WAREHOUSE=4  STYLE_CIVIC=5
-STYLE_COUNT=6  VARIANTS=4
+STYLE_BRICK=0  STYLE_RENDER=1  STYLE_GLASS=2  STYLE_GRID=3  STYLE_WAREHOUSE=4  STYLE_CIVIC=5  STYLE_SIDING=6
+STYLE_COUNT=7  VARIANTS=4
+
+ROOF_FLAT=0  ROOF_GABLE=1  ROOF_HIP=2  ROOF_SAW_TOOTH=3  ROOF_MANSARD=4  ROOF_DF_HIP=5  ROOF_AUTO=99  ROOF_COUNT=6
+roof_id(name) -> u64      // "flat" | "gable" | "hip" | "saw_tooth" | "mansard" | "df_hip" (typology names)
+roof_name(roof) -> str    // canonical name; unknown ids clamp to "flat"
+
+LOD_NEAR=0  LOD_MID=1  LOD_FAR=2  LOD_BAND_COUNT=3  LOD_NEAR_RADIUS_M=80.0  LOD_MID_RADIUS_M=300.0
+lod_band_for(dist_m, near_r, mid_r) -> u64
+
+FAMILY_DOWNTOWN=0  FAMILY_RESIDENTIAL=1  FAMILY_INDUSTRIAL=2  geometry_family(style) -> u64
 ```
 
 style table: `style_id(name) -> u64` (names `brick`/`render`/`glass`/`grid`/
-`warehouse`/`civic`; unknown → brick), `style_name(style) -> str` (unknown ids
-clamp to `civic`), `style_spec(style) -> StyleSpec`:
+`warehouse`/`civic`/`siding`; unknown → brick), `style_name(style) -> str`
+(unknown ids clamp to `civic`), `style_spec(style) -> StyleSpec`:
 
 | Field | Meaning |
 | --- | --- |
@@ -69,11 +84,12 @@ Style table as implemented (`style_spec`):
 | grid | 3.2 | 3.4 | 1.30 | 0.95 | 1 band + dentils | awning, 1 step |
 | warehouse | 4.6 | 5.0 | 1.25 | 0 | — | pitched, dock + bollards |
 | civic | 3.8 | 4.4 | 1.35 | 1.10 | 3 bands + dentils | pilasters, sills, 4 steps, portico canopy + columns + pediment |
+| siding | 3.0 | 3.0 | 1.00 | 0 | — | sills, pitched, dormers, no storefront band (v0.6.0) |
 
 Window proportions (`win_w`×`win_h`): brick 0.50×0.516, render 0.438×0.50,
-glass 0.938×0.656, grid 0.563×0.469, warehouse 0.531×0.281, civic 0.438×0.50.
-Base lit fractions: brick 0.46, render 0.48, glass 0.58, grid 0.42, warehouse
-0.16, civic 0.38 (measured aggregate densities over 16 variants: see
+glass 0.938×0.656, grid 0.563×0.469, warehouse 0.531×0.281, civic 0.438×0.50,
+siding 0.44×0.52. Base lit fractions: brick 0.46, render 0.48, glass 0.58,
+grid 0.42, warehouse 0.16, civic 0.38, siding 0.46 (measured aggregate densities over 16 variants: see
 `tests/fixtures/lit_stats.tsv` and the table below).
 
 ### Tint slots (`extra_tint(slot) -> [f32; 3]` linear RGB)
@@ -107,7 +123,8 @@ and `extra_tint(slot)` as the tint multiplier.
 ```
 StyleMaterial { masonry_roughness, masonry_specular, masonry_env,
                 glass_roughness, glass_specular, glass_env, glass_metallic,
-                storefront_roughness, storefront_env, roof_roughness }
+                storefront_roughness, storefront_env, roof_roughness,
+                day_lights_scale }
 style_material(style) -> StyleMaterial
 ```
 
@@ -287,13 +304,197 @@ row of four). `tests/fixtures/layout_variants.tsv` pins the family table.
   mesh to `CityMesh` (consumers place it on a wall decal/quad; KI-28).
 - **TexSet additions:** fields `orm`, `storefront_orm`, `roof_orm` before
   `sizes`; `TexSizes` adds `orm_w/h`, `storefront_orm_w/h`, `roof_orm_w/h`,
-  `detail_w/h`; `detail_bytes() -> u64` (1,048,576 B per style);
+  `detail_w/h`; `detail_bytes() -> u64` (4,194,304 B per style; 1024² normal + alpha height);
   `texset_bytes_per_style() -> 9,043,968` B; `texture_bytes_per_style()` ->
-  `10,092,544` B (TexSet + detail tile); `texture_bytes_all_styles()` ->
-  `60,555,264` B (57.75 MiB); `texture_bytes_all_variants()` ->
+  `13,238,272` B (TexSet + detail tile); `texture_bytes_all_styles()` ->
+  `92,667,904` B (88.38 MiB); `texture_bytes_all_variants()` ->
   `223,346,688` B (213 MiB); `texset_bytes(ts)` sums the 11 buffers.
   Existing signatures unchanged; consumers must add the three new TexSet
   fields where they destructure/construct it.
+
+### v0.6.0 polygon geometry, roofs, siding, detail height, metric UV, day-interior, LOD (additive)
+
+**Polygon buildings (`poly.blood`, `df.blood`) — geometry families.** Entry
+point for footprint buildings:
+
+```
+add_building_polygon(mut cm: CityMesh, rings: [Vec<P2>], spec: BuildingSpec) -> PolyStats
+
+@derive(Copy, Eq, Default) struct P2 { x: f64, z: f64 }     // ring (x, z) metres, CCW
+rings[0]  outer ring; rings[1..] optional courtyard holes (flat/DF roofs only;
+          outer walls only — no inner courtyard walls: KI-35)
+BuildingSpec.roof   // ROOF_* or ROOF_AUTO
+BuildingSpec.lod    // LOD_NEAR | LOD_MID | LOD_FAR
+BuildingSpec.house  // true = residential house: one-shot walls (no storefront
+                    // band), gable/DF-hip default roof, porch/chimney/dormers
+PolyStats { wall_tris, roof_tris, pitched_tris, gable_tris, extra_tris,
+            total_tris, roof_used, fallback, h, floors, bays, rng }
+```
+
+Walls extrude the exact cleaned ring (`clean_ring(ring, 0.10, 0.02)`; ≥ 4 m²;
+CW input is flipped to CCW) with **metric UV fit** and **per-wall u
+orientation** (u increases left-to-right as seen from outside, so storefront
+lettering and windows are never mirrored; `u_orientation_probe(cm, style)`
+returns `(faces_checked, faces_ok)` = all faces ok). Wall bands: commercial
+styles use the storefront strip for the ground `floor_m` band + upper mesh;
+houses and siding use one `upper` band.
+
+**Roofs (`ROOF_*`, `roof_id`, `roof_name`, `default_roof_form(style, fill,
+seed)`).** Policy for `ROOF_AUTO`:
+- `fill >= 0.90` (ring area / OBB area): OBB **gable** (60 %, `seed % 5 < 3`)
+  or **hip** (40 %) on brick/render/siding (`house` always gable when
+  near-rect); warehouse gets **saw-tooth**; glass/grid/civic stay flat.
+- `fill < 0.90`: brick/render/siding/houses get the **distance-field hip**
+  (`roof_df`, carried from spike 0b.1: 995/995 strict checker pass, 57.8
+  tris avg, 207 µs avg); warehouse falls back to flat (`fallback = true`).
+- Explicit `ROOF_GABLE`/`ROOF_HIP`/`ROOF_SAW_TOOTH`/`ROOF_MANSARD` on a complex
+  footprint (`fill < 0.90`) routes brick/render/siding to DF hip and others to
+  flat cap with `fallback = true`; `!df_result.ok` falls back to flat too.
+- Overhangs: OBB gable/hip use `ROOF_OVERHANG_M = 0.40` (house 0.45): slopes
+  reach `hw + ovh` / `hd + ovh`, eave edge lowered by `ovh * pitch`,
+  **gable end caps closed** (2 tris into the pitched mesh), soffit underside
+  quad (2 tris into the roofs mesh at the lowered eave), and the wall-plane
+  gable-end triangles (2 tris into the gables mesh, wall-base tile UVs) stay
+  flush with the walls. Gable slopes 6 tris (4 + 2 caps), hip 6 tris, saw-tooth
+  36 tris (6 teeth × 6), mansard 10 tris. DF hip has no offset eave overhang
+  (documented carry-over, KI-36).
+- Flat caps: exact ring ear-clip (`flat_roof`), or bridged ear-clip with holes
+  (`flat_roof_holes`, `triangulate_band`); triangle count `2*(n-2)` for a
+  convex outer ring. `roof_check(ring, tris, y0)` / `meshbuf_roof_check(ring,
+  mb, y0)` give a strict watertightness check (area ratio, inside, no proper
+  crossings, shared-edge height agreement, boundary ring coverage);
+  `roof_check` has no hole support (area ratio excludes hole area: KI-35).
+  The checker's point/edge quantisation uses a SplitMix64 mix (`mix64`) —
+  the legacy XOR `hash_u` collapsed centrally symmetric rings (squares) into
+  colliding vertex keys (KI-33, fixed in v0.6.0).
+
+**Geometry families (`geometry_family(style)`).** Near-band extras per family:
+- residential (house / brick / render / siding with pitched roof): eave fascia
+  ring (4 boxes), gutter lines (2), chimney, door canopy, plus for `house`:
+  porch slab + 2 posts + porch roof + hood, 2 dormers on the front slope
+  (rect house 9×8 = 180 extra tris; gable roof 6 pitched + 2 gable).
+- industrial (warehouse): saw-tooth ridge vents (3) or parapet ring (flat),
+  loading dock + canopy + 2 posts + plinth (96 extra tris with saw-tooth).
+- downtown (glass / grid / civic): parapet ring on flat roofs + 2 roof units +
+  plinth (84 extra tris).
+All extras are OBB-local tint-only boxes in the existing 17 slots.
+
+**Distance-field hip (`df.blood`, `roof_df(ring, y0, pitch, holes, params) ->
+DfResult`).** `DfParams` default `{ gmin 0.07, nmax 6000, kfac 5.5, kmax 6,
+tolf 1.3, ridge true, exact true }`, reason codes `DF_*` 0..6 (`DF_OK`),
+result `{ ok, reason, bad_k, bad_why, tris, k, loops, bands, caps, dropped,
+dmax, g, cells, ridge_caps, fan_caps, flat_caps }`. Deterministic, watertight,
+no dependencies beyond std. Fallback contract: caller (or
+`add_building_polygon`) uses the flat exact-ring cap when `!ok`.
+
+**Siding style (`siding.blood`, `STYLE_SIDING = 6`).** Two cladding families
+by `siding_variant(variant)` (even: horizontal lap 0.16 m boards; odd: gable
+clapboard / vertical board-and-batten 0.40 m boards + floor girt), palette per
+variant 0..3 (warm grey-beige, pale blue-grey, sage, cream), 1024² wall albedo
++ 512² normal + 512² ORM (`siding_orm`), 1024² detail tile
+(`siding_detail_height`, 15 laps over 2.4 m), storefront entry strip (door +
+window + sign panel; `storefront=false` so box/polygon walls skip the band),
+grey shingle pitched roof, 4-pane 2×2 sash windows, cream casing, `glass_panes`
+4 panes.
+
+**Metric wall UV fit + detail constants (`metric_fit`, `poly.blood`).**
+`metric_fit(style, variant, height) -> MetricFit { style, variant, bay_m,
+floor_m, floors, storefront_h, upper_h, u_per_m, v_per_m, detail_scale, h }`:
+heights quantise to storeys `round(max(height, 2.0)/floor_m)` (min 1 floor;
+one-storey houses supported), `u_per_m = 1/(4*bay_m)`, `v_per_m = 1/(4*floor_m)`
+and `detail_scale = 4*floor_m / 2.4` (2.4 m detail tile per style):
+brick 5.0, render 5.0, glass 6.0, grid 5.667, warehouse 8.333, civic 7.333,
+siding 5.0. `detail_scale_for(style)`, `detail_strength_for(style)` (0.88
+brick, 0.85 siding, 0.70 render, 0.78 grid, 0.80 warehouse, 0.76 civic, 0.35
+glass), `style_roof_pitch(style)` (0.70 masonry/siding, 0.50 warehouse, 0.55
+civic, 0.60 glass/grid). UV helpers: `metric_upper_uv`, `metric_wall_uv`,
+`metric_store_uv`. `tests/fixtures/metric_fit.tsv` pins front/side density
+ratio 1.0000 for every style (legacy wall_fit stretched non-multiple walls).
+
+**Detail tiles (`detail_normal.blood`) — 1024² normal RGB + height alpha.**
+`DETAIL_W = DETAIL_H = 1024`, `DETAIL_TILE_M = 2.4` (~426.7 px/m). RGB =
+tangent-space normal (`0.5n+0.5`, linear); **alpha = height field**
+(0 = joint / mortar / shadowed lap top, 255 = brick / board face) for gpu3d
+v0.14 `detail_parallax` (slot-9 alpha height, 8 steps recommended) and as a
+layer mask. Per-style relief: brick 12 bricks × 36 courses, half-bond, beveled
++ chipped/spalled faces, per-brick height; render trowel noise; glass flat
+panes + panel joints; grid pores + sealant joints; warehouse corrugated ribs
+0.20 m + lap seam; civic ashlar 4×3; siding 15 lap boards 0.16 m. Upload
+linear (`srgb = false`). `detail_height_probe(style) -> DetailHeightProbe
+{ w, h, a_min, a_max, a_mean, a_std, slope_mean, unique, ok }` (all 7 styles
+ok; range ≥ 80 DN, std ≥ 8). `wall_cell_stage_probe(style, variant)` draws one
+128 px albedo cell cheaply for probes.
+
+**Day-interior layering (`day.blood`).** No interior mapping (KI-28 remains
+accepted): daylight dims emissive tiles by `StyleMaterial.day_lights_scale`
+(0.14, `DAY_LIGHTS_SCALE`), window panes carry a painted sky-sheen albedo
+gradient, and the wall ORM/normal maps carry a recessed reveal shadow ring
+around every pane. API: `scale_lights_texture(t, scale)`,
+`day_lights_texture(style, variant, scale)`,
+`day_storefront_lights_texture(style, variant, scale)` (use scale 1.0 at
+night), `day_interior_probe(style, variant) -> DayInteriorProbe { pane_top_luma,
+pane_bottom_luma, pane_gradient, reveal_ao_ratio, lights_mean, day_lights_mean,
+lights_scale, ok }` (`ok`: gradient ≥ 1.5 DN, reveal AO ratio ≤ 0.97, day
+emissive ≤ 25 % of night when the variant has lit cells; strongest gradients
+6–20 DN on glass/grid/siding brick). `tests/fixtures/day_interior.tsv` pins
+variants 0/1 for all styles; siding variants 2/3 are also probed in tests.
+
+**LOD bands (`BuildingSpec.lod`, `lod_band_for`).** NEAR = walls + roof + all
+extras; MID = walls + roof (no extras; pitched/gable kept); FAR = box walls
+(metric UV, `upper` mesh) + exact-ring flat cap only (no pitched/gable, no
+extras). `CityMesh`-level: `city_mesh_draws(cm)` counts non-empty buffers
+(per style upper/front/roofs/pitched/gables + extras slots) and
+`meshbuf_roof_check` validates buffers. `add_building` (box) honours the same
+three bands via `add_building_banded` (mid: walls + roof; far: walls + flat
+cap = 18 tris). `tests/fixtures/lod_bands.tsv`: 527 real residential rings
+(camera at centroid mean, near 80 m: 9 near / 327 mid / 191 far = 1,610 /
+16,139 / 4,256 tris, 15 / 9 / 4 draws, 22,005 tris total at near 80 m; near
+120 m: 35 / 301 / 191 = 6,611 / 15,350 / 4,256 tris) — far under the 250k cap.
+`tests/fixtures/lod_archetypes.tsv`: nine archetypes near/mid/far (detached
+house 198/18/10 tris, warehouse shed 148/52/10, glass tower 102/18/10; far =
+2n wall + 2 cap tris, 2 draws). LOD transitions pop extras/pitched roof at
+the band edge (KI-37).
+
+**v0.6.0 scratch sheets (`~/.hermes/cache/scratch/facade-sheet/out/`, gpu3d
+v0.14.0, honest vision verdicts):**
+- `v06_archetypes_lod.png` — nine archetypes × two LOD bands (near row with
+  extras, mid row): vision **partial** — archetype variety and roof
+  silhouettes read (brick/render/glass/grid/warehouse/civic/siding, saw-tooth,
+  gable, hip, DF), but the rows overlap heavily from the chosen camera so the
+  near-vs-mid difference is weakly legible and the glass tower crops.
+- `v06_closeup_df_hips.png` — L/U/rect DF + hip: vision **fail (visual)** —
+  roots attach to the walls (winding fix) and the L brick roof reads well, but
+  the U courtyard shows an exposed cap wedge / dark seam at the concave wing
+  joins and a clapboard L house's OBB gutter strip crossed the notch (extras
+  now skipped for `fill < 0.90`). Checker-valid, not yet clean visually
+  (KI-34).
+- `v06_closeup_siding.png` — lap vs clapboard houses: vision **partial** —
+  gable roofs, 2×2 sash windows, porches/chimneys/dormers present; lap vs
+  clapboard distinction is subtle at this resolution and the right house is
+  cropped.
+- `v06_closeup_gable_overhang.png` — vision **pass** — closed gable end,
+  solid fascia beam and visible soffit underside, no holes or floating parts
+  (only a minor boxy seam at the fascia junction).
+- `v06_closeup_brick_parallax_on.png` / `_off.png` — pixel-identical in the
+  scratch harness (the v0.14 parallax path did not change the 960×720 frame
+  here; root cause not isolated — tile alpha height verified by
+  `detail_height_probe`, parallax remains app-side opt-in).
+- `v06_street_residential.png` — vision **weak** — mixed houses (siding/brick/
+  render, gable/hip/DF) read as a kitbash line-up; bare porch posts, low-res
+  signage, no shadows/street context.
+- `v06_street_industrial.png` — vision **weak** — corrugated warehouses with
+  saw-tooth silhouettes, roller shutters, dock canopies; beige dock blocks
+  untextured, signage repetitive, no real loading-dock platforms.
+
+**gpu3d v0.14 recipe (app-side):** upload `detail_normal_texture(style)` (slot
+9, linear `srgb = false`, `detail_world_uv = true`,
+`detail_scale = detail_scale_for(style)` — relative to the metric wall UV
+where 1 UV unit spans `4*floor_m` metres, a 2.4 m tile is
+`4*floor_m / 2.4`; `detail_strength = detail_strength_for(style)`,
+`detail_parallax = 8` steps sampling the slot-9 alpha height); optionally a
+second detail layer B texture (slot 8, e.g. render/streak overlay) with its
+own `detail2_scale`; cutout alpha-test clamp for SSR/foliage is app-side; SSR
+itself is a scene post-pass (gpu3d `SsrPass`, app-side, not part of facade).
 
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
@@ -390,22 +591,23 @@ Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
   default per style (brick 0 clean, render 1 weathered, glass 0 clean, grid 1
   clean, warehouse 3 weathered, civic 3 weathered) for consumers that
   bake/cache one tile set per style (`blood run --release facade.main --
-  --tiles-dir <dir>` writes the 72 default PNGs + `manifest.tsv` = 12 per
-  style: wall, lights, storefront, storefront lights, roof, pitched, gable,
+  --tiles-dir <dir>` writes the 84 default PNGs + `manifest.tsv` = 12 per
+  style for 7 styles, 19.02 MiB total PNG bytes (4.9 MiB raster), plus
+  NOTES.md: wall, lights, storefront, storefront lights, roof, pitched, gable,
   wall_normal, orm, storefront_orm, roof_orm, detail_normal).
-- Memory (base level, v0.5.0): one `TexSet` = `texset_bytes_per_style() =
+- Memory (base level, v0.6.0): one `TexSet` = `texset_bytes_per_style() =
   9,043,968` B (8.625 MiB: 1024² wall 4 MiB + 512² lights 1 MiB + two 256×128
   strips + two 256² roofs + 512×256 gable 0.5 MiB + 512² wall normal 1 MiB +
   512² wall ORM 1 MiB + 256×128 storefront ORM 0.125 MiB + 256² roof ORM
-  0.25 MiB); per-style detail tile 1,048,576 B (1 MiB); one style incl.
-  detail = `texture_bytes_per_style() = 10,092,544` B (9.625 MiB); all 6
-  styles one variant each = `texture_bytes_all_styles() = 60,555,264` B
-  (57.75 MiB, ≤ 64 MiB ceiling); all 4 variants × 6 styles =
-  `texture_bytes_all_variants() = 223,346,688` B (213 MiB; upload only needed
-  variants); an app upload set of 12 TexSets + 6 detail tiles =
-  `12 × 9,043,968 + 6 × 1,048,576 = 114,819,072` B (**109.5 MiB**, mips
-  ×1.33 ≈ 145.6 MiB; versus 87.0 MiB base in v0.4.1); `texset_bytes(ts)` sums
-  an actual set's 11 buffers.
+  0.25 MiB); per-style detail tile 4,194,304 B (4 MiB, 1024² normal + alpha
+  height); one style incl. detail = `texture_bytes_per_style() =
+  13,238,272` B (12.625 MiB); all 7 styles one variant each =
+  `texture_bytes_all_styles() = 92,667,904` B (88.38 MiB); all 4 variants × 7
+  styles = `texture_bytes_all_variants() = 282,591,232` B (269.5 MiB; upload
+  only needed variants); an app upload set of 12 TexSets + 7 detail tiles =
+  `12 × 9,043,968 + 7 × 4,194,304 = 137,887,744` B (**131.5 MiB**, mips
+  ×1.33 ≈ 175 MiB; versus 109.5 MiB base in v0.5.0; well under the Wave 11
+  500 MiB ceiling); `texset_bytes(ts)` sums an actual set's 11 buffers.
 - PNG helpers: `to_png(t) -> Vec<u8>` (deterministic via `png.encode`),
   `wall_png`, `wall_png_wear`, `wall_lights_png`, `storefront_png`,
   `storefront_lights_png`, `roof_png(variant)`, `roof_pitched_png(style,
@@ -557,10 +759,10 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   degenerate triangles; indices stay in range (`mesh validity` test).
 - `add_building` clamps `w`, `d` to ≥ 1 m and `h` to ≥ 2 m so degenerate
   footprints still produce valid geometry.
-- Memory: **57.75 MiB** of RGBA8 tiles for all six styles at one variant each
-  including the per-style 1 MiB detail tiles (`60,555,264` B; no mipmaps
+- Memory: **88.38 MiB** of RGBA8 tiles for all seven styles at one variant each
+  including the per-style 4 MiB detail tiles (`92,667,904` B; no mipmaps
   generated here; uploader may add ~33% for mips). An app upload set of 12
-  TexSets + 6 detail tiles is 109.5 MiB base. All four variants of all six
+  TexSets + 6 detail tiles is 131.5 MiB base. All four variants of all six
   styles would be 213 MiB (217.0 MiB TexSets + 6 MiB detail) — upload one
   variant per style per scene (pick variant + wear with `pick_variant_wear`,
   or cycle block variants with `pick_variant_for_building`; batch only one
@@ -579,7 +781,11 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   NO-GO — KI-28). Daytime glass relies on painted sky gradients + the linear
   ORM roughness/metalness + gpu3d v0.13 analytic env / captured env face-set
   (`StyleMaterial` + `set_env`/`capture_env_faces` + `orm_texture`).
-- **gpu3d v0.13 recipe** (facade v0.5.0): upload `wall`, `storefront`,
+  v0.6.0 adds day-interior layering (`day.blood`: day emissive dimmed by
+  `day_lights_scale = 0.14`, painted pane gradient, reveal shadow ring) —
+  still no interior mapping.
+- **gpu3d v0.13/v0.14 recipe** (facade v0.6.0; v0.5.0 recipe plus detail
+  height parallax + optional detail layer B): upload `wall`, `storefront`,
   `roof`, `gable`, `wall_lights`, `storefront_lights` as sRGB; upload
   `wall_normal`, `orm`, `storefront_orm`, `roof_orm`, `detail_normal` as
   **linear** (`srgb = false`). Per draw group set `MeshOpts.orm_texture` to
@@ -694,7 +900,17 @@ tiers stay below).
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-85 tests in `tests/facade_tests.blood` (v0.5.0; 78 at v0.4.1 + 7 new):
+97 tests in `tests/facade_tests.blood` (v0.6.0; 85 at v0.5.0 + 12 new; hash
+fixture split into two style-range tests). v0.6.0 additions: style/roof/family
+constants vs typology names; siding style (2 cladding families, distinct
+variants/normal/ORM/detail); metric UV fit + pinned detail_scale/density
+ratio 1.0; polygon flat roofs exact-ring + hole triangulation + checker;
+polygon roofs gable/hip overhangs closed/saw-tooth 36/mansard 10/fixture;
+DF hip complex footprints + fallback + determinism/watertight; no mirrored
+lettering (`u_orientation_probe` all faces ok for 7 styles × 3 rings); day
+interior fixture (14 rows) + all probes ok; LOD bands 527-ring budgets +
+nine archetypes + box band shortcut; geometry families extras; siding house
+roof policy & storey quantisation. v0.5.0 additions:
 v0.5.0 additions: ORM maps per style × variant (all 24 sets scanned: glass
 tower panes rough 0.06–0.16 / metal 0.50–0.70 / AO 1, other panes 0.05–0.12 /
 0.35–0.50, masonry AO 0.60–1.0 / rough 0.62–0.86 / metal 0, glass frames
@@ -717,11 +933,11 @@ louver lid in slate slot, chiller pipe); clean `NO. N` address plaque
 
 - style table: metrics/palette sanity, pairwise distinctness, flag policy,
   name/id mapping, 17 tint slots, `style_table.tsv` agreement;
-- wall fit/UV: fixture table (7 sizes × 6 styles), invariants (whole
+- wall fit/UV: fixture table (7 sizes × 7 styles), invariants (whole
   bays/floors, tiny/odd/tall/degenerate clamps), storefront/upper UV bands,
   endpoints and monotonicity; wall-face UV spans per face and bounds;
 - textures: sizes + memory accounting (TexSet 9,043,968 B; style+detail
-  10,092,544 B; 6 styles 60,555,264 B), determinism and variant sensitivity,
+  13,238,272 B; 7 styles 92,667,904 B), determinism and variant sensitivity,
   `hashes.tsv` for all 24 style×variant sets (11 components each: wall,
   wall_lights, storefront, storefront_lights, roof, roof_pitched, gable,
   wall_normal, orm, storefront_orm, roof_orm), committed PNG fixtures (66
@@ -813,7 +1029,7 @@ list, SHA-256 digests, memory and lit-window tables). `lit_stats.tsv` /
 `layout_variants.tsv` record actual generated values; tests regenerate and
 compare.
 
-Measured fixture numbers (v0.5.0): 25-building test city **75,370 tris**
+Measured fixture numbers (v0.6.0): 25-building test city **76,255 tris** (7 styles)
 (walls 400, flat roofs 32, pitched 36, extras 74,884, gables 18; 99.4%
 extras share; ≤ 150k budget; +1,020 tris over v0.4.1 from roof-unit lids,
 tank legs/collar, chiller pipe runs). Lit fractions over 16 variants: brick
@@ -838,9 +1054,9 @@ cool_ratio 1.34–1.45, max pane luma ≤ 198. ORM reflection: glass tower
 Detail tile: brick relief energy 0.278 (0.116/m vs wall 0.041/m = 2.8×),
 seam 0.409 ≤ worst interior joint column 0.593; mean nz 0.901.
 Texture memory per style **TexSet 9,043,968 B (8.625 MiB)**, incl. detail
-tile **10,092,544 B (9.625 MiB)**; six styles one variant **60,555,264 B
-(57.75 MiB, ≤ 64 MiB ceiling)**; all variants 223,346,688 B (213 MiB); app
-upload set 12 TexSets + 6 detail tiles = **114,819,072 B (109.5 MiB base;
+tile **13,238,272 B (12.625 MiB)**; seven styles one variant **92,667,904 B
+(88.38 MiB, ≤ 64 MiB ceiling)**; all variants 223,346,688 B (213 MiB); app
+upload set 12 TexSets + 6 detail tiles = **137,887,744 B (131.5 MiB base;
 145.6 MiB with mips)**. Scratch gpu3d v0.13.0 renders (ORM slot 5, detail slot
 9, env face-set, StyleMaterial; 24-sample mip textures; shot member source
 `shot/src/main.blood` in the `wave10-facade-v050` scratch workspace, sheets

@@ -136,7 +136,11 @@ priv fn masonry_orm(style: u64, x: f64, y: f64, seed: u64) -> (f64, f64) {
     else if style == STYLE_RENDER { orm_render(x, y, seed) }
     else if style == STYLE_GRID { orm_grid(x, y, seed) }
     else if style == STYLE_WAREHOUSE { orm_warehouse(x, y, seed) }
-    else { orm_civic(x, y, seed) }
+    else if style == STYLE_CIVIC { orm_civic(x, y, seed) }
+    else {
+        let variant = ((seed - 9300u64 - style * 67u64) / 13u64) % 4u64
+        siding_orm(style, x, y, seed, variant)
+    }
 }
 
 /// Pane index containing the cell-local point `(cx, cy)` in 128 px cell
@@ -324,7 +328,7 @@ priv fn store_orm_cat(style: u64, variant: u64, b: u64, door_b: u64, lx: i64, ly
         }
         if lx >= 12i64 && lx < 61i64 && ly >= 112i64 && ly < 124i64 { return 2u64 }
         return 0u64
-    } else if style == STYLE_RENDER {
+    } else if style == STYLE_RENDER || style == STYLE_SIDING {
         if ly >= 26i64 && ly < 29i64 { return 2u64 }
         if b == door_b {
             if lx >= 21i64 && lx < 43i64 && ly >= 38i64 && ly < 66i64 { return 1u64 }
