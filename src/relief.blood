@@ -1,0 +1,541 @@
+/// Geometric window relief, opening alpha masks and near-band extras density
+/// (v0.8.0, Wave 13 Phase 2 — spike 0F mechanisms GO, room-box parallax NO-GO).
+///
+/// Per window on the 80 m near band (`LOD_NEAR`) of masonry buildings:
+/// - the wall albedo alpha is cut 0 over the **outer window-assembly rect**
+///   (`window_openings_alpha`) so an `alpha_test` wall draw opens a real hole;
+/// - the hole is backed by 18 tris of reveal ring (jambs/head/sill, 0.30 m
+///   deep) + protruding sill ledge (0.08 m out, 0.10 m thick) plus a recessed
+///   painted window-unit quad at −0.30 m (`window_relief_mesh`, 20 tris per
+///   window);
+/// - the pane-only mask (`pane_openings_alpha`, alpha 0 on glass panes, 255
+///   on casing/frames/mullions/walls) is hosted in wall ORM alpha for the
+///   opt-in `MeshOpts.alpha_from_orm` unit discard path.
+///
+/// Records: reveals/units `cast_shadow = false`, walls draw with
+/// `alpha_test = true`, cutoff 0.5, in both the colour and shadow passes
+/// (spike 0F: shadow alpha ratio 3.85 on vs 0.99 off). Room boxes are NOT
+/// built by default (0F parallax 5.7–7.2 % vs 30 % gate); `room_box_mesh` is
+/// opt-in only. Relief is gated to `LOD_NEAR` / `LOD_NEAR_RADIUS_M = 80 m`.
+namespace facade
+
+// ---------------------------------------------------------------- constants
+
+pub const RELIEF_HEAD_FLAT: u64 = 0
+pub const RELIEF_HEAD_LINTEL: u64 = 1
+pub const RELIEF_REVEAL_DEPTH_M: f64 = 0.30
+pub const RELIEF_SILL_OUT_M: f64 = 0.08
+pub const RELIEF_SILL_H_M: f64 = 0.10
+pub const RELIEF_JAMB_W: f64 = 0.12
+/// Triangles per window with no room box: 4 reveal quads (8) + sill ledge
+/// (10) + recessed window unit (2).
+pub const RELIEF_TRIS_WINDOW: u64 = 20
+pub const RELIEF_TRIS_REVEAL: u64 = 18
+pub const RELIEF_TRIS_UNIT: u64 = 2
+/// Triangles of the opt-in room box behind a window (KI-45: not built by
+/// default — parallax 5.7–7.2 % vs the 30 % gate).
+pub const ROOM_BOX_TRIS: u64 = 10
+/// Near-band radius the relief is valid inside (metres).
+pub const RELIEF_NEAR_ONLY_M: f64 = 80.0
+
+// ---------------------------------------------------------------- spec
+
+/// Geometric window relief parameters (metres).
+pub struct WindowRelief {
+    pub reveal_depth_m: f64
+    pub sill_out_m: f64
+    pub sill_h_m: f64
+    /// Reserved casing width (reveals use the full opening sides).
+    pub jamb_w: f64
+    /// `RELIEF_HEAD_FLAT` (0) or `RELIEF_HEAD_LINTEL` (1).
+    pub head: u64
+}
+
+/// Default relief: 0.30 m reveal, 0.08 m sill ledge, 0.10 m thick, 0.12 m
+/// reserved jamb width, flat head.
+pub fn WindowRelief.default() -> WindowRelief {
+    WindowRelief {
+        reveal_depth_m: RELIEF_REVEAL_DEPTH_M
+        sill_out_m: RELIEF_SILL_OUT_M
+        sill_h_m: RELIEF_SILL_H_M
+        jamb_w: RELIEF_JAMB_W
+        head: RELIEF_HEAD_FLAT
+    }
+}
+
+/// True when the style is a masonry wall that carries scanned substrate and
+/// geometric window relief (brick, render, civic, precast grid).
+pub fn relief_style(style: u64) -> bool {
+    style == STYLE_BRICK || style == STYLE_RENDER || style == STYLE_CIVIC || style == STYLE_GRID
+}
+
+// ---------------------------------------------------------------- window geometry
+
+/// Cell-local fractions `(x0, y0, x1, y1)` (top-left origin, 0..1 of one bay x
+/// floor cell) of the union of all glass panes of `style`.
+pub fn pane_union(style: u64) -> (f64, f64, f64, f64) {
+    let p = glass_panes(style)
+    let x0 = 128.0
+    let y0 = 128.0
+    let x1 = 0.0
+    let y1 = 0.0
+    let i = 0u64
+    while i < p.n {
+        let r = p.r[i]
+        if r.x0.to_f64() < x0 { x0 = r.x0.to_f64() }
+        if r.y0.to_f64() < y0 { y0 = r.y0.to_f64() }
+        if r.x1.to_f64() > x1 { x1 = r.x1.to_f64() }
+        if r.y1.to_f64() > y1 { y1 = r.y1.to_f64() }
+        i += 1u64
+    }
+    if x1 <= x0 || y1 <= y0 { return (0.25, 0.22, 0.75, 0.73) }
+    (x0 / 128.0, y0 / 128.0, x1 / 128.0, y1 / 128.0)
+}
+
+/// Outer window-assembly rectangle (glass panes expanded by a casing margin)
+/// as cell fractions `(x0, y0, x1, y1)`. This is the geometric opening cut out
+/// of the wall albedo alpha; the painted casing/frame/glass is carried by the
+/// recessed window-unit quad at the reveal depth.
+pub fn window_outer(style: u64) -> (f64, f64, f64, f64) {
+    let (x0, y0, x1, y1) = pane_union(style)
+    let mx = 0.052
+    let my = 0.038
+    let a = if x0 - mx < 0.015 { 0.015 } else { x0 - mx }
+    let b = if y0 - my < 0.015 { 0.015 } else { y0 - my }
+    let c = if x1 + mx > 0.985 { 0.985 } else { x1 + mx }
+    let d = if y1 + my > 0.985 { 0.985 } else { y1 + my }
+    (a, b, c, d)
+}
+
+/// One window opening on one wall edge in wall-local metres (`s` along the
+/// edge from the frame start, `y` above pavement), with its cell indices.
+@derive(Copy, Eq)
+pub struct WinRect {
+    pub s0: f64
+    pub s1: f64
+    pub y0: f64
+    pub y1: f64
+    pub cell_c: u64
+    pub cell_r: u64
+}
+
+/// Window openings on one wall edge of `edge_len` metres at metric fit `mf`
+/// (`mf.variant` selects the wall style variant; `house` = single-band house
+/// wall with no storefront band). One `WinRect` per painted wall window in
+/// the upper band (or the full wall for houses).
+pub fn window_cells(edge_len: f64, mf: MetricFit, style: u64, house: bool) -> Vec<WinRect> {
+    let out = Vec.new<WinRect>()
+    let (fx0, fy0, fx1, fy1) = window_outer(style)
+    let upper = !house && style_spec(style).storefront
+    let base = if upper { mf.storefront_h } else { 0.0 }
+    let rows = if upper {
+        if mf.floors > 0u64 { mf.floors - 1u64 } else { 0u64 }
+    } else {
+        mf.floors
+    }
+    let wcells = std.f64.ceil(edge_len / mf.bay_m)
+    let ncols = if wcells < 1.0 { 1u64 } else { wcells.to_u64() }
+    let c = 0u64
+    while c < ncols {
+        let s0 = c.to_f64() * mf.bay_m
+        if s0 + 0.30 < edge_len {
+            let open0 = s0 + fx0 * mf.bay_m
+            let mut_open1 = s0 + fx1 * mf.bay_m
+            if mut_open1 > edge_len { mut_open1 = edge_len }
+            let r = 0u64
+            while r < rows {
+                let y0 = base + r.to_f64() * mf.floor_m
+                let oy0 = y0 + fy0 * mf.floor_m
+                let oy1 = y0 + fy1 * mf.floor_m
+                if oy1 <= mf.h + 0.001 && mut_open1 - open0 > 0.35 && oy1 - oy0 > 0.35 {
+                    out.push(WinRect { s0: open0, s1: mut_open1, y0: oy0, y1: oy1, cell_c: c, cell_r: r })
+                }
+                r += 1u64
+            }
+        }
+        c += 1u64
+    }
+    out
+}
+
+// ---------------------------------------------------------------- masks
+
+fn wall_mask_alpha_at(style: u64, x: u64, y: u64) -> u8 {
+    let cx = (x % WALL_CELL).to_f64() / WALL_CELL.to_f64()
+    let cy = (y % WALL_CELL).to_f64() / WALL_CELL.to_f64()
+    let (fx0, fy0, fx1, fy1) = window_outer(style)
+    if cx >= fx0 && cx < fx1 && cy >= fy0 && cy < fy1 { 0u8 } else { 255u8 }
+}
+
+/// Public wall-opening alpha value at wall-tile pixel `(x, y)`: 0 inside the
+/// outer window-assembly rectangle, 255 on the wall (v0.8.0 mask contract).
+pub fn wall_opening_alpha_at(style: u64, x: u64, y: u64) -> u8 {
+    wall_mask_alpha_at(style, x, y)
+}
+
+/// Wall-albedo opening mask: returns a copy of `albedo` whose **alpha is 0
+/// over the outer window-assembly rectangle of every wall cell and 255 on the
+/// wall** (window cutout for the `alpha_test` wall draw). RGB is unchanged.
+/// `albedo` is the 1024² wall tile (4x4 cells of 256 px); `variant` is
+/// accepted for API symmetry.
+pub fn window_openings_alpha(albedo: TexRgba, style: u64, variant: u64) -> TexRgba {
+    let _ = variant
+    let t = TexRgba { w: albedo.w, h: albedo.h, rgba: albedo.rgba.clone() }
+    let y = 0u64
+    while y < t.h {
+        let x = 0u64
+        while x < t.w {
+            let at = (y * t.w + x) * 4u64
+            t.rgba[at + 3u64] = wall_mask_alpha_at(style, x, y)
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+fn pane_mask_alpha_at(style: u64, x: u64, y: u64) -> u8 {
+    let cx = (x % WALL_CELL) / 2u64
+    let cy = (y % WALL_CELL) / 2u64
+    let p = glass_panes(style)
+    let i = 0u64
+    while i < p.n {
+        let g = p.r[i]
+        if cx.to_i64() >= g.x0 && cx.to_i64() < g.x1 && cy.to_i64() >= g.y0 && cy.to_i64() < g.y1 {
+            return 0u8
+        }
+        i += 1u64
+    }
+    255u8
+}
+
+/// Public pane-mask alpha value at wall-tile pixel `(x, y)`: 0 inside glass
+/// pane interiors, 255 on casing / frames / mullions / sills / wall.
+pub fn pane_opening_alpha_at(style: u64, x: u64, y: u64) -> u8 {
+    pane_mask_alpha_at(style, x, y)
+}
+
+/// Pane-only mask: returns a copy of `albedo` whose **alpha is 0 inside the
+/// glass sub-panes and 255 on casing, frames, mullions, sills and wall**
+/// (one 1024² wall-cell layout, 2 px per 128 px logical cell pixel). This is
+/// the recessed-window-unit mask; `orm_texture_sub` carries the same 0/255
+/// values in ORM alpha for the gpu3d `MeshOpts.alpha_from_orm` discard path
+/// (no second texture / memory growth). RGB is unchanged.
+pub fn pane_openings_alpha(albedo: TexRgba, style: u64, variant: u64) -> TexRgba {
+    let _ = variant
+    let t = TexRgba { w: albedo.w, h: albedo.h, rgba: albedo.rgba.clone() }
+    let y = 0u64
+    while y < t.h {
+        let x = 0u64
+        while x < t.w {
+            let at = (y * t.w + x) * 4u64
+            t.rgba[at + 3u64] = pane_mask_alpha_at(style, x, y)
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+// ---------------------------------------------------------------- edge frame
+
+/// Wall-edge local frame: `b` is the edge start (s = 0), `d` the unit
+/// direction b -> a (left-to-right seen from outside), `n` the outward normal.
+@derive(Copy)
+pub struct EdgeFrame {
+    pub bx: f64
+    pub bz: f64
+    pub dx: f64
+    pub dz: f64
+    pub nx: f64
+    pub nz: f64
+    pub len: f64
+}
+
+/// Builds the wall-edge frame for ring edge `a = ring[i]`, `b = ring[i+1]`
+/// (matching `add_building_polygon` wall UV orientation: s = 0 at `b`, s = len
+/// at `a`).
+pub fn edge_frame(a: P2, b: P2) -> EdgeFrame {
+    let ex = a.x - b.x
+    let ez = a.z - b.z
+    let l = std.f64.sqrt(ex * ex + ez * ez)
+    if l < 1.0e-9 {
+        return EdgeFrame { bx: b.x, bz: b.z, dx: 1.0, dz: 0.0, nx: 0.0, nz: 1.0, len: 0.0 }
+    }
+    let dx = ex / l
+    let dz = ez / l
+    EdgeFrame { bx: b.x, bz: b.z, dx: dx, dz: dz, nx: -dz, nz: dx, len: l }
+}
+
+/// Point at `(s, y)` on the edge frame, offset `off` metres along the
+/// outward normal (negative = into the wall).
+pub fn EdgeFrame.pt(f: EdgeFrame, s: f64, y: f64, off: f64) -> geom.Vec3 {
+    geom.Vec3.new(f.bx + f.dx * s + f.nx * off, y, f.bz + f.dz * s + f.nz * off)
+}
+
+fn uv0() -> [f32; 2] { [0.0f32, 0.0f32] }
+
+fn relief_wall_uv(mf: MetricFit, s: f64, y: f64, upper: bool) -> [f32; 2] {
+    if upper { metric_upper_uv(mf, s, y) } else { metric_wall_uv(mf, s, y) }
+}
+
+/// Reveal ring + sill ledge (into tint mesh `rev`, 18 tris) and the recessed
+/// painted window-unit quad at `−reveal_depth_m` (into `unit`, 2 tris, metric
+/// wall UVs). Returns `(18, 2)`. No room geometry (see `room_box_mesh`).
+pub fn window_relief_mesh(
+    mut rev: MeshBuf,
+    mut unit: MeshBuf,
+    f: EdgeFrame,
+    w: WinRect,
+    mf: MetricFit,
+    upper: bool,
+    spec: WindowRelief
+) -> (u64, u64) {
+    let d = spec.reveal_depth_m
+    if d <= 0.001 { return (0u64, 0u64) }
+    let y0 = w.y0
+    let y1 = w.y1
+    let s0 = w.s0
+    let s1 = w.s1
+    let up = geom.Vec3.new(0.0, 1.0, 0.0)
+    let dn = geom.Vec3.new(0.0, -1.0, 0.0)
+    let pd = geom.Vec3.new(f.dx, 0.0, f.dz)
+    let nd = geom.Vec3.new(-f.dx, 0.0, -f.dz)
+    let pn = geom.Vec3.new(f.nx, 0.0, f.nz)
+    let q = uv0()
+    // reveal ring: four inward-facing quads from the wall plane to -d
+    rev.quad(f.pt(s0, y0, 0.0), f.pt(s0, y1, 0.0), f.pt(s0, y1, -d), f.pt(s0, y0, -d), pd, q, q, q, q)
+    rev.quad(f.pt(s1, y0, 0.0), f.pt(s1, y1, 0.0), f.pt(s1, y1, -d), f.pt(s1, y0, -d), nd, q, q, q, q)
+    rev.quad(f.pt(s0, y1, 0.0), f.pt(s1, y1, 0.0), f.pt(s1, y1, -d), f.pt(s0, y1, -d), dn, q, q, q, q)
+    rev.quad(f.pt(s0, y0, 0.0), f.pt(s1, y0, 0.0), f.pt(s1, y0, -d), f.pt(s0, y0, -d), up, q, q, q, q)
+    // sill ledge (outside): front + top + bottom + two ends = 10 tris
+    let so = spec.sill_out_m
+    let sh = spec.sill_h_m
+    let lo = 0.05
+    if so > 0.001 && sh > 0.001 {
+        rev.quad(f.pt(s0 - lo, y0 - sh, so), f.pt(s1 + lo, y0 - sh, so), f.pt(s1 + lo, y0, so), f.pt(s0 - lo, y0, so), pn, q, q, q, q)
+        rev.quad(f.pt(s0 - lo, y0, so), f.pt(s1 + lo, y0, so), f.pt(s1 + lo, y0, 0.0), f.pt(s0 - lo, y0, 0.0), up, q, q, q, q)
+        rev.quad(f.pt(s0 - lo, y0 - sh, so), f.pt(s1 + lo, y0 - sh, so), f.pt(s1 + lo, y0 - sh, 0.0), f.pt(s0 - lo, y0 - sh, 0.0), dn, q, q, q, q)
+        rev.quad(f.pt(s0 - lo, y0 - sh, 0.0), f.pt(s0 - lo, y0, 0.0), f.pt(s0 - lo, y0, so), f.pt(s0 - lo, y0 - sh, so), nd, q, q, q, q)
+        rev.quad(f.pt(s1 + lo, y0 - sh, 0.0), f.pt(s1 + lo, y0, 0.0), f.pt(s1 + lo, y0, so), f.pt(s1 + lo, y0 - sh, so), pd, q, q, q, q)
+    }
+    // recessed window unit at the reveal depth (painted casing/frame/glass)
+    unit.quad(
+        f.pt(s0, y0, -d), f.pt(s1, y0, -d), f.pt(s1, y1, -d), f.pt(s0, y1, -d), pn,
+        relief_wall_uv(mf, s0, y0, upper), relief_wall_uv(mf, s1, y0, upper),
+        relief_wall_uv(mf, s1, y1, upper), relief_wall_uv(mf, s0, y1, upper)
+    )
+    (RELIEF_TRIS_REVEAL, RELIEF_TRIS_UNIT)
+}
+
+/// Opt-in interior room box (KI-45): a 5-quad box from the reveal depth to
+/// `depth_m` behind the wall, UVs `room_uv = [u0, v0, u1, v1]` on the room
+/// emissive tile. **Not built by default** — spike 0F measured 5.7–7.2 %
+/// parallax shift vs the 30 % gate (needs a distinct room cue and ≥ 0.9 m).
+/// Returns 10 tris appended to `room`.
+pub fn room_box_mesh(
+    mut room: MeshBuf,
+    f: EdgeFrame,
+    w: WinRect,
+    depth_m: f64,
+    reveal_depth_m: f64,
+    room_uv: [f32; 4]
+) -> u64 {
+    let d = if reveal_depth_m > 0.0 { reveal_depth_m } else { RELIEF_REVEAL_DEPTH_M }
+    let rd = if depth_m > d + 0.05 { depth_m } else { d + 0.05 }
+    let s0 = w.s0
+    let s1 = w.s1
+    let y0 = w.y0
+    let y1 = w.y1
+    let e = 0.03
+    let zr = -rd
+    let zb = -d
+    let u0 = room_uv[0]
+    let v0 = room_uv[1]
+    let u1 = room_uv[2]
+    let v1 = room_uv[3]
+    let pd = geom.Vec3.new(f.dx, 0.0, f.dz)
+    let nd = geom.Vec3.new(-f.dx, 0.0, -f.dz)
+    let pn = geom.Vec3.new(f.nx, 0.0, f.nz)
+    let up = geom.Vec3.new(0.0, 1.0, 0.0)
+    let dn = geom.Vec3.new(0.0, -1.0, 0.0)
+    room.quad(f.pt(s0 - e, y0 - e, zr), f.pt(s1 + e, y0 - e, zr), f.pt(s1 + e, y1 + e, zr), f.pt(s0 - e, y1 + e, zr), pn,
+        [u0, v1], [u1, v1], [u1, v0], [u0, v0])
+    room.quad(f.pt(s0 - e, y0 - e, zb), f.pt(s0 - e, y1 + e, zb), f.pt(s0 - e, y1 + e, zr), f.pt(s0 - e, y0 - e, zr), pd,
+        [u0, v1], [u0, v0], [u1, v0], [u1, v1])
+    room.quad(f.pt(s1 + e, y0 - e, zb), f.pt(s1 + e, y1 + e, zb), f.pt(s1 + e, y1 + e, zr), f.pt(s1 + e, y0 - e, zr), nd,
+        [u0, v1], [u0, v0], [u1, v0], [u1, v1])
+    room.quad(f.pt(s0 - e, y0 - e, zb), f.pt(s1 + e, y0 - e, zb), f.pt(s1 + e, y0 - e, zr), f.pt(s0 - e, y0 - e, zr), up,
+        [u0, v0], [u1, v0], [u1, v1], [u0, v1])
+    room.quad(f.pt(s0 - e, y1 + e, zb), f.pt(s1 + e, y1 + e, zb), f.pt(s1 + e, y1 + e, zr), f.pt(s0 - e, y1 + e, zr), dn,
+        [u0, v0], [u1, v0], [u1, v1], [u0, v1])
+    ROOM_BOX_TRIS
+}
+
+/// Triangle count for `windows` relief windows: 20 per window (18 reveal ring
+/// + sill ledge, 2 recessed window unit); no room boxes.
+pub fn relief_tris_for(spec: WindowRelief, windows: u64) -> u64 {
+    let _ = spec
+    windows * RELIEF_TRIS_WINDOW
+}
+
+// ---------------------------------------------------------------- extras density rule
+
+/// Per-style near-band extras density rule (F1 in the wave 13 model-fit
+/// table): AC condensers per window probability plus gutter/dormer levers.
+@derive(Copy, Eq)
+pub struct ExtrasDensity {
+    /// Per-window probability (0..1) of a wall-mounted AC unit box.
+    pub ac_prob: f64
+    /// Extra gutter/downpipe boxes per wall edge.
+    pub gutters_per_edge: u64
+    /// Extra dormer probability multiplier (1.0 = current dormers).
+    pub dormer_scale: f64
+}
+
+/// Extras density table per style: brick 0.10 AC / 1 gutter, render 0.12 / 1,
+/// civic 0.06 / 0, grid 0.08 / 1, warehouse 0.04 / 0, glass 0 / 0, siding
+/// 0.10 / 1. Unused for non-relief paths.
+pub fn extras_density_for(style: u64) -> ExtrasDensity {
+    if style == STYLE_BRICK { ExtrasDensity { ac_prob: 0.10, gutters_per_edge: 1u64, dormer_scale: 1.0 } }
+    else if style == STYLE_RENDER { ExtrasDensity { ac_prob: 0.12, gutters_per_edge: 1u64, dormer_scale: 1.0 } }
+    else if style == STYLE_CIVIC { ExtrasDensity { ac_prob: 0.06, gutters_per_edge: 0u64, dormer_scale: 1.0 } }
+    else if style == STYLE_GRID { ExtrasDensity { ac_prob: 0.08, gutters_per_edge: 1u64, dormer_scale: 1.0 } }
+    else if style == STYLE_WAREHOUSE { ExtrasDensity { ac_prob: 0.04, gutters_per_edge: 0u64, dormer_scale: 1.0 } }
+    else if style == STYLE_GLASS { ExtrasDensity { ac_prob: 0.0, gutters_per_edge: 0u64, dormer_scale: 1.0 } }
+    else { ExtrasDensity { ac_prob: 0.10, gutters_per_edge: 1u64, dormer_scale: 1.0 } }
+}
+
+/// Adds a small wall-mounted AC condenser box (12 tris) in edge-frame coords:
+/// centred at `(s, y)`, `out` metres off the wall; returns 12.
+fn add_ac_box(mut m: MeshBuf, f: EdgeFrame, s: f64, y: f64, out: f64, w: f64, h: f64, d: f64) -> u64 {
+    let hw = w * 0.5
+    let hh = h * 0.5
+    let hd = d * 0.5
+    let up = geom.Vec3.new(0.0, 1.0, 0.0)
+    let dn = geom.Vec3.new(0.0, -1.0, 0.0)
+    let pd = geom.Vec3.new(f.dx, 0.0, f.dz)
+    let nd = geom.Vec3.new(-f.dx, 0.0, -f.dz)
+    let pn = geom.Vec3.new(f.nx, 0.0, f.nz)
+    let c = out + hd
+    let q = uv0()
+    let a = f.pt(s - hw, y - hh, c - hd)
+    let b = f.pt(s + hw, y - hh, c - hd)
+    let cc = f.pt(s + hw, y + hh, c - hd)
+    let d0 = f.pt(s - hw, y + hh, c - hd)
+    let e = f.pt(s - hw, y - hh, c + hd)
+    let g = f.pt(s + hw, y - hh, c + hd)
+    let h = f.pt(s + hw, y + hh, c + hd)
+    let i = f.pt(s - hw, y + hh, c + hd)
+    m.quad(e, g, h, i, pn, q, q, q, q)
+    m.quad(a, d0, cc, b, nd, q, q, q, q)
+    m.quad(b, cc, h, g, pd, q, q, q, q)
+    m.quad(a, e, i, d0, nd, q, q, q, q)
+    m.quad(i, h, cc, d0, up, q, q, q, q)
+    m.quad(a, b, g, e, dn, q, q, q, q)
+    12u64
+}
+
+// ---------------------------------------------------------------- relief builder
+
+/// Triangles / counts added by `add_building_polygon_relief` for one building.
+@derive(Copy, Eq)
+pub struct ReliefStats {
+    pub windows: u64
+    pub reveal_tris: u64
+    pub unit_tris: u64
+    pub total_tris: u64
+    pub ac_units: u64
+    pub ac_tris: u64
+    pub applied: bool
+}
+
+fn relief_stats_zero() -> ReliefStats {
+    ReliefStats {
+        windows: 0u64, reveal_tris: 0u64, unit_tris: 0u64, total_tris: 0u64,
+        ac_units: 0u64, ac_tris: 0u64, applied: false
+    }
+}
+
+/// Adds the geometric window relief for one near-band masonry polygon
+/// building into `cm.relief[style]` (reveal rings + sill ledges, tint mesh) and
+/// `cm.units[style]` (recessed painted window-unit quads, wall-tile UVs) and
+/// the per-style extras-density AC units into `cm.extras[SLOT_METAL]`.
+///
+/// Runs only when the style is masonry (`relief_style`), `spec.lod` is
+/// `LOD_NEAR` and the cleaned outer ring matches `add_building_polygon`'s
+/// walls (same clean_ring 0.10 m / 0.02). The caller must also draw the
+/// near-band wall mesh with `alpha_test` + `alpha_cutoff 0.5` and the masked
+/// wall albedo (`window_openings_alpha`), and draw `relief`/`units` with
+/// `cast_shadow = false` (see README shadow-alpha contract).
+pub fn add_building_polygon_relief(
+    mut cm: CityMesh,
+    rings: [Vec<P2>],
+    spec: BuildingSpec,
+    rspec: WindowRelief
+) -> ReliefStats {
+    let zero = relief_stats_zero()
+    if rings.len() == 0u64 { return zero }
+    let style = spec.style
+    if !relief_style(style) { return zero }
+    if rspec.reveal_depth_m <= 0.001 { return zero }
+    if (spec.lod % LOD_BAND_COUNT) != LOD_NEAR { return zero }
+    if spec.house && style == STYLE_GRID { return zero }
+    let (ring_v, cst) = clean_ring(rings[0].view_of(), 0.10, 0.02)
+    if !cst.ok { return zero }
+    let ring = ring_v.view_of()
+    let n = ring.len()
+    if n < 3u64 { return zero }
+    let mf = metric_fit(style, spec.variant, spec.h)
+    let upper = !spec.house && style_spec(style).storefront
+    let dens = extras_density_for(style)
+    let mut_windows = 0u64
+    let mut_reveal = 0u64
+    let mut_unit = 0u64
+    let mut_ac = 0u64
+    let mut_ac_tris = 0u64
+    let i = 0u64
+    while i < n {
+        let a = ring[i]
+        let b = ring[(i + 1u64) % n]
+        let f = edge_frame(a, b)
+        if f.len > 0.5 {
+            let cells = window_cells(f.len, mf, style, spec.house)
+            let k = 0u64
+            while k < cells.len() {
+                let w = cells[k]
+                let (rt, ut) = window_relief_mesh(mut cm.relief[style], mut cm.units[style], f, w, mf, upper, rspec)
+                mut_reveal += rt
+                mut_unit += ut
+                mut_windows += 1u64
+                // extras density: deterministic AC condenser on a fraction of
+                // windows (per building seed + edge + window index)
+                if dens.ac_prob > 0.0 {
+                    let h = hash_unit(spec.seed + i * 7u64, k * 13u64 + 3u64, 0xAC0u64)
+                    if h < dens.ac_prob {
+                        let mid = (w.s0 + w.s1) * 0.5
+                        let ym = w.y0 - 0.28
+                        let tb = add_ac_box(mut cm.extras[SLOT_METAL], f, mid, ym, 0.06, 0.60, 0.42, 0.24)
+                        mut_ac += 1u64
+                        mut_ac_tris += tb
+                    }
+                }
+                k += 1u64
+            }
+        }
+        i += 1u64
+    }
+    cm.relief_tris += mut_reveal + mut_unit
+    cm.unit_tris += mut_unit
+    cm.extra_tris += mut_ac_tris
+    cm.n_ac_units += mut_ac
+    ReliefStats {
+        windows: mut_windows
+        reveal_tris: mut_reveal
+        unit_tris: mut_unit
+        total_tris: mut_reveal + mut_unit
+        ac_units: mut_ac
+        ac_tris: mut_ac_tris
+        applied: mut_windows > 0u64
+    }
+}

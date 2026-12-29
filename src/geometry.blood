@@ -137,6 +137,12 @@ pub struct CityMesh {
     pub pitched: Vec<MeshBuf>
     /// Wall-base textured gable-end triangles per style (v0.3.1).
     pub gables: Vec<MeshBuf>
+    /// Window relief reveal rings + sill ledges per style (v0.8.0, near band
+    /// masonry only; tint mesh, `cast_shadow = false`).
+    pub relief: Vec<MeshBuf>
+    /// Recessed painted window-unit quads per style (v0.8.0; wall-tile UVs,
+    /// `cast_shadow = false`, draw opaque or with `alpha_from_orm`).
+    pub units: Vec<MeshBuf>
     pub extras: Vec<MeshBuf>
     pub n_buildings: u64
     pub wall_tris: u64
@@ -144,6 +150,9 @@ pub struct CityMesh {
     pub pitched_tris: u64
     pub gable_tris: u64
     pub extra_tris: u64
+    pub relief_tris: u64
+    pub unit_tris: u64
+    pub n_ac_units: u64
 }
 
 pub fn city_mesh_new() -> CityMesh {
@@ -152,6 +161,8 @@ pub fn city_mesh_new() -> CityMesh {
     let roofs = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
     let pitched = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
     let gables = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
+    let relief = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
+    let units = Vec.with_capacity<MeshBuf>(STYLE_COUNT)
     let i = 0u64
     while i < STYLE_COUNT {
         upper.push(mesh_new())
@@ -159,6 +170,8 @@ pub fn city_mesh_new() -> CityMesh {
         roofs.push(mesh_new())
         pitched.push(mesh_new())
         gables.push(mesh_new())
+        relief.push(mesh_new())
+        units.push(mesh_new())
         i += 1u64
     }
     let extras = Vec.with_capacity<MeshBuf>(EXTRA_SLOTS)
@@ -173,6 +186,8 @@ pub fn city_mesh_new() -> CityMesh {
         roofs: roofs
         pitched: pitched
         gables: gables
+        relief: relief
+        units: units
         extras: extras
         n_buildings: 0u64
         wall_tris: 0u64
@@ -180,6 +195,9 @@ pub fn city_mesh_new() -> CityMesh {
         pitched_tris: 0u64
         gable_tris: 0u64
         extra_tris: 0u64
+        relief_tris: 0u64
+        unit_tris: 0u64
+        n_ac_units: 0u64
     }
 }
 

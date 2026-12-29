@@ -1,0 +1,192 @@
+{
+ "_comment": "Pinned CC0 PBR sources for facade v0.8.0 scanned substrate + roof tiles. Five sets chosen by Wave 13 spike 0M (out/chosen_sources.json), licences re-read 2026-12-28 (Poly Haven CC0 1.0 https://polyhaven.com/license; ambientCG CC0 1.0 https://docs.ambientcg.com/license/). scripts/gen_substrate_tiles.py downloads each source, verifies the pinned sha256, rasterises to 512^2 albedo/normal/orm tiles under tests/fixtures/substrate/ and writes SOURCES.md + manifest.tsv. Tile sizes follow the wave 13 plan: red_brick_03 2.4 m, white_sandstone_blocks_02 3.0 m, Plaster001 2.0 m, roof_slates_03 2.4 m, bitumen 4.0 m.",
+ "licences": {
+  "polyhaven": {
+   "licence": "CC0 1.0",
+   "url": "https://polyhaven.com/license",
+   "read": "2026-12-28",
+   "summary": "All assets CC0: use for any purpose incl. commercial, redistribution allowed"
+  },
+  "ambientcg": {
+   "licence": "CC0 1.0",
+   "url": "https://docs.ambientcg.com/license/",
+   "read": "2026-12-28",
+   "summary": "All assets CC0 1.0; commercial use and raw-file inclusion allowed"
+  }
+ },
+ "sets": {
+  "brick": {
+   "group": "wall",
+   "asset": "red_brick_03",
+   "source": "polyhaven",
+   "page": "https://polyhaven.com/a/red_brick_03",
+   "licence": "CC0 1.0",
+   "licence_url": "https://polyhaven.com/license",
+   "licence_verified": "2026-12-28",
+   "tile_m": 2.4,
+   "bake_n": 512,
+   "files": {
+    "diff": {
+     "sha256": "9c58254c099b2d211478f50a427fcdde622af24249ff2e94da41fb836f8c857f",
+     "bytes": 694500,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_diff_1k.jpg"
+    },
+    "disp": {
+     "sha256": "f9b3d914eadabd2bd519d20f73e7e26ca4fdaeb10a52e0b5af22d81d2ecb2b23",
+     "bytes": 191137,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_disp_1k.jpg"
+    },
+    "nor_gl": {
+     "sha256": "9bfd45e24720d851017c1e1678b70219c72239b2ac6b25e11d57d458bdab8503",
+     "bytes": 955430,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_nor_gl_1k.jpg"
+    },
+    "rough": {
+     "sha256": "cd865623c1422926848024e877103e9dfe857b2ca8221fce49264b74c9ff48b1",
+     "bytes": 286623,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_rough_1k.jpg"
+    }
+   }
+  },
+  "stone": {
+   "group": "wall",
+   "asset": "white_sandstone_blocks_02",
+   "source": "polyhaven",
+   "page": "https://polyhaven.com/a/white_sandstone_blocks_02",
+   "licence": "CC0 1.0",
+   "licence_url": "https://polyhaven.com/license",
+   "licence_verified": "2026-12-28",
+   "tile_m": 3.0,
+   "bake_n": 512,
+   "files": {
+    "diff": {
+     "sha256": "0a43c8bc80581408f9c700ad98d2de64280e694148e37626d6648fdddf47a777",
+     "bytes": 910262,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/white_sandstone_blocks_02/white_sandstone_blocks_02_diff_1k.jpg"
+    },
+    "disp": {
+     "sha256": "3d8bb48ed6c19d47068ba2048988592a6dbf665d6f682f41b60f0cf2f497d4fb",
+     "bytes": 283262,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/white_sandstone_blocks_02/white_sandstone_blocks_02_disp_1k.jpg"
+    },
+    "nor_gl": {
+     "sha256": "14eb23e29a347b97394c65a6f1fe2c7c107da55b18fb95b912c7280c5a43b72d",
+     "bytes": 826220,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/white_sandstone_blocks_02/white_sandstone_blocks_02_nor_gl_1k.jpg"
+    },
+    "rough": {
+     "sha256": "f30c3c460130ac867d398cacf8041d86eaa760f134f00c84cc1a30348751d3f5",
+     "bytes": 635846,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/white_sandstone_blocks_02/white_sandstone_blocks_02_rough_1k.jpg"
+    }
+   }
+  },
+  "plaster": {
+   "group": "wall",
+   "asset": "Plaster001",
+   "source": "ambientcg",
+   "page": "https://ambientcg.com/view?id=Plaster001",
+   "licence": "CC0 1.0",
+   "licence_url": "https://docs.ambientcg.com/license/",
+   "licence_verified": "2026-12-28",
+   "tile_m": 2.0,
+   "bake_n": 512,
+   "files": {
+    "diff": {
+     "sha256": "d3fe43282859ab7293ad41f2fa3c29f02df077e5bc326cf90a65cc588a4ac5a4",
+     "bytes": 828790,
+     "url": "https://ambientcg.com/get?file=Plaster001_1K-JPG.zip",
+     "member": "Plaster001_1K-JPG_Color.jpg",
+     "local": "Plaster001_1K-JPG_Color.jpg"
+    },
+    "disp": {
+     "sha256": "e022a44a2c2ce246de96594f0b7c75371ddd9f68a308d2bcb433131df76a278e",
+     "bytes": 601909,
+     "url": "https://ambientcg.com/get?file=Plaster001_1K-JPG.zip",
+     "member": "Plaster001_1K-JPG_Displacement.jpg",
+     "local": "Plaster001_1K-JPG_Displacement.jpg"
+    },
+    "nor_gl": {
+     "sha256": "ea293c335a0b9243f0a825573b81304b8f99e60b2c067e493d0792adf96dfc72",
+     "bytes": 2091491,
+     "url": "https://ambientcg.com/get?file=Plaster001_1K-JPG.zip",
+     "member": "Plaster001_1K-JPG_NormalGL.jpg",
+     "local": "Plaster001_1K-JPG_NormalGL.jpg"
+    },
+    "rough": {
+     "sha256": "6028dbe3cb2ea250eacf3fb87d2c4e5ae8c2a7ff10ecad7883c27d721f2f8e88",
+     "bytes": 367391,
+     "url": "https://ambientcg.com/get?file=Plaster001_1K-JPG.zip",
+     "member": "Plaster001_1K-JPG_Roughness.jpg",
+     "local": "Plaster001_1K-JPG_Roughness.jpg"
+    }
+   }
+  },
+  "shingle": {
+   "group": "roof",
+   "asset": "roof_slates_03",
+   "source": "polyhaven",
+   "page": "https://polyhaven.com/a/roof_slates_03",
+   "licence": "CC0 1.0",
+   "licence_url": "https://polyhaven.com/license",
+   "licence_verified": "2026-12-28",
+   "tile_m": 2.4,
+   "bake_n": 512,
+   "files": {
+    "diff": {
+     "sha256": "ad7caff0fae22a67c2429021129840d3d9247ec4370bafadc2c031e1693fe8a9",
+     "bytes": 654296,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/roof_slates_03/roof_slates_03_diff_1k.jpg"
+    },
+    "disp": {
+     "sha256": "40eb5ec649255d28fbcb4e76f65b48fbe359c63bb6a4852d356bbf89dc3a1316",
+     "bytes": 199449,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/roof_slates_03/roof_slates_03_disp_1k.jpg"
+    },
+    "nor_gl": {
+     "sha256": "0eb010215ea6e2de800adf6cf86fd5fb9e9a24b0d12d1297bb4b8d56b205c87d",
+     "bytes": 788841,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/roof_slates_03/roof_slates_03_nor_gl_1k.jpg"
+    },
+    "rough": {
+     "sha256": "7c0ba13dd4695647e2ac6fd0dbceb457497ce853d879a1d1d860a6301832bf8f",
+     "bytes": 12644,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/roof_slates_03/roof_slates_03_rough_1k.jpg"
+    }
+   }
+  },
+  "membrane": {
+   "group": "roof",
+   "asset": "bitumen",
+   "source": "polyhaven",
+   "page": "https://polyhaven.com/a/bitumen",
+   "licence": "CC0 1.0",
+   "licence_url": "https://polyhaven.com/license",
+   "licence_verified": "2026-12-28",
+   "tile_m": 4.0,
+   "bake_n": 512,
+   "files": {
+    "diff": {
+     "sha256": "fa09ed33d59c3bb90ef70d36352207e2e1ca5564cfc61295c0124d1a7d785808",
+     "bytes": 451335,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bitumen/bitumen_diff_1k.jpg"
+    },
+    "disp": {
+     "sha256": "5acb14c9cb31e4a9f4fba782da46d9c065347be579ddb1cf43e8a88159e06521",
+     "bytes": 54969,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bitumen/bitumen_disp_1k.jpg"
+    },
+    "nor_gl": {
+     "sha256": "a584bd64cac6ce37153b48a481612bc20be5d5f1d36cac572119560f67c1c756",
+     "bytes": 691370,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bitumen/bitumen_nor_gl_1k.jpg"
+    },
+    "rough": {
+     "sha256": "ae78d0e22b3c771d8ae8fd392c721daf545bbc24f137aad978ddd899dd376b39",
+     "bytes": 272094,
+     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bitumen/bitumen_rough_1k.jpg"
+    }
+   }
+  }
+ }
+}

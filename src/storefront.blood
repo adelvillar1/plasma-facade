@@ -969,3 +969,97 @@ pub fn roof_pitched_texture(style: u64, variant: u64) -> TexRgba {
     }
     t
 }
+
+// ---------------------------------------------------------------- v0.8.0 scanned roof tiles
+
+/// v0.8.0 flat-roof detail tile: scanned bitumen membrane (4 m tile, 2
+/// repeats across the 8 m roof-tile UV, per-variant phase) normalised to a
+/// luminance detail map that multiplies `StyleSpec.roof_tone` like the
+/// procedural tile. Falls back to `roof_texture(variant)` when the substrate
+/// has no bitumen set.
+pub fn roof_texture_sub(variant: u64, sub: Substrate) -> TexRgba {
+    let tile = substrate_tile(sub, SUB_BITUMEN)
+    if tile.albedo.w == 0u64 { return roof_texture(variant) }
+    let t = tex_new(ROOF_W, ROOF_H)
+    let mean = substrate_mean_luma(SUB_BITUMEN)
+    let rx = 2.0
+    let du = 0.23 * (variant % 4u64).to_f64()
+    let dv = 0.37 * (variant % 4u64).to_f64()
+    let vgain = 0.94 + 0.04 * (variant % 4u64).to_f64()
+    let y = 0u64
+    while y < ROOF_H {
+        let x = 0u64
+        while x < ROOF_W {
+            let u = ((x.to_f64() + 0.5) / ROOF_W.to_f64()) * rx + du
+            let v = ((y.to_f64() + 0.5) / ROOF_H.to_f64()) * rx + dv
+            let det = sub_roof_detail_filtered(tile, u, v, mean, rx / ROOF_W.to_f64(), rx / ROOF_H.to_f64())
+            let patch = 0.96 + 0.06 * hash_unit(x / 128u64, y / 128u64, 7000u64 + variant * 23u64 + 33u64)
+            let vv = clamp(0.76 * det * patch * vgain, 0.35, 0.95)
+            let at = (y * ROOF_W + x) * 4u64
+            t.rgba[at] = byte_from_unit(vv * 0.97)
+            t.rgba[at + 1u64] = byte_from_unit(vv * 0.96)
+            t.rgba[at + 2u64] = byte_from_unit(vv * 0.93)
+            t.rgba[at + 3u64] = 255u8
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+/// v0.8.0 pitched-roof detail tile: scanned slate courses (shingle/slate
+/// styles, 2.4 m) or bitumen membrane (glass/grid tar roofs, 4 m), sampled
+/// across the 4 m roof-tile UV, normalised to a luminance map and tinted per
+/// mode (warm shingle / cool slate / neutral membrane) before the consumer
+/// multiplies `StyleSpec.roof_tone`. Warehouse standing-seam metal keeps the
+/// procedural galvanised tile (no scanned set).
+pub fn roof_pitched_texture_sub(style: u64, variant: u64, sub: Substrate) -> TexRgba {
+    if style == STYLE_WAREHOUSE { return roof_pitched_texture(style, variant) }
+    let kind = substrate_kind_for_pitched_roof(style)
+    let tile = substrate_tile(sub, kind)
+    if tile.albedo.w == 0u64 || kind == SUB_NONE { return roof_pitched_texture(style, variant) }
+    let t = tex_new(ROOF_W, ROOF_H)
+    let mean = substrate_mean_luma(kind)
+    let tm = substrate_tile_m(kind)
+    let rx = 4.0 / tm
+    let du = 0.19 * (variant % 4u64).to_f64()
+    let dv = 0.13 * (variant % 4u64).to_f64()
+    let mut_mode = 0u64 // 0 warm shingle, 1 cool slate, 2 neutral membrane
+    if style == STYLE_CIVIC { mut_mode = 1u64 }
+    else if style == STYLE_GLASS || style == STYLE_GRID { mut_mode = 2u64 }
+    let base = if mut_mode == 2u64 { 0.80 } else { 0.82 }
+    let y = 0u64
+    while y < ROOF_H {
+        let x = 0u64
+        while x < ROOF_W {
+            let u = ((x.to_f64() + 0.5) / ROOF_W.to_f64()) * rx + du
+            let v = ((y.to_f64() + 0.5) / ROOF_H.to_f64()) * rx + dv
+            let det = sub_roof_detail_filtered(tile, u, v, mean, rx / ROOF_W.to_f64(), rx / ROOF_H.to_f64())
+            let vv = clamp(base * det, 0.10, 1.0)
+            let mut_cr: f64 = 0.0
+            let mut_cg: f64 = 0.0
+            let mut_cb: f64 = 0.0
+            if mut_mode == 0u64 {
+                mut_cr = vv * (0.96 + 0.05)
+                mut_cg = vv * 0.95
+                mut_cb = vv * (0.93 - 0.05)
+            } else if mut_mode == 1u64 {
+                mut_cr = vv * 0.94
+                mut_cg = vv * 0.96
+                mut_cb = vv * 0.99
+            } else {
+                mut_cr = vv * 0.96
+                mut_cg = vv * 0.96
+                mut_cb = vv * 0.97
+            }
+            let at = (y * ROOF_W + x) * 4u64
+            t.rgba[at] = byte_from_unit(clamp(mut_cr, 0.1, 1.0))
+            t.rgba[at + 1u64] = byte_from_unit(clamp(mut_cg, 0.1, 1.0))
+            t.rgba[at + 2u64] = byte_from_unit(clamp(mut_cb, 0.1, 1.0))
+            t.rgba[at + 3u64] = 255u8
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}

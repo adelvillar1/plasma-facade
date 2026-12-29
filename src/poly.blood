@@ -2209,7 +2209,7 @@ priv fn gable_u(o: Obb, p: V3) -> f64 {
 }
 
 /// Draw-call count for a `CityMesh`: one per non-empty buffer (per style
-/// upper/front/roofs/pitched/gables + each extras slot).
+/// upper/front/roofs/pitched/gables/relief/units + each extras slot).
 pub fn city_mesh_draws(cm: CityMesh) -> u64 {
     let n = 0u64
     let s = 0u64
@@ -2219,6 +2219,8 @@ pub fn city_mesh_draws(cm: CityMesh) -> u64 {
         if cm.roofs[s].indices.len() > 0u64 { n += 1u64 }
         if cm.pitched[s].indices.len() > 0u64 { n += 1u64 }
         if cm.gables[s].indices.len() > 0u64 { n += 1u64 }
+        if cm.relief[s].indices.len() > 0u64 { n += 1u64 }
+        if cm.units[s].indices.len() > 0u64 { n += 1u64 }
         s += 1u64
     }
     let k = 0u64

@@ -1,0 +1,207 @@
+/// Geometry-driven facade wear rules and wall-tile wear masks (v0.8.0,
+/// Wave 13 decision 7 / spike 0M M1 prototype).
+///
+/// `wear_for(role, exposure)` is the pure rule table (amounts in 0..1):
+///
+/// | Role | Exposure | Mask | Amount |
+/// |---|---|---|---|
+/// | `WEAR_ROLE_SILL` | `WEAR_EXP_SHELTERED` | under-sill AO grime, 10 cm band below each sill, width = window + 0.2 m | 0.20 |
+/// | `WEAR_ROLE_CORNICE` | `WEAR_EXP_RAIN` | vertical leak streaks from the tile top, 0.07–0.22 m wide, 1.4–4 m long, decaying | 0.45 |
+/// | `WEAR_ROLE_PLINTH` | `WEAR_EXP_SPLASH` | bottom 0.60 m splash ramp + droplet noise | 0.25 |
+///
+/// The masks are exported in one 1024² RGBA texture (`wear_mask_texture`):
+/// **R = under-sill AO grime, G = cornice leak streaks, B = plinth splash,
+/// A = 255**. They are folded into the wall albedo (darkening) and wall ORM
+/// (AO/roughness) by the `*_sub` tile bakers; the mask texture itself is a
+/// bake-time artefact and is not uploaded (memory stays at 148.75 MiB).
+namespace facade
+
+/// Wear roles (M1 rule table rows).
+pub const WEAR_ROLE_SILL: u64 = 0
+pub const WEAR_ROLE_CORNICE: u64 = 1
+pub const WEAR_ROLE_PLINTH: u64 = 2
+
+/// Exposure classes (weathering driver per role).
+pub const WEAR_EXP_SHELTERED: u64 = 0
+pub const WEAR_EXP_RAIN: u64 = 1
+pub const WEAR_EXP_SPLASH: u64 = 2
+
+/// Wear amounts for one role/exposure pair (0..1 channels matching the mask
+/// layout packed in `wear_mask_texture`: R ao_grime, G streak, B splash).
+@derive(Copy, Eq)
+pub struct WearSpec {
+    pub ao_grime: f64
+    pub streak: f64
+    pub splash: f64
+}
+
+/// Pure wear rule table: maps `(role, exposure)` to mask amounts. Unknown
+/// roles or exposures return zero wear.
+pub fn wear_for(role: u64, exposure: u64) -> WearSpec {
+    if role == WEAR_ROLE_SILL && exposure == WEAR_EXP_SHELTERED {
+        WearSpec { ao_grime: 0.20, streak: 0.0, splash: 0.0 }
+    } else if role == WEAR_ROLE_CORNICE && exposure == WEAR_EXP_RAIN {
+        WearSpec { ao_grime: 0.0, streak: 0.45, splash: 0.0 }
+    } else if role == WEAR_ROLE_PLINTH && exposure == WEAR_EXP_SPLASH {
+        WearSpec { ao_grime: 0.0, streak: 0.0, splash: 0.25 }
+    } else {
+        WearSpec { ao_grime: 0.0, streak: 0.0, splash: 0.0 }
+    }
+}
+
+/// Wall-tile world size helpers: pixels per metre in x (bay) and y (floor).
+pub fn wall_px_per_m_y(style: u64, variant: u64) -> f64 {
+    let sp = style_spec_variant(style, variant)
+    TILE_H.to_f64() / (TILE_ROWS.to_f64() * sp.floor_m)
+}
+
+/// Mask channel layout: R under-sill AO grime, G cornice leak streaks,
+/// B plinth splash, A 255. 1024² aligned with `facade_wall_texture_wear_sub`.
+///
+/// Generation: under-sill bands sit directly below each painted outer window
+/// rect (10 cm tall, window width + 0.2 m, interior flat then soft bottom
+/// fade); cornice streaks start at the tile top edge across the tile width
+/// (seeded columns 0.07–0.22 m wide, 1.4–4.0 m long, cubic decay + noise);
+/// plinth splash fills the bottom 0.60 m ramp with periodic droplet noise.
+pub fn wear_mask_texture(style: u64, variant: u64) -> TexRgba {
+    let t = tex_new(TILE_W, TILE_H)
+    // alpha 255 everywhere
+    let n_px = TILE_W * TILE_H
+    let ap = 0u64
+    while ap < n_px {
+        t.rgba[ap * 4u64 + 3u64] = 255u8
+        ap += 1u64
+    }
+    let sp = style_spec_variant(style, variant)
+    let pxpm_x = TILE_W.to_f64() / (TILE_COLS.to_f64() * sp.bay_m)
+    let pxpm_y = TILE_H.to_f64() / (TILE_ROWS.to_f64() * sp.floor_m)
+    let seed = 17000u64 + style * 131u64 + variant * 29u64
+
+    // ---- R: under-sill AO grime (sheltered)
+    if style != STYLE_GLASS {
+        let (fx0, fy0, fx1, fy1) = window_outer(style)
+        let r = 0u64
+        while r < TILE_ROWS {
+            let c = 0u64
+            while c < TILE_COLS {
+                let cell_x = (c * WALL_CELL).to_f64()
+                let cell_y = (r * WALL_CELL).to_f64()
+                let sx0 = cell_x + fx0 * WALL_CELL.to_f64() - 0.10 * pxpm_x
+                let sx1 = cell_x + fx1 * WALL_CELL.to_f64() + 0.10 * pxpm_x
+                let sy0 = cell_y + fy1 * WALL_CELL.to_f64()
+                let sy1 = sy0 + 0.10 * pxpm_y
+                let ix0 = clampi(sx0.to_i64(), 0i64, TILE_W.to_i64() - 1i64)
+                let ix1 = clampi(sx1.to_i64(), 0i64, TILE_W.to_i64() - 1i64)
+                let iy0 = clampi(sy0.to_i64(), 0i64, TILE_H.to_i64() - 1i64)
+                let iy1 = clampi(sy1.to_i64(), 0i64, TILE_H.to_i64() - 1i64)
+                let mut_y = iy0
+                while mut_y < iy1 {
+                    let tt = if iy1 > iy0 { (mut_y - iy0).to_f64() / (iy1 - iy0).to_f64() } else { 0.0 }
+                    let band = 1.0 - smoothstep(0.55, 1.0, tt)
+                    let mut_x = ix0
+                    while mut_x < ix1 {
+                        let xf = mut_x.to_f64()
+                        let yf = mut_y.to_f64()
+                        let n1 = 0.74 + 0.26 * periodic_noise_xy(xf / 96.0, yf / 48.0, 16i64, 8i64, seed + 3u64)
+                        let n2 = 0.90 + 0.10 * value_noise2(xf * 0.11, yf * 0.23, seed + 7u64)
+                        let m = clamp01(band * n1 * n2)
+                        if m > 0.0 {
+                            let at = ((mut_y.to_u64() * TILE_W + mut_x.to_u64()) * 4u64)
+                            let v = byte_from_unit(m)
+                            if v > t.rgba[at] { t.rgba[at] = v }
+                        }
+                        mut_x += 1i64
+                    }
+                    mut_y += 1i64
+                }
+                c += 1u64
+            }
+            r += 1u64
+        }
+    }
+
+    // ---- G: cornice leak streaks (rain) from the tile top edge
+    let world_w = TILE_COLS.to_f64() * sp.bay_m
+    let n_streaks_f = world_w / 0.24
+    let n_streaks = if n_streaks_f < 4.0 { 4u64 } else { n_streaks_f.to_u64() }
+    let mut_rng = rng_new(seed + 101u64)
+    let si = 0u64
+    while si < n_streaks {
+        let cx = rng_range(mut mut_rng, 8.0, TILE_W.to_f64() - 8.0)
+        let w_m = rng_range(mut mut_rng, 0.07, 0.22)
+        let l_m = rng_range(mut mut_rng, 1.4, 4.0)
+        let w_px = fmax(2.0, w_m * pxpm_x)
+        let l_px = fmin(l_m * pxpm_y, TILE_H.to_f64())
+        let ix0 = clampi((cx - w_px).to_i64(), 0i64, TILE_W.to_i64() - 1i64)
+        let ix1 = clampi((cx + w_px).to_i64(), 0i64, TILE_W.to_i64() - 1i64)
+        let iy1 = clampi(l_px.to_i64(), 0i64, TILE_H.to_i64() - 1i64)
+        let ph = hash_unit(si, 3u64, seed + 211u64) * 6.0
+        let mut_y = 0i64
+        while mut_y < iy1 {
+            let tt = mut_y.to_f64() / l_px
+            let u6 = 1.0 - tt
+            let u3 = u6 * u6 * u6
+            let decay = u3 * u3
+            let mut_x = ix0
+            while mut_x < ix1 {
+                let xf = mut_x.to_f64()
+                let dx = (xf - cx) / fmax(w_px * 0.5, 1.0)
+                let side = 1.0 - smoothstep(0.55, 1.0, std.f64.abs(dx))
+                let n = 0.65 + 0.35 * value_noise2(xf * 0.27 + ph, mut_y.to_f64() * 0.045, seed + 223u64)
+                let m = clamp01(decay * side * n)
+                if m > 0.0 {
+                    let at = ((mut_y.to_u64() * TILE_W + mut_x.to_u64()) * 4u64) + 1u64
+                    let v = byte_from_unit(m)
+                    if v > t.rgba[at] { t.rgba[at] = v }
+                }
+                mut_x += 1i64
+            }
+            mut_y += 1i64
+        }
+        si += 1u64
+    }
+
+    // ---- B: plinth splash (bottom 0.60 m ramp + droplet noise)
+    let band_h = 0.60 * pxpm_y
+    let y0 = TILE_H.to_f64() - band_h
+    let mut_y2 = clampi(y0.to_i64(), 0i64, TILE_H.to_i64() - 1i64)
+    while mut_y2 < TILE_H.to_i64() {
+        let tt = (mut_y2.to_f64() - y0) / fmax(band_h, 1.0)
+        let ramp = 0.18 + 0.45 * clamp01(tt)
+        let mut_x = 0u64
+        while mut_x < TILE_W {
+            let xf = mut_x.to_f64()
+            let yf = mut_y2.to_f64()
+            let n1 = periodic_noise_xy(xf / 512.0, yf / 2048.0, 24i64, 4i64, seed + 307u64)
+            let drop = hash_unit(mut_x / 3u64, mut_y2.to_u64() / 3u64, seed + 311u64)
+            let mut_m = ramp * (0.30 + 0.80 * n1)
+            if drop > 0.86 { mut_m *= 1.18 }
+            let m = clamp01(mut_m)
+            let at = ((mut_y2.to_u64() * TILE_W + mut_x) * 4u64) + 2u64
+            let v = byte_from_unit(m)
+            if v > t.rgba[at] { t.rgba[at] = v }
+            mut_x += 1u64
+        }
+        mut_y2 += 1i64
+    }
+    t
+}
+
+/// Wall albedo multiplier `[r, g, b]` for a wear-mask texel `(mr, mg, mb)`
+/// (0..1) using the rule amounts: 0.20 under-sill, 0.45 cornice streak,
+/// 0.25 plinth splash.
+pub fn wear_albedo_gain(mr: f64, mg: f64, mb: f64) -> [f64; 3] {
+    let sill = wear_for(WEAR_ROLE_SILL, WEAR_EXP_SHELTERED)
+    let cor = wear_for(WEAR_ROLE_CORNICE, WEAR_EXP_RAIN)
+    let pli = wear_for(WEAR_ROLE_PLINTH, WEAR_EXP_SPLASH)
+    let k = 1.0 - sill.ao_grime * mr - cor.streak * mg - pli.splash * mb
+    let kk = clamp(k, 0.25, 1.0)
+    [kk, kk, kk]
+}
+
+/// Wall ORM adjustment `(ao_mul, rough_add)` for a wear-mask texel.
+pub fn wear_orm_delta(mr: f64, mg: f64, mb: f64) -> (f64, f64) {
+    let ao_mul = clamp(1.0 - 0.22 * mr - 0.10 * mg - 0.12 * mb, 0.55, 1.0)
+    let rough_add = 0.07 * mr + 0.05 * mg + 0.06 * mb
+    (ao_mul, rough_add)
+}

@@ -637,3 +637,102 @@ pub fn orm_reflection_probe(style: u64, variant: u64) -> OrmReflectionProbe {
         glass_tower: style == STYLE_GLASS
     }
 }
+
+// ---------------------------------------------------------------- v0.8.0 substrate ORM
+
+/// v0.8.0 wall ORM: scanned substrate AO/roughness in the wall fields
+/// (brick / render / civic), procedural pane/frame/reveal values kept, wear
+/// masks folded into AO/roughness, and the **pane-only mask in alpha**
+/// (0 inside glass panes, 255 on casing / frames / mullions / sills / wall)
+/// for gpu3d `MeshOpts.alpha_from_orm` on a recessed window-unit draw.
+/// Grid panels keep their procedural ORM (joints); glass / warehouse /
+/// siding keep procedural values and still receive wear + the alpha mask.
+pub fn orm_texture_sub(style: u64, variant: u64, sub: Substrate) -> TexRgba {
+    let t = orm_texture(style, variant)
+    let kind = substrate_kind_for_style(style)
+    let tile = substrate_tile(sub, kind)
+    let use_sub = (kind != SUB_NONE && tile.orm.w > 0u64)
+        && (style == STYLE_BRICK || style == STYLE_RENDER || style == STYLE_CIVIC)
+    let mask = wear_mask_texture(style, variant)
+    let y = 0u64
+    while y < ORM_H {
+        let x = 0u64
+        while x < ORM_W {
+            let cx = (x % 128u64).to_f64()
+            let cy = (y % 128u64).to_f64()
+            let at = (y * ORM_W + x) * 4u64
+            let mut_ao = t.rgba[at].to_f64() / 255.0
+            let mut_rough = t.rgba[at + 1u64].to_f64() / 255.0
+            let mut_metal = t.rgba[at + 2u64].to_f64() / 255.0
+            let pane = orm_pane_index(style, cx, cy)
+            if use_sub && pane < 0i64 {
+                let (sa, sr) = sub_wall_orm(style, x, y, variant, tile)
+                mut_ao = sa
+                mut_rough = sr
+                mut_metal = 0.0
+                let (rdist, rbelow) = orm_pane_reveal(style, cx, cy)
+                if rdist < 3.0 {
+                    let k = smoothstep(0.0, 3.0, rdist)
+                    mut_ao = clamp(mut_ao * mixf(0.80, 1.0, k), 0.35, 1.0)
+                }
+                if rbelow > 0.0 && rbelow < 9.0 {
+                    let gk = 1.0 - rbelow / 9.0
+                    mut_rough = clamp(mut_rough + 0.05 * gk, 0.40, 0.96)
+                    mut_ao = clamp(mut_ao * (1.0 - 0.05 * gk), 0.35, 1.0)
+                }
+            }
+            let ma = (y * ORM_W + x) * 4u64
+            let mr = mask.rgba[ma].to_f64() / 255.0
+            let mg = mask.rgba[ma + 1u64].to_f64() / 255.0
+            let mb = mask.rgba[ma + 2u64].to_f64() / 255.0
+            if mr > 0.0 || mg > 0.0 || mb > 0.0 {
+                let (am, ra) = wear_orm_delta(mr, mg, mb)
+                mut_ao = clamp01(mut_ao * am)
+                mut_rough = clamp(mut_rough + ra, 0.02, 1.0)
+            }
+            t.rgba[at] = byte_from_unit(clamp01(mut_ao))
+            t.rgba[at + 1u64] = byte_from_unit(clamp01(mut_rough))
+            t.rgba[at + 2u64] = byte_from_unit(clamp01(mut_metal))
+            t.rgba[at + 3u64] = if pane >= 0i64 { 0u8 } else { 255u8 }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+/// v0.8.0 roof ORM: scanned slate (shingle/slate) or bitumen (membrane/flat)
+/// AO + roughness clamped into the roof material band (AO 0.70–1.0, roughness
+/// 0.78–0.94, metal 0); warehouse standing-seam metal keeps the procedural
+/// map (metalness 0.28–0.38). Alpha 255.
+pub fn roof_orm_texture_sub(style: u64, variant: u64, sub: Substrate) -> TexRgba {
+    if style == STYLE_WAREHOUSE { return roof_orm_texture(style, variant) }
+    let kind = substrate_kind_for_pitched_roof(style)
+    let tile = substrate_tile(sub, kind)
+    let mut_t = roof_orm_texture(style, variant)
+    if tile.orm.w == 0u64 || kind == SUB_NONE { return mut_t }
+    let tm = substrate_tile_m(kind)
+    let rx = fmax(1.0, 4.0 / tm)
+    let ry = rx
+    let du = 0.11 * (variant % 4u64).to_f64()
+    let dv = 0.17 * (variant % 4u64).to_f64()
+    let y = 0u64
+    while y < ROOF_ORM_H {
+        let x = 0u64
+        while x < ROOF_ORM_W {
+            let u = ((x.to_f64() + 0.5) / ROOF_ORM_W.to_f64()) * rx + du
+            let v = ((y.to_f64() + 0.5) / ROOF_ORM_H.to_f64()) * ry + dv
+            let (sa, sr) = sub_roof_orm_filtered(tile, u, v, rx / ROOF_ORM_W.to_f64(), ry / ROOF_ORM_H.to_f64())
+            let ao = clamp(0.70 + 0.30 * sa, 0.70, 1.0)
+            let rough = clamp(0.78 + 0.16 * sr, 0.78, 0.94)
+            let at = (y * ROOF_ORM_W + x) * 4u64
+            mut_t.rgba[at] = byte_from_unit(ao)
+            mut_t.rgba[at + 1u64] = byte_from_unit(rough)
+            mut_t.rgba[at + 2u64] = 0u8
+            mut_t.rgba[at + 3u64] = 255u8
+            x += 1u64
+        }
+        y += 1u64
+    }
+    mut_t
+}

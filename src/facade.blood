@@ -23,7 +23,7 @@
 namespace facade
 
 /// Library version string.
-pub fn version() -> str { "0.7.0" }
+pub fn version() -> str { "0.8.0" }
 
 // ---------------------------------------------------------------- texture set
 
@@ -270,4 +270,91 @@ pub fn storefront_orm_png(style: u64, variant: u64) -> Vec<u8> {
 /// 256² roof ORM tile as PNG bytes (v0.5.0).
 pub fn roof_orm_png(style: u64, variant: u64) -> Vec<u8> {
     to_png(roof_orm_texture(style, variant))
+}
+
+// ---------------------------------------------------------------- v0.8.0 substrate set
+
+/// Complete v0.8.0 texture set for one style/variant built over a decoded
+/// scanned `Substrate` (weathered): every wall and roof tile re-bakes
+/// (`wall` with substrate + wear + opening alpha, `roof`/`roof_pitched` with
+/// scanned bitumen/slate, `gable` with scanned base, `wall_normal` with
+/// scanned substrate normals in wall fields, `orm` with scanned AO/roughness
+/// + pane mask in alpha, `roof_orm` with scanned roof ORM); the emissive
+/// `wall_lights`, `storefront` and `storefront_lights` and `storefront_orm`
+/// are unchanged from v0.7.0. Upload byte counts are unchanged (memory
+/// 148.75 MiB neutral).
+pub fn facade_texture_set_sub(style: u64, variant: u64, sub: Substrate) -> TexSet {
+    facade_texture_set_wear_sub(style, variant, WEAR_WEATHERED, sub)
+}
+
+/// Like `facade_texture_set_sub` with explicit wear level (`WEAR_CLEAN` /
+/// `WEAR_WEATHERED`).
+pub fn facade_texture_set_wear_sub(style: u64, variant: u64, wear: u64, sub: Substrate) -> TexSet {
+    let wall = facade_wall_texture_wear_sub(style, variant, wear, sub)
+    let wall_lights = facade_wall_lights(style, variant)
+    let storefront = facade_storefront_texture(style, variant)
+    let storefront_lights = facade_storefront_lights(style, variant)
+    let roof = roof_texture_sub(variant, sub)
+    let roof_pitched = roof_pitched_texture_sub(style, variant, sub)
+    let gable = gable_texture_sub(style, variant, sub)
+    let wall_normal = wall_normal_texture_sub(style, variant, sub)
+    let orm = orm_texture_sub(style, variant, sub)
+    let storefront_orm = storefront_orm_texture(style, variant)
+    let roof_orm = roof_orm_texture_sub(style, variant, sub)
+    let total = wall.rgba.len() + wall_lights.rgba.len() + storefront.rgba.len()
+        + storefront_lights.rgba.len() + roof.rgba.len() + roof_pitched.rgba.len()
+        + gable.rgba.len() + wall_normal.rgba.len() + orm.rgba.len()
+        + storefront_orm.rgba.len() + roof_orm.rgba.len()
+    TexSet {
+        style: style
+        variant: variant
+        wear: wear
+        wall: wall
+        wall_lights: wall_lights
+        storefront: storefront
+        storefront_lights: storefront_lights
+        roof: roof
+        roof_pitched: roof_pitched
+        gable: gable
+        wall_normal: wall_normal
+        orm: orm
+        storefront_orm: storefront_orm
+        roof_orm: roof_orm
+        sizes: TexSizes {
+            wall_w: TILE_W
+            wall_h: TILE_H
+            strip_w: STRIP_W
+            strip_h: STRIP_H
+            roof_w: ROOF_W
+            roof_h: ROOF_H
+            gable_w: GABLE_W
+            gable_h: GABLE_H
+            wall_normal_w: NORMAL_W
+            wall_normal_h: NORMAL_H
+            orm_w: ORM_W
+            orm_h: ORM_H
+            storefront_orm_w: STORE_ORM_W
+            storefront_orm_h: STORE_ORM_H
+            roof_orm_w: ROOF_ORM_W
+            roof_orm_h: ROOF_ORM_H
+            detail_w: DETAIL_W
+            detail_h: DETAIL_H
+            total_bytes: total
+        }
+    }
+}
+
+/// 1024² substrate wall albedo tile as PNG bytes (v0.8.0; opening alpha).
+pub fn wall_sub_png(style: u64, variant: u64, sub: Substrate) -> Vec<u8> {
+    to_png(facade_wall_texture_wear_sub(style, variant, WEAR_WEATHERED, sub))
+}
+
+/// 512² substrate wall ORM tile as PNG bytes (v0.8.0; pane mask in alpha).
+pub fn orm_sub_png(style: u64, variant: u64, sub: Substrate) -> Vec<u8> {
+    to_png(orm_texture_sub(style, variant, sub))
+}
+
+/// 256² substrate pitched-roof tile as PNG bytes (v0.8.0).
+pub fn roof_pitched_sub_png(style: u64, variant: u64, sub: Substrate) -> Vec<u8> {
+    to_png(roof_pitched_texture_sub(style, variant, sub))
 }

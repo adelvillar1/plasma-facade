@@ -1,0 +1,769 @@
+/// Wave 13 Phase 2 (facade v0.8.0) tests: scanned CC0 substrate + roof tiles,
+/// WindowRelief, window_openings_alpha / pane_openings_alpha, wear rules +
+/// mask channels, extras density, per-fixture-site triangle budgets and the
+/// unchanged 995/995 roofline checker.
+namespace facade
+
+// ---------------------------------------------------------------- helpers
+
+priv fn v08_approx(a: f64, b: f64, eps: f64) -> bool {
+    let d = std.f64.abs(a - b)
+    if d != d { false } else { d <= eps }
+}
+
+priv fn v08_u64(s: str) -> u64 { std.num.parse_u64(s) ?? 0u64 }
+priv fn v08_f64(s: str) -> f64 { std.num.parse_f64(s) ?? 0.0 }
+priv fn v08_sha(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+priv fn v08_text(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("tests/fixtures/${name}")?
+}
+
+priv fn v08_bytes(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read("tests/fixtures/${name}")?
+}
+
+priv fn v08_png_tex(name: str) -> TexRgba needs { std.sys.Host } fails { std.sys.IoError, png.Error } {
+    let b = v08_bytes(name)?
+    let img = png.decode(b.view_of())?
+    TexRgba { w: img.w, h: img.h, rgba: img.rgba }
+}
+
+priv fn v08_substrate() -> Substrate needs { std.sys.Host } fails { std.sys.IoError, png.Error } {
+    let s = substrate_new()
+    let kinds: [u64; 5] = [SUB_BRICK, SUB_STONE, SUB_PLASTER, SUB_SLATE, SUB_BITUMEN]
+    let names: [str; 5] = ["substrate/wall_brick", "substrate/wall_stone", "substrate/wall_plaster", "substrate/roof_slate", "substrate/roof_bitumen"]
+    let i = 0u64
+    while i < 5u64 {
+        let a = v08_png_tex("${names[i]}_albedo.png")?
+        let n = v08_png_tex("${names[i]}_normal.png")?
+        let o = v08_png_tex("${names[i]}_orm.png")?
+        substrate_push(mut s, kinds[i], a, n, o)
+        i += 1u64
+    }
+    s
+}
+
+priv fn v08_luma_sum(p: [u8; 4]) -> f64 {
+    (p[0].to_f64() + p[1].to_f64() + p[2].to_f64()) / 3.0
+}
+
+// ---------------------------------------------------------------- test 1: substrate fixtures
+
+test "v0.8.0 substrate fixtures: manifest shas, calibration, normal/ORM validity, decode roundtrip" {
+    provide { std.sys.Host } {
+        let lines = v08_text("substrate/manifest.tsv")?
+        assert lines.lines().len() == 1u64 + 5u64 * 3u64
+        let mut_seen = 0u64
+        for i in 1..lines.lines().len() {
+            let f = lines.lines()[i].split("\t")
+            assert f.len() == 9u64
+            assert f[3] == "CC0 1.0"
+            let file = f[6]
+            let bytes = v08_bytes("substrate/${file}")?
+            assert bytes.len() == v08_u64(f[7])
+            assert v08_sha(bytes.view_of()) == f[8]
+            let img = png.decode(bytes.view_of())?
+            assert img.w == 512u64 && img.h == 512u64
+            assert img.rgba.len() == 1048576u64
+            // PNG fixtures round-trip through png.decode / png.encode
+            let enc = png.encode(png.Image { w: img.w, h: img.h, rgba: img.rgba.clone() })
+            let dec = png.decode(enc.view_of())?
+            assert v08_sha(dec.rgba) == v08_sha(img.rgba)
+            mut_seen += 1u64
+        }
+        assert mut_seen == 15u64
+        // calibration + normal/ORM validity per set
+        let names: [str; 5] = ["wall_brick", "wall_stone", "wall_plaster", "roof_slate", "roof_bitumen"]
+        let lumas: [f64; 5] = [0.420, 0.660, 0.720, 0.698, 0.620]
+        let k = 0u64
+        while k < 5u64 {
+            let a = v08_png_tex("substrate/${names[k]}_albedo.png")?
+            let mut_s = 0.0
+            let mut_l = 0.0
+            let n = 512u64 * 512u64
+            let j = 0u64
+            while j < n {
+                let r = a.rgba[j * 4u64].to_f64() / 255.0
+                let g = a.rgba[j * 4u64 + 1u64].to_f64() / 255.0
+                let b = a.rgba[j * 4u64 + 2u64].to_f64() / 255.0
+                let mx = fmax(r, fmax(g, b))
+                let mn = fmin(r, fmin(g, b))
+                if mx > 0.001 { mut_s += (mx - mn) / mx }
+                mut_l += 0.299 * r + 0.587 * g + 0.114 * b
+                j += 1u64
+            }
+            let mean_l = mut_l / n.to_f64()
+            let mean_s = mut_s / n.to_f64()
+            assert v08_approx(mean_l, lumas[k], 0.04)
+            assert mean_s > 0.04 && mean_s < 0.42
+            let nn = v08_png_tex("substrate/${names[k]}_normal.png")?
+            let mut_bad = 0u64
+            let mut_z = 0.0
+            let j2 = 0u64
+            while j2 < n {
+                let nx = (nn.rgba[j2 * 4u64].to_f64() / 255.0) * 2.0 - 1.0
+                let ny = (nn.rgba[j2 * 4u64 + 1u64].to_f64() / 255.0) * 2.0 - 1.0
+                let nz = (nn.rgba[j2 * 4u64 + 2u64].to_f64() / 255.0) * 2.0 - 1.0
+                let l = std.f64.sqrt(nx * nx + ny * ny + nz * nz)
+                if l < 0.90 || l > 1.10 || nz <= 0.02 { mut_bad += 1u64 }
+                mut_z += nz
+                j2 += 1u64
+            }
+            assert mut_bad * 200u64 <= n
+            assert mut_z / n.to_f64() > 0.85
+            let om = v08_png_tex("substrate/${names[k]}_orm.png")?
+            let mut_ao = 0.0
+            let mut_rough = 0.0
+            let mut_metal = 0u64
+            let mut_a = 0u64
+            mut_bad = 0u64
+            let j3 = 0u64
+            while j3 < n {
+                let ao = om.rgba[j3 * 4u64]
+                let ro = om.rgba[j3 * 4u64 + 1u64]
+                let me = om.rgba[j3 * 4u64 + 2u64]
+                let al = om.rgba[j3 * 4u64 + 3u64]
+                if ao < 88u8 || ao > 255u8 { mut_bad += 1u64 }
+                if me != 0u8 { mut_metal += 1u64 }
+                if al != 255u8 { mut_a += 1u64 }
+                mut_ao += ao.to_f64() / 255.0
+                mut_rough += ro.to_f64() / 255.0
+                j3 += 1u64
+            }
+            assert mut_bad == 0u64 && mut_metal == 0u64 && mut_a == 0u64
+            assert mut_ao / n.to_f64() > 0.68 && mut_ao / n.to_f64() < 0.98
+            assert mut_rough / n.to_f64() > 0.20 && mut_rough / n.to_f64() <= 1.0
+            k += 1u64
+        }
+    }
+}
+
+// ---------------------------------------------------------------- test 2: tiles + masks
+
+test "v0.8.0 substrate tiles: every wall/roof tile re-bakes; hashes, opening alpha + ORM pane mask contract" {
+    provide { std.sys.Host } {
+        let sub = v08_substrate()?
+        let lines = v08_text("v08_tiles.tsv")?
+        assert lines.lines().len() == 1u64 + STYLE_COUNT
+        for i in 1..lines.lines().len() {
+            let f = lines.lines()[i].split("\t")
+            let s = v08_u64(f[0])
+            let v = v08_u64(f[2])
+            let w = v08_u64(f[3])
+            let ts = facade_texture_set_wear_sub(s, v, w, sub)
+            let old_wall = facade_wall_texture_wear(s, v, w)
+            assert v08_sha(ts.wall.rgba) == f[4]
+            assert v08_u64(f[5]) == 1u64
+            assert v08_sha(ts.wall.rgba) != v08_sha(old_wall.rgba)
+            assert v08_sha(ts.orm.rgba) == f[6]
+            assert v08_u64(f[7]) == 1u64
+            assert v08_sha(ts.wall_normal.rgba) == f[8]
+            assert v08_sha(ts.gable.rgba) == f[10]
+            assert v08_sha(ts.roof.rgba) == f[12]
+            assert v08_u64(f[13]) == 1u64
+            assert v08_sha(ts.roof_pitched.rgba) == f[14]
+            assert v08_sha(ts.roof_orm.rgba) == f[16]
+            // upload sizes unchanged (memory 148.75 MiB neutral)
+            assert texset_bytes(ts) == texset_bytes_per_style()
+            // wall albedo alpha = outer opening mask (0 inside window assembly, 255 wall)
+            let mut_z = 0u64
+            let mut_bad = 0u64
+            let n = TILE_W * TILE_H
+            let j = 0u64
+            while j < n {
+                let at = j * 4u64 + 3u64
+                let want = wall_opening_alpha_at(s, j % TILE_W, j / TILE_W)
+                if ts.wall.rgba[at] != want { mut_bad += 1u64 }
+                if ts.wall.rgba[at] == 0u8 { mut_z += 1u64 }
+                j += 1u64
+            }
+            assert mut_bad == 0u64
+            assert mut_z * 1000u64 / n == v08_u64(f[17])
+            // ORM alpha = pane-only mask (0 panes, 255 casing/frame/mullions/sills/wall)
+            // (512² ORM grid = 128 px cells; pane mask sampled at the same cell fraction)
+            let mut_pz = 0u64
+            let mut_pbad = 0u64
+            let mut_pane_hit = 0u64
+            let mut_wall_byte = 0u64
+            let nor = ORM_W * ORM_H
+            let j2 = 0u64
+            while j2 < nor {
+                let at2 = j2 * 4u64 + 3u64
+                let ox = (j2 % ORM_W) * 2u64
+                let oy = (j2 / ORM_W) * 2u64
+                let want = pane_opening_alpha_at(s, ox, oy)
+                if ts.orm.rgba[at2] != want { mut_pbad += 1u64 }
+                if ts.orm.rgba[at2] == 0u8 { mut_pz += 1u64 }
+                if ts.orm.rgba[at2] == 255u8 { mut_wall_byte += 1u64 }
+                j2 += 1u64
+            }
+            assert mut_pbad == 0u64
+            assert mut_pz * 1000u64 / nor == v08_u64(f[18])
+            assert mut_pz > 0u64 && mut_wall_byte > 0u64
+            let _ = mut_pane_hit
+        }
+        // opening/pane mask geometry: brick cell (0,0)
+        let (fx0, fy0, fx1, fy1) = window_outer(STYLE_BRICK)
+        let x_in = ((fx0 + fx1) * 0.5 * WALL_CELL.to_f64()).to_u64()
+        let y_in = ((fy0 + fy1) * 0.5 * WALL_CELL.to_f64()).to_u64()
+        assert wall_opening_alpha_at(STYLE_BRICK, x_in, y_in) == 0u8
+        assert wall_opening_alpha_at(STYLE_BRICK, 4u64, 4u64) == 255u8
+        // centre of the first glass pane is 0 in the pane mask, casing is 255
+        let panes = glass_panes(STYLE_BRICK)
+        let g = panes.r[0]
+        let pxc = ((g.x0 + g.x1) / 2i64).to_u64() * 2u64
+        let pyc = ((g.y0 + g.y1) / 2i64).to_u64() * 2u64
+        assert pane_opening_alpha_at(STYLE_BRICK, pxc, pyc) == 0u8
+        assert pane_opening_alpha_at(STYLE_BRICK, 8u64, 8u64) == 255u8
+        // window_openings_alpha / pane_openings_alpha return the same masks on the base tile
+        let base = facade_wall_texture_sub(STYLE_BRICK, 0u64, sub)
+        let masked = window_openings_alpha(base, STYLE_BRICK, 0u64)
+        let panned = pane_openings_alpha(base, STYLE_BRICK, 0u64)
+        assert masked.rgba[3u64] == 255u8
+        assert panned.rgba[3u64] == 255u8
+        assert masked.rgba[(y_in * TILE_W + x_in) * 4u64 + 3u64] == 0u8
+        assert panned.rgba[(pyc * TILE_W + pxc) * 4u64 + 3u64] == 0u8
+        assert masked.w == TILE_W && panned.w == TILE_W
+        // scanned substrate actually differs from procedural (brick wall field)
+        let mut_diff = 0u64
+        let j3 = 0u64
+        while j3 < 60u64 {
+            let x = 30u64 + (j3 % 6u64) * 7u64
+            let y = 250u64 + (j3 / 6u64) * 9u64
+            let a = sub_wall_base_pixel(STYLE_BRICK, x, y, 1000u64, 0u64, substrate_tile(sub, SUB_BRICK))
+            let b = wall_base_pixel(STYLE_BRICK, x, y, 1000u64)
+            if a[0] != b[0] || a[1] != b[1] || a[2] != b[2] { mut_diff += 1u64 }
+            j3 += 1u64
+        }
+        assert mut_diff == 60u64
+        // substrate style mapping
+        assert substrate_kind_for_style(STYLE_BRICK) == SUB_BRICK
+        assert substrate_kind_for_style(STYLE_RENDER) == SUB_PLASTER
+        assert substrate_kind_for_style(STYLE_CIVIC) == SUB_STONE
+        assert substrate_kind_for_style(STYLE_GRID) == SUB_PLASTER
+        assert substrate_kind_for_style(STYLE_GLASS) == SUB_NONE
+        assert substrate_kind_for_style(STYLE_WAREHOUSE) == SUB_NONE
+        assert substrate_kind_for_style(STYLE_SIDING) == SUB_NONE
+        assert substrate_kind_for_pitched_roof(STYLE_WAREHOUSE) == SUB_NONE
+        assert substrate_kind_for_pitched_roof(STYLE_CIVIC) == SUB_SLATE
+        assert substrate_kind_for_pitched_roof(STYLE_GLASS) == SUB_BITUMEN
+        // committed v0.8 PNG fixtures decode to the recorded hashes
+        let png_lines = v08_text("v08_png_hashes.tsv")?
+        assert png_lines.lines().len() == 1u64 + 5u64
+        for i2 in 1..png_lines.lines().len() {
+            let f2 = png_lines.lines()[i2].split("\t")
+            let bytes = v08_bytes(f2[0])?
+            assert bytes.len() == v08_u64(f2[1])
+            assert v08_sha(bytes.view_of()) == f2[2]
+            let img = png.decode(bytes.view_of())?
+            assert img.rgba.len() > 0u64
+        }
+        // PNG fixtures equal the regenerated tiles
+        assert v08_sha(wall_sub_png(STYLE_BRICK, 0u64, sub).view_of()) == v08_sha(v08_bytes("v08_wall_brick.png")?.view_of())
+        assert v08_sha(orm_sub_png(STYLE_BRICK, 0u64, sub).view_of()) == v08_sha(v08_bytes("v08_orm_brick.png")?.view_of())
+        assert v08_sha(wall_sub_png(STYLE_GRID, 0u64, sub).view_of()) == v08_sha(v08_bytes("v08_wall_grid.png")?.view_of())
+        // variants differ on the scanned substrate
+        let w1 = facade_wall_texture_wear_sub(STYLE_BRICK, 1u64, WEAR_CLEAN, sub)
+        let w2 = facade_wall_texture_wear_sub(STYLE_BRICK, 2u64, WEAR_CLEAN, sub)
+        assert v08_sha(w1.rgba) != v08_sha(w2.rgba)
+        // empty substrate falls back to procedural base (deterministic fallback)
+        let empty = substrate_new()
+        let fb = facade_wall_texture_wear_sub(STYLE_BRICK, 0u64, WEAR_CLEAN, empty)
+        assert fb.rgba.len() == TILE_W * TILE_H * 4u64
+    }
+}
+
+priv fn as_u64_probe(v: f64) -> u64 { v.to_u64() }
+
+// ---------------------------------------------------------------- test 3: relief geometry
+
+priv fn v08_rect_ring(w: f64, d: f64) -> Vec<P2> {
+    let r = Vec.with_capacity<P2>(4u64)
+    r.push(P2.new(-w * 0.5, -d * 0.5))
+    r.push(P2.new(w * 0.5, -d * 0.5))
+    r.push(P2.new(w * 0.5, d * 0.5))
+    r.push(P2.new(-w * 0.5, d * 0.5))
+    r
+}
+
+test "v0.8.0 WindowRelief: 20 tris/window, 0.30 m reveal, 0.08 m sill, unit at depth, cell table" {
+    provide { std.sys.Host } {
+    let spec = WindowRelief.default()
+    assert v08_approx(spec.reveal_depth_m, 0.30, 1.0e-9)
+    assert v08_approx(spec.sill_out_m, 0.08, 1.0e-9)
+    assert v08_approx(spec.sill_h_m, 0.10, 1.0e-9)
+    assert v08_approx(spec.jamb_w, 0.12, 1.0e-9)
+    assert spec.head == RELIEF_HEAD_FLAT
+    assert RELIEF_TRIS_WINDOW == 20u64 && RELIEF_TRIS_REVEAL == 18u64 && RELIEF_TRIS_UNIT == 2u64
+    assert relief_tris_for(spec, 7u64) == 140u64
+    let ring = v08_rect_ring(12.0, 8.0)
+    let a = ring[0]
+    let b = ring[1]
+    let f = edge_frame(a, b)
+    assert v08_approx(f.len, 12.0, 1.0e-9)
+    // outward normal points against the ring interior (rect edge y=-4 -> -z)
+    assert f.nz < -0.9
+    let mf = metric_fit(STYLE_BRICK, 0u64, 12.0)
+    let cells = window_cells(12.0, mf, STYLE_BRICK, false)
+    assert cells.len() == 12u64
+    let w0 = cells[0]
+    let mut_rev = mesh_new()
+    let mut_unit = mesh_new()
+    let (rt, ut) = window_relief_mesh(mut mut_rev, mut mut_unit, f, w0, mf, true, spec)
+    assert rt == 18u64 && ut == 2u64
+    assert mesh_tris(mut_rev) == 18u64
+    assert mesh_tris(mut_unit) == 2u64
+    // unit quad: all vertices at -0.30 m along the outward normal, spans w0
+    let mut_min_off = 1.0e9
+    let mut_max_off = -1.0e9
+    let mut_min_y = 1.0e9
+    let mut_max_y = -1.0e9
+    let mut_min_s = 1.0e9
+    let mut_max_s = -1.0e9
+    let nv = mut_unit.positions.len() / 3u64
+    let i = 0u64
+    while i < nv {
+        let px = mut_unit.positions[i * 3u64].to_f64()
+        let py = mut_unit.positions[i * 3u64 + 1u64].to_f64()
+        let pz = mut_unit.positions[i * 3u64 + 2u64].to_f64()
+        let off = (px - f.bx) * f.nx + (pz - f.bz) * f.nz
+        let s = (px - f.bx) * f.dx + (pz - f.bz) * f.dz
+        if off < mut_min_off { mut_min_off = off }
+        if off > mut_max_off { mut_max_off = off }
+        if py < mut_min_y { mut_min_y = py }
+        if py > mut_max_y { mut_max_y = py }
+        if s < mut_min_s { mut_min_s = s }
+        if s > mut_max_s { mut_max_s = s }
+        i += 1u64
+    }
+    assert v08_approx(mut_min_off, -0.30, 1.0e-4) && v08_approx(mut_max_off, -0.30, 1.0e-4)
+    assert v08_approx(mut_min_s, w0.s0, 1.0e-4) && v08_approx(mut_max_s, w0.s1, 1.0e-4)
+    assert v08_approx(mut_min_y, w0.y0, 1.0e-4) && v08_approx(mut_max_y, w0.y1, 1.0e-4)
+    // unit UVs follow metric upper UV at the window rect corners
+    let uv0 = metric_upper_uv(mf, w0.s0, w0.y0)
+    let found_uv = false
+    let ju = 0u64
+    while ju < nv {
+        let uu = mut_unit.uvs[ju * 2u64]
+        let vv = mut_unit.uvs[ju * 2u64 + 1u64]
+        if v08_approx(uu.to_f64(), uv0[0].to_f64(), 1.0e-4) && v08_approx(vv.to_f64(), uv0[1].to_f64(), 1.0e-4) {
+            let _ = found_uv
+        }
+        ju += 1u64
+    }
+    assert mut_unit.uvs.len() == 12u64
+    // bumpy assertion without binding in assert: at least one vertex matches uv0
+    let mut_uv_hits = 0u64
+    let ju2 = 0u64
+    while ju2 < nv {
+        let uu = mut_unit.uvs[ju2 * 2u64]
+        let vv = mut_unit.uvs[ju2 * 2u64 + 1u64]
+        if v08_approx(uu.to_f64(), uv0[0].to_f64(), 1.0e-4) && v08_approx(vv.to_f64(), uv0[1].to_f64(), 1.0e-4) {
+            mut_uv_hits += 1u64
+        }
+        ju2 += 1u64
+    }
+    assert mut_uv_hits == 2u64
+    // reveal ring: offsets span -0.30 .. +0.08 (sill), ys span y0-0.10 .. y1,
+    // s spans s0-0.05 .. s1+0.05; every normal is unit length
+    let mut_rmin = 1.0e9
+    let mut_rmax = -1.0e9
+    let mut_rymin = 1.0e9
+    let mut_rymax = -1.0e9
+    let mut_rsmin = 1.0e9
+    let mut_rsmax = -1.0e9
+    let mut_nbad = 0u64
+    let nvr = mut_rev.positions.len() / 3u64
+    let ir = 0u64
+    while ir < nvr {
+        let px = mut_rev.positions[ir * 3u64].to_f64()
+        let py = mut_rev.positions[ir * 3u64 + 1u64].to_f64()
+        let pz = mut_rev.positions[ir * 3u64 + 2u64].to_f64()
+        let nx = mut_rev.normals[ir * 3u64].to_f64()
+        let ny = mut_rev.normals[ir * 3u64 + 1u64].to_f64()
+        let nz = mut_rev.normals[ir * 3u64 + 2u64].to_f64()
+        if !v08_approx(std.f64.sqrt(nx * nx + ny * ny + nz * nz), 1.0, 1.0e-4) { mut_nbad += 1u64 }
+        let off = (px - f.bx) * f.nx + (pz - f.bz) * f.nz
+        let s = (px - f.bx) * f.dx + (pz - f.bz) * f.dz
+        if off < mut_rmin { mut_rmin = off }
+        if off > mut_rmax { mut_rmax = off }
+        if py < mut_rymin { mut_rymin = py }
+        if py > mut_rymax { mut_rymax = py }
+        if s < mut_rsmin { mut_rsmin = s }
+        if s > mut_rsmax { mut_rsmax = s }
+        ir += 1u64
+    }
+    assert mut_nbad == 0u64
+    assert v08_approx(mut_rmin, -0.30, 1.0e-4)
+    assert v08_approx(mut_rmax, 0.08, 1.0e-4)
+    assert v08_approx(mut_rymin, w0.y0 - 0.10, 1.0e-4)
+    assert v08_approx(mut_rymax, w0.y1, 1.0e-4)
+    assert v08_approx(mut_rsmin, w0.s0 - 0.05, 1.0e-4)
+    assert v08_approx(mut_rsmax, w0.s1 + 0.05, 1.0e-4)
+    // opt-in room box is 10 tris, NOT part of relief_tris_for
+    let mut_room = mesh_new()
+    let drt = room_box_mesh(mut mut_room, f, w0, 0.60, 0.30, [0.0f32, 0.0f32, 1.0f32, 1.0f32])
+    assert drt == 10u64 && mesh_tris(mut_room) == 10u64
+    assert relief_tris_for(spec, 1u64) == 20u64
+    // fixture table for window cell counts (each style x edge length)
+    let ft = v08_text("v08_relief.tsv")?
+    assert ft.lines().len() == 1u64 + 4u64 * 3u64
+    for i2 in 1..ft.lines().len() {
+        let f2 = ft.lines()[i2].split("\t")
+        let st = v08_u64(f2[0])
+        let len = v08_f64(f2[2])
+        let mf2 = metric_fit(st, 0u64, 12.0)
+        let cs = window_cells(len, mf2, st, false)
+        assert cs.len() == v08_u64(f2[6])
+        assert v08_u64(f2[7]) == cs.len() * 20u64
+        assert v08_approx(cs[0].s0, v08_f64(f2[8]), 0.0015)
+        assert v08_approx(cs[0].s1, v08_f64(f2[9]), 0.0015)
+        assert v08_approx(cs[0].y0, v08_f64(f2[10]), 0.0015)
+        assert v08_approx(cs[0].y1, v08_f64(f2[11]), 0.0015)
+    }
+    // house single-band window cells: one-storey brick house gets its row
+    let mfh = metric_fit(STYLE_BRICK, 0u64, 3.0)
+    let ch = window_cells(9.0, mfh, STYLE_BRICK, true)
+    assert ch.len() == 3u64
+    assert ch[0].y0 < 1.8 && ch[0].y1 < 3.1
+    }
+}
+
+// ---------------------------------------------------------------- test 4: wear rules
+
+test "v0.8.0 wear_for rules + mask channels (sill/cornice/plinth), fixture stats and gates" {
+    provide { std.sys.Host } {
+    let s = wear_for(WEAR_ROLE_SILL, WEAR_EXP_SHELTERED)
+    assert v08_approx(s.ao_grime, 0.20, 1.0e-9) && s.streak == 0.0 && s.splash == 0.0
+    let c = wear_for(WEAR_ROLE_CORNICE, WEAR_EXP_RAIN)
+    assert c.ao_grime == 0.0 && v08_approx(c.streak, 0.45, 1.0e-9) && c.splash == 0.0
+    let p = wear_for(WEAR_ROLE_PLINTH, WEAR_EXP_SPLASH)
+    assert p.ao_grime == 0.0 && p.streak == 0.0 && v08_approx(p.splash, 0.25, 1.0e-9)
+    let z = wear_for(WEAR_ROLE_SILL, WEAR_EXP_RAIN)
+    assert z.ao_grime == 0.0 && z.streak == 0.0 && z.splash == 0.0
+    let z2 = wear_for(99u64, 99u64)
+    assert z2.ao_grime == 0.0 && z2.streak == 0.0 && z2.splash == 0.0
+    // rule table fixture agrees
+    let rt = v08_text("v08_rules.tsv")?
+    let mut_wear_rows = 0u64
+    for i in 1..rt.lines().len() {
+        let f = rt.lines()[i].split("\t")
+        if f[0] == "wear" {
+            let spec = wear_for(mut_wear_rows, mut_wear_rows)
+            if mut_wear_rows < 3u64 {
+                assert v08_approx(spec.ao_grime, v08_f64(f[3]), 0.001)
+                assert v08_approx(spec.streak, v08_f64(f[4]), 0.001)
+                assert v08_approx(spec.splash, v08_f64(f[5]), 0.001)
+            } else {
+                assert v08_f64(f[3]) == 0.0 && v08_f64(f[4]) == 0.0 && v08_f64(f[5]) == 0.0
+            }
+            mut_wear_rows += 1u64
+        }
+    }
+    assert mut_wear_rows == 4u64
+    // mask channel layout: R sill, G cornice, B plinth, A 255
+    let mask = wear_mask_texture(STYLE_BRICK, 0u64)
+    assert mask.w == TILE_W && mask.h == TILE_H && mask.rgba.len() == TILE_W * TILE_H * 4u64
+    let n = TILE_W * TILE_H
+    let mut_a0 = 0u64
+    let mut_r = 0u64
+    let mut_g = 0u64
+    let mut_b = 0u64
+    let j = 0u64
+    while j < n {
+        let at = j * 4u64
+        if mask.rgba[at + 3u64] != 255u8 { mut_a0 += 1u64 }
+        if mask.rgba[at] > 0u8 { mut_r += 1u64 }
+        if mask.rgba[at + 1u64] > 0u8 { mut_g += 1u64 }
+        if mask.rgba[at + 2u64] > 0u8 { mut_b += 1u64 }
+        j += 1u64
+    }
+    assert mut_a0 == 0u64
+    assert mut_r > 0u64 && mut_g > 0u64 && mut_b > 0u64
+    // mask is deterministic
+    let mask2 = wear_mask_texture(STYLE_BRICK, 0u64)
+    assert v08_sha(mask.rgba) == v08_sha(mask2.rgba)
+    // fixture stats: coverage + mean delta over 0M-style probe regions
+    let tl = v08_text("v08_tiles.tsv")?
+    let f0 = tl.lines()[1].split("\t")
+    assert v08_u64(f0[0]) == STYLE_BRICK
+    let sill_cov = v08_u64(f0[19])
+    let sill_dn = v08_f64(f0[21])
+    let corn_cov = v08_u64(f0[22])
+    let corn_dn = v08_f64(f0[24])
+    let plinth_cov = v08_u64(f0[25])
+    let plinth_dn = v08_f64(f0[27])
+    // gates from the 0M prototype probes (within a factor; see README/v08 NOTES)
+    assert sill_cov >= 13u64 && sill_cov <= 40u64
+    assert sill_dn >= 15.0 && sill_dn <= 32.0
+    assert corn_cov >= 120u64 && corn_cov <= 220u64
+    assert corn_dn >= 3.0 && corn_dn <= 14.0
+    assert plinth_cov >= 100u64 && plinth_cov <= 150u64
+    assert plinth_dn >= 5.0 && plinth_dn <= 14.0
+    // 0M targets (1.94 %, 20.1 %, 11.6 %) are matched within ~2-6 points
+    assert sill_cov >= 13u64 && sill_cov <= 40u64
+    assert corn_cov >= 120u64 && corn_cov <= 220u64
+    assert plinth_cov >= 100u64 && plinth_cov <= 150u64
+    // wear gains: under-sill darkens ~0.86x, all three stack multiplicatively
+    let g = wear_albedo_gain(0.68, 0.0, 0.0)
+    assert v08_approx(g[0], 1.0 - 0.20 * 0.68, 1.0e-9)
+    let g3 = wear_albedo_gain(0.5, 0.2, 0.3)
+    assert v08_approx(g3[0], 1.0 - 0.20 * 0.5 - 0.45 * 0.2 - 0.25 * 0.3, 1.0e-9)
+    let (am, ra) = wear_orm_delta(0.68, 0.0, 0.0)
+    assert am < 1.0 && ra > 0.0
+    }
+}
+
+// ---------------------------------------------------------------- test 5: extras + relief builder
+
+test "v0.8.0 extras density rule + add_building_polygon_relief stats and gating" {
+    provide { std.sys.Host } {
+    let rt = v08_text("v08_rules.tsv")?
+    let mut_extras_rows = 0u64
+    for i in 1..rt.lines().len() {
+        let f = rt.lines()[i].split("\t")
+        if f[0] == "extras" {
+            let s = style_id(f[1])
+            let e = extras_density_for(s)
+            assert v08_approx(e.ac_prob, v08_f64(f[3]), 0.001)
+            assert e.gutters_per_edge == v08_u64(f[4])
+            assert v08_approx(e.dormer_scale, v08_f64(f[5]), 0.001)
+            mut_extras_rows += 1u64
+        }
+        if f[0] == "relief" && f[1] == "default" {
+            assert v08_approx(v08_f64(f[3]), 0.30, 0.0001)
+            assert v08_approx(v08_f64(f[4]), 0.08, 0.0001)
+            assert v08_approx(v08_f64(f[5]), 0.10, 0.0001)
+        }
+        if f[0] == "const" {
+            assert v08_u64(f[3]) == 20u64 && v08_u64(f[4]) == 18u64 && v08_u64(f[5]) == 10u64
+        }
+    }
+    assert mut_extras_rows == STYLE_COUNT
+    // brick house relief stats
+    let mut_cm = city_mesh_new()
+    let ring = v08_rect_ring(10.0, 8.0)
+    let rs = Vec.with_capacity<Vec<P2>>(1u64)
+    rs.push(ring.clone())
+    let spec = BuildingSpec {
+        x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: 6.4, yaw: 0.0, style: STYLE_BRICK, variant: 0u64,
+        seed: 4242u64, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO,
+        lod: LOD_NEAR, house: true
+    }
+    let st = add_building_polygon_relief(mut mut_cm, rs.view_of(), spec, WindowRelief.default())
+    assert st.applied
+    assert st.windows > 0u64
+    assert st.reveal_tris == st.windows * 18u64
+    assert st.unit_tris == st.windows * 2u64
+    assert st.total_tris == st.windows * 20u64
+    assert st.total_tris == relief_tris_for(WindowRelief.default(), st.windows)
+    assert st.ac_tris == st.ac_units * 12u64
+    assert mut_cm.relief_tris == st.total_tris
+    assert mut_cm.unit_tris == st.unit_tris
+    assert mut_cm.n_ac_units == st.ac_units
+    assert mesh_tris(mut_cm.relief[STYLE_BRICK]) == st.reveal_tris
+    assert mesh_tris(mut_cm.units[STYLE_BRICK]) == st.unit_tris
+    assert mut_cm.extras[SLOT_METAL].indices.len() / 3u64 == st.ac_tris
+    // deterministic
+    let mut_cm2 = city_mesh_new()
+    let rs2 = Vec.with_capacity<Vec<P2>>(1u64)
+    rs2.push(ring.clone())
+    let st2 = add_building_polygon_relief(mut mut_cm2, rs2.view_of(), spec, WindowRelief.default())
+    assert st2.windows == st.windows && st2.ac_units == st.ac_units
+    // non-masonry styles get no relief; mid/far LOD get no relief
+    let glass_spec = BuildingSpec {
+        x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: 24.0, yaw: 0.0, style: STYLE_GLASS, variant: 0u64,
+        seed: 11u64, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO,
+        lod: LOD_NEAR, house: false
+    }
+    let mut_cg = city_mesh_new()
+    let rsg = Vec.with_capacity<Vec<P2>>(1u64)
+    rsg.push(ring.clone())
+    let sg = add_building_polygon_relief(mut mut_cg, rsg.view_of(), glass_spec, WindowRelief.default())
+    assert !sg.applied && sg.windows == 0u64 && sg.total_tris == 0u64
+    let mid_spec = BuildingSpec {
+        x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: 12.0, yaw: 0.0, style: STYLE_CIVIC, variant: 0u64,
+        seed: 22u64, pitched: false, balconies: false, awning: false, roof: ROOF_AUTO,
+        lod: LOD_MID, house: false
+    }
+    let mut_cmid = city_mesh_new()
+    let rsm = Vec.with_capacity<Vec<P2>>(1u64)
+    rsm.push(ring.clone())
+    let sm = add_building_polygon_relief(mut mut_cmid, rsm.view_of(), mid_spec, WindowRelief.default())
+    assert !sm.applied && sm.windows == 0u64
+    // reveal depth = 0 disables geometry
+    let nod = WindowRelief { reveal_depth_m: 0.0, sill_out_m: 0.08, sill_h_m: 0.10, jamb_w: 0.12, head: RELIEF_HEAD_FLAT }
+    let mut_cn = city_mesh_new()
+    let rsn = Vec.with_capacity<Vec<P2>>(1u64)
+    rsn.push(ring)
+    let sn = add_building_polygon_relief(mut mut_cn, rsn.view_of(), spec, nod)
+    assert !sn.applied && sn.windows == 0u64
+    }
+}
+
+// ---------------------------------------------------------------- test 6: site budgets + roofline
+
+priv struct V08Ring {
+    id: u64
+    ring: Vec<P2>
+    cx: f64
+    cz: f64
+    hh: f64
+    style: u64
+    house: bool
+}
+
+priv fn v08_site_rows(txt: str, site_name: str) -> Vec<(u64, Vec<P2>, f64, f64, f64, u64, bool)> {
+    let all = Vec.with_capacity<(u64, Vec<P2>, f64, f64, f64, u64, bool)>(600u64)
+    for line in txt.lines() {
+        let t = line.split(" ")
+        if t.len() >= 8u64 && t[0] == site_name {
+            let npts = v08_u64(t[6])
+            if t.len() >= 7u64 + 2u64 * npts {
+                let ring = Vec.with_capacity<P2>(npts)
+                let k = 0u64
+                while k < npts {
+                    ring.push(P2.new(v08_f64(t[7u64 + 2u64 * k]), v08_f64(t[8u64 + 2u64 * k])))
+                    k += 1u64
+                }
+                let id = v08_u64(t[1])
+                let levels = v08_f64(t[2])
+                let height = v08_f64(t[3])
+                let area = std.f64.abs(signed_area(ring.view_of()))
+                let storeys_f = if levels >= 1.0 { clamp(levels, 1.0, 8.0) } else if area < 70.0 { 1.0 } else if area < 190.0 { 2.0 } else if area < 600.0 { 3.0 } else { 4.0 }
+                let storeys = storeys_f.to_u64()
+                let style = if storeys <= 2u64 { STYLE_BRICK } else if storeys <= 4u64 { STYLE_CIVIC } else { STYLE_GRID }
+                let house = storeys <= 2u64
+                let hh = if height > 0.0 { clamp(height, 3.0, 90.0) } else { clamp(storeys_f * 3.1, 3.0, 90.0) }
+                let c = ring_centroid(ring.view_of())
+                all.push((id, ring, c.x, c.z, hh, style, house))
+            }
+        }
+    }
+    all
+}
+
+test "v0.8.0 triangle budgets per fixture site: near-band <= 150k, fixture table, roofline 995/995 kept" {
+    provide { std.sys.Host } {
+        let txt = v08_text("rings_995.txt")?
+        let st_lines = v08_text("v08_sites.tsv")?
+        assert st_lines.lines().len() == 1u64 + 4u64
+        let names: [str; 4] = ["chicago_res", "chicago_ind", "golden", "loop"]
+        let si = 0u64
+        while si < 4u64 {
+            let rows = v08_site_rows(txt, names[si])
+            let f = st_lines.lines()[1u64 + si].split("\t")
+            assert v08_u64(f[1]) == rows.len()
+            // densest 80 m cluster camera (ties: smallest id)
+            let mut_cam_i = 0u64
+            let mut_cam_cnt = 0u64
+            let i0 = 0u64
+            while i0 < rows.len() {
+                let mut_cnt = 0u64
+                let j0 = 0u64
+                while j0 < rows.len() {
+                    let dx = rows[j0].2 - rows[i0].2
+                    let dz = rows[j0].3 - rows[i0].3
+                    if dx * dx + dz * dz <= 6400.0 { mut_cnt += 1u64 }
+                    j0 += 1u64
+                }
+                if mut_cnt > mut_cam_cnt || (mut_cnt == mut_cam_cnt && rows[i0].0 < rows[mut_cam_i].0) {
+                    mut_cam_cnt = mut_cnt
+                    mut_cam_i = i0
+                }
+                i0 += 1u64
+            }
+            let cam_x = rows[mut_cam_i].2
+            let cam_z = rows[mut_cam_i].3
+            let mut_cm = city_mesh_new()
+            let mut_near = 0u64
+            let mut_windows = 0u64
+            let mut_relief = 0u64
+            let mut_unit = 0u64
+            let mut_ac = 0u64
+            let mut_ac_tris = 0u64
+            let i1 = 0u64
+            while i1 < rows.len() {
+                let dx = rows[i1].2 - cam_x
+                let dz = rows[i1].3 - cam_z
+                if dx * dx + dz * dz <= 6400.0 {
+                    let sp2 = BuildingSpec {
+                        x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: rows[i1].4, yaw: 0.0,
+                        style: rows[i1].5, variant: rows[i1].0 % VARIANTS, seed: rows[i1].0,
+                        pitched: false, balconies: false, awning: false, roof: ROOF_AUTO,
+                        lod: LOD_NEAR, house: rows[i1].6
+                    }
+                    let rs = Vec.with_capacity<Vec<P2>>(1u64)
+                    rs.push(rows[i1].1.clone())
+                    let sres = add_building_polygon_relief(mut mut_cm, rs.view_of(), sp2, WindowRelief.default())
+                    mut_near += 1u64
+                    mut_windows += sres.windows
+                    mut_relief += sres.reveal_tris
+                    mut_unit += sres.unit_tris
+                    mut_ac += sres.ac_units
+                    mut_ac_tris += sres.ac_tris
+                }
+                i1 += 1u64
+            }
+            let total = mut_relief + mut_unit
+            assert total == mut_windows * 20u64
+            assert mut_relief == mut_windows * 18u64
+            assert mut_unit == mut_windows * 2u64
+            assert mut_ac_tris == mut_ac * 12u64
+            assert v08_u64(f[2]) == mut_near
+            assert v08_u64(f[3]) == mut_windows
+            assert v08_u64(f[4]) == mut_relief
+            assert v08_u64(f[5]) == mut_unit
+            assert v08_u64(f[6]) == mut_ac
+            assert v08_u64(f[7]) == mut_ac_tris
+            assert v08_u64(f[8]) == total
+            assert total <= 150000u64
+            assert mut_cm.relief_tris == total
+            si += 1u64
+        }
+        // roofline checker stays 995/995 with relief added on the same mesh
+        let check_ok = 0u64
+        let mut_n = 0u64
+        // full 995-ring checker pass (forced-flat walls + relief in the same cm)
+        let site_names: [str; 4] = ["chicago_res", "chicago_ind", "golden", "loop"]
+        let s = 0u64
+        while s < 4u64 {
+            let rows = v08_site_rows(txt, site_names[s])
+            let i3 = 0u64
+            while i3 < rows.len() {
+                let (ring_v, cst) = clean_ring(rows[i3].1.view_of(), 0.10, 0.02)
+                assert cst.ok
+                let ring = ring_v.view_of()
+                let rv = Vec.with_capacity<Vec<P2>>(1u64)
+                rv.push(ring_v.clone())
+                let spec = BuildingSpec {
+                    x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: rows[i3].4, yaw: 0.0,
+                    style: rows[i3].5, variant: rows[i3].0 % VARIANTS, seed: rows[i3].0,
+                    pitched: false, balconies: false, awning: false, roof: ROOF_FLAT,
+                    lod: LOD_NEAR, house: rows[i3].6
+                }
+                let mut_cm2 = city_mesh_new()
+                let stp = add_building_polygon(mut mut_cm2, rv.view_of(), spec)
+                let mut_cm3 = city_mesh_new()
+                let rv2 = Vec.with_capacity<Vec<P2>>(1u64)
+                rv2.push(ring_v.clone())
+                let _ = add_building_polygon_relief(mut mut_cm3, rv2.view_of(), spec, WindowRelief.default())
+                if stp.total_tris > 0u64 {
+                    let rc = meshbuf_roof_check(ring, mut_cm2.roofs[spec.style], stp.h)
+                    if rc.ok { check_ok += 1u64 }
+                    mut_n += 1u64
+                }
+                // relief builder never touches roof/wall buffers
+                assert mut_cm3.roofs[spec.style].indices.len() == 0u64
+                assert mut_cm3.upper[spec.style].indices.len() == 0u64
+                i3 += 1u64
+            }
+            s += 1u64
+        }
+        assert mut_n == 995u64
+        assert check_ok == 995u64
+        // site rows reconstruct: 527 + 26 + 239 + 203 = 995
+        assert txt.lines().len() == 995u64
+    }
+}

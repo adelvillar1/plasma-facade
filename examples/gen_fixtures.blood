@@ -1099,7 +1099,7 @@ priv fn gen_storefront_glass() -> str {
 
 priv fn build_notes() -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("# Fixture provenance (`facade` v0.7.0)\n\n")
+    b.push_str("# Fixture provenance (`facade` v0.8.0)\n\n")
     b.push_str("Everything in this directory is produced by running the library itself through\n")
     b.push_str("`examples/gen_fixtures.blood` (namespace `facade`, root `facade.main`):\n\n")
     b.push_str("```sh\nblood run --release facade.main\n```\n\n")
@@ -1240,6 +1240,7 @@ priv fn build_notes() -> str {
     b.push_str("- v0.5.0 detail tile: 512² world-UV brick detail-normal tile tiling 2.4 m (~213 px/m; 12 bricks x 36 courses, half-brick bond, 2 px joints, beveled/chipped faces) for `MeshOpts.detail_texture` (slot 9, `detail_world_uv = true`, `detail_scale = 1/2.4`, normal_strength 0.8–1.0). KI-27 spike: full-wall 512² fidelity RMSE 34.38 vs detail 512² 13.18.\n")
     b.push_str("- v0.5.0 lights: deeper per-room gradient (3-stop, stronger ceiling line + under-glow, lamp glows, per-room colour temperature, corner vignette, six furniture silhouettes, TV/screen cool glow, stronger blinds/curtains); storefront emissive shelves/counter/pendant silhouettes; room_luma_std per style in `emissive_probes.tsv`, pane_std in `storefront_stats.tsv`.\n")
     b.push_str("- v0.5.0 cleanup: corbel tops embedded 0.01 m into slabs/sills (no coplanar z-fight), roof-unit lids/legs/grounded chiller pipe, clean `NO. N` address plaque texture helper (`address_plaque_texture`, 72x24; no plaque mesh added to CityMesh).\n")
+    b.push_str("- v0.8.0 scanned substrate (`tests/fixtures/substrate/`, 15 PNGs, 7.0 MB): `scripts/gen_substrate_tiles.py` downloads/verifies the sha-pinned CC0 sources in `scripts/material_sources.json` (Poly Haven `red_brick_03`, `white_sandstone_blocks_02`, `roof_slates_03`, `bitumen`; ambientCG `Plaster001`), rasterises 512² albedo/normal/ORM tiles (`manifest.tsv` pins bytes + sha256, `SOURCES.md` derivation + stats). `v08_tiles.tsv` pins, per style default variant/wear: wall/ORM/normal/gable/roof/pitched/roof_orm sha256, wall alpha-0 permille (outer window opening mask), ORM alpha-0 permille (pane-only mask), and wear-mask coverage / mean delta probes (under-sill full tile, cornice top 4.8 m strip, plinth bottom 4.8 m strip). `v08_png_hashes.tsv` + `v08_*.png` pin five baked tiles (brick wall/ORM, grid wall, civic pitched, bitumen flat roof). `v08_rules.tsv` records the wear_for table, extras density table, relief defaults/constants and substrate mapping. `v08_relief.tsv` records window cell counts / relief tris for 4 masonry styles x edge lengths 8/12/20 m at 12 m height (12 windows = 240 tris for brick 12 m). `v08_sites.tsv` records the near-band (80 m dense-cluster camera) relief budget per fixture site over `rings_995.txt`: res 57 near rings / 26,980 tris, ind 8 / 3,040, golden 42 / 17,540, loop 20 / 48,700 — all <= 150,000 budget; the 995-ring flat-roof checker stays 995/995. Old v0.7.0 tables/PNGs are byte-identical (the legacy non-`_sub` API is unchanged; the `--tiles-dir` default bake uses `facade_texture_set_wear_sub` with these fixtures).\n")
     b.push_str("\n## Regenerating\n\n")
     b.push_str("Run the command above from the repo root; it rewrites every fixture and this file.\n")
     b.to_str() ?? ""
@@ -1538,6 +1539,294 @@ priv fn gen_lod_archetypes() -> str {
     out.to_str() ?? ""
 }
 
+// ---------------------------------------------------------------- v0.8.0 fixtures
+
+priv fn v08_load_substrate() -> Substrate needs { std.sys.Fs } {
+    let s = substrate_new()
+    let kinds: [u64; 5] = [SUB_BRICK, SUB_STONE, SUB_PLASTER, SUB_SLATE, SUB_BITUMEN]
+    let names: [str; 5] = ["wall_brick", "wall_stone", "wall_plaster", "roof_slate", "roof_bitumen"]
+    let i = 0u64
+    while i < 5u64 {
+        let ab = try { std.sys.Fs.read("tests/fixtures/substrate/${names[i]}_albedo.png") ? } catch { _ => Vec.with_capacity<u8>(0) }
+        let nb = try { std.sys.Fs.read("tests/fixtures/substrate/${names[i]}_normal.png") ? } catch { _ => Vec.with_capacity<u8>(0) }
+        let ob = try { std.sys.Fs.read("tests/fixtures/substrate/${names[i]}_orm.png") ? } catch { _ => Vec.with_capacity<u8>(0) }
+        let ai = try { png.decode(ab.view_of()) ? } catch { _ => png.Image { w: 0u64, h: 0u64, rgba: Vec.with_capacity<u8>(0) } }
+        let ni = try { png.decode(nb.view_of()) ? } catch { _ => png.Image { w: 0u64, h: 0u64, rgba: Vec.with_capacity<u8>(0) } }
+        let oi = try { png.decode(ob.view_of()) ? } catch { _ => png.Image { w: 0u64, h: 0u64, rgba: Vec.with_capacity<u8>(0) } }
+        substrate_push(mut s, kinds[i], TexRgba { w: ai.w, h: ai.h, rgba: ai.rgba }, TexRgba { w: ni.w, h: ni.h, rgba: ni.rgba }, TexRgba { w: oi.w, h: oi.h, rgba: oi.rgba })
+        i += 1u64
+    }
+    s
+}
+
+priv fn v08_alpha_zero_permille(t: TexRgba) -> u64 {
+    let n = t.w * t.h
+    let mut_z = 0u64
+    let i = 0u64
+    while i < n {
+        if t.rgba[i * 4u64 + 3u64] == 0u8 { mut_z += 1u64 }
+        i += 1u64
+    }
+    mut_z * 1000u64 / n
+}
+
+/// (coverage permille above 0, mean mask on covered px, mean luma delta DN
+/// inside the mask using the rule amount) over the 0M-style probe region:
+/// under-sill = whole 1024² tile; cornice = top 4.8 m strip; plinth = bottom
+/// 4.8 m strip.
+priv fn v08_mask_stat(mask: TexRgba, wall: TexRgba, ch: u64, amount: f64, style: u64, variant: u64) -> (u64, f64, f64) {
+    let pxpm_y = wall_px_per_m_y(style, variant)
+    let strip = (4.8 * pxpm_y).to_i64()
+    let y0 = 0u64
+    let y1 = TILE_H
+    let strip64 = if strip < 1i64 { 1u64 } else if strip > TILE_H.to_i64() { TILE_H } else { strip.to_u64() }
+    if ch == 1u64 {
+        y1 = strip64
+    } else if ch == 2u64 {
+        y0 = TILE_H - strip64
+    }
+    let mut_cnt = 0u64
+    let mut_sum = 0.0
+    let mut_lsum = 0.0
+    let y = y0
+    while y < y1 {
+        let x = 0u64
+        while x < TILE_W {
+            let at = (y * TILE_W + x) * 4u64
+            let m = mask.rgba[at + ch]
+            if m > 0u8 {
+                mut_cnt += 1u64
+                mut_sum += m.to_f64() / 255.0
+                let l = (wall.rgba[at].to_f64() + wall.rgba[at + 1u64].to_f64() + wall.rgba[at + 2u64].to_f64()) / 3.0
+                mut_lsum += l
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    let n_region = TILE_W * (y1 - y0)
+    let cov = mut_cnt * 1000u64 / n_region
+    let mm = if mut_cnt > 0u64 { mut_sum / mut_cnt.to_f64() } else { 0.0 }
+    let ml = if mut_cnt > 0u64 { mut_lsum / mut_cnt.to_f64() } else { 0.0 }
+    (cov, mm, mm * amount * ml)
+}
+
+priv fn gen_v08_tiles(sub: view Substrate) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tname\tvariant\twear\twall_sha\twall_chg\torm_sha\torm_chg\tnormal_sha\tnormal_chg\tgable_sha\tgable_chg\troof_sha\troof_chg\tpitched_sha\tpitched_chg\troof_orm_sha\twall_a0_permille\torm_a0_permille\tsill_cov\tsill_mm\tsill_dn\tcorn_cov\tcorn_mm\tcorn_dn\tplinth_cov\tplinth_mm\tplinth_dn\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let (v, w) = default_variant_wear(s)
+        let ts = facade_texture_set_wear_sub(s, v, w, sub)
+        let old_wall = facade_wall_texture_wear(s, v, w)
+        let old_orm = orm_texture(s, v)
+        let old_n = wall_normal_texture(s, v)
+        let old_g = gable_texture(s, v)
+        let old_r = roof_texture(v)
+        let old_p = roof_pitched_texture(s, v)
+        let mask = wear_mask_texture(s, v)
+        let (scov, smm, sdn) = v08_mask_stat(mask, ts.wall, 0u64, 0.20, s, v)
+        let (ccov, cmm, cdn) = v08_mask_stat(mask, ts.wall, 1u64, 0.45, s, v)
+        let (pcov, pmm, pdn) = v08_mask_stat(mask, ts.wall, 2u64, 0.25, s, v)
+        out.push_str("${s}\t${style_name(s)}\t${v}\t${w}\t${sha_hex(ts.wall.rgba)}\t${yn(sha_hex(ts.wall.rgba) != sha_hex(old_wall.rgba))}\t${sha_hex(ts.orm.rgba)}\t${yn(sha_hex(ts.orm.rgba) != sha_hex(old_orm.rgba))}\t${sha_hex(ts.wall_normal.rgba)}\t${yn(sha_hex(ts.wall_normal.rgba) != sha_hex(old_n.rgba))}\t${sha_hex(ts.gable.rgba)}\t${yn(sha_hex(ts.gable.rgba) != sha_hex(old_g.rgba))}\t${sha_hex(ts.roof.rgba)}\t${yn(sha_hex(ts.roof.rgba) != sha_hex(old_r.rgba))}\t${sha_hex(ts.roof_pitched.rgba)}\t${yn(sha_hex(ts.roof_pitched.rgba) != sha_hex(old_p.rgba))}\t${sha_hex(ts.roof_orm.rgba)}\t${v08_alpha_zero_permille(ts.wall)}\t${v08_alpha_zero_permille(ts.orm)}\t${scov}\t${fmt_dec(smm, 3)}\t${fmt_dec(sdn, 1)}\t${ccov}\t${fmt_dec(cmm, 3)}\t${fmt_dec(cdn, 1)}\t${pcov}\t${fmt_dec(pmm, 3)}\t${fmt_dec(pdn, 1)}\n")
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn gen_v08_rules() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("group\ta\tb\tf1\tf2\tf3\n")
+    let roles: [str; 3] = ["sill", "cornice", "plinth"]
+    let exps: [str; 3] = ["sheltered", "rain", "splash"]
+    let ri = 0u64
+    while ri < 3u64 {
+        let w = wear_for(ri, ri)
+        out.push_str("wear\t${roles[ri]}\t${exps[ri]}\t${fmt_dec(w.ao_grime, 3)}\t${fmt_dec(w.streak, 3)}\t${fmt_dec(w.splash, 3)}\n")
+        ri += 1u64
+    }
+    let w0 = wear_for(WEAR_ROLE_SILL, WEAR_EXP_RAIN)
+    out.push_str("wear\tmismatch\tsill_rain\t${fmt_dec(w0.ao_grime, 3)}\t${fmt_dec(w0.streak, 3)}\t${fmt_dec(w0.splash, 3)}\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let e = extras_density_for(s)
+        out.push_str("extras\t${style_name(s)}\t-\t${fmt_dec(e.ac_prob, 3)}\t${e.gutters_per_edge}\t${fmt_dec(e.dormer_scale, 3)}\n")
+        s += 1u64
+    }
+    let d = WindowRelief.default()
+    out.push_str("relief\tdefault\t-\t${fmt_dec(d.reveal_depth_m, 3)}\t${fmt_dec(d.sill_out_m, 3)}\t${fmt_dec(d.sill_h_m, 3)}\n")
+    out.push_str("relief\tjamb_head\ttris\t${fmt_dec(d.jamb_w, 3)}\t${d.head}\t${relief_tris_for(d, 10u64)}\n")
+    out.push_str("const\tconstants\t-\t${RELIEF_TRIS_WINDOW}\t${RELIEF_TRIS_REVEAL}\t${ROOM_BOX_TRIS}\n")
+    let k = 0u64
+    while k < 5u64 {
+        out.push_str("substrate\t${substrate_asset(k)}\t-\t${fmt_dec(substrate_tile_m(k), 2)}\t${fmt_dec(substrate_mean_luma(k), 3)}\t0\n")
+        k += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn gen_v08_relief() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tname\tedge_len\theight\tvariant\thouse\twindows\ttris\ts0\ts1\ty0\ty1\n")
+    let styles: [u64; 4] = [STYLE_BRICK, STYLE_RENDER, STYLE_CIVIC, STYLE_GRID]
+    let lens: [f64; 3] = [8.0, 12.0, 20.0]
+    let si = 0u64
+    while si < 4u64 {
+        let st = styles[si]
+        let li = 0u64
+        while li < 3u64 {
+            let mf = metric_fit(st, 0u64, 12.0)
+            let cells = window_cells(lens[li], mf, st, false)
+            let d = WindowRelief.default()
+            let mut_s0 = 0.0
+            let mut_s1 = 0.0
+            let mut_y0 = 0.0
+            let mut_y1 = 0.0
+            if cells.len() > 0u64 {
+                mut_s0 = cells[0].s0
+                mut_s1 = cells[0].s1
+                mut_y0 = cells[0].y0
+                mut_y1 = cells[0].y1
+            }
+            out.push_str("${st}\t${style_name(st)}\t${fmt_dec(lens[li], 1)}\t12.0\t0\t0\t${cells.len()}\t${relief_tris_for(d, cells.len())}\t${fmt_dec(mut_s0, 3)}\t${fmt_dec(mut_s1, 3)}\t${fmt_dec(mut_y0, 3)}\t${fmt_dec(mut_y1, 3)}\n")
+            li += 1u64
+        }
+        si += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv struct V08SiteRing {
+    id: u64
+    ring: Vec<P2>
+    cx: f64
+    cz: f64
+    hh: f64
+    style: u64
+    house: bool
+}
+
+/// Fixture-site triangle budget under the **near band (80 m)**: for each site
+/// the camera point is the ring centroid with the most rings inside 80 m
+/// (ties: smallest ring id), and the near-band set is every ring whose
+/// centroid lies within 80 m of that point. Heights come from the fixture ring
+/// records (levels / height, area fallback), masonry style from storeys
+/// (<=2 brick house, <=4 civic, else grid). Deterministic and app-free.
+priv fn gen_v08_sites() -> str needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("site\trings\tnear_rings\twindows\treveal_tris\tunit_tris\tac_units\tac_tris\ttotal_relief_tris\tbudget_tris\n")
+    let txt = try { std.sys.Fs.read_text("tests/fixtures/rings_995.txt") ? } catch { _ => "" }
+    if txt == "" {
+        return out.to_str() ?? ""
+    }
+    let names: [str; 4] = ["chicago_res", "chicago_ind", "golden", "loop"]
+    let si2 = 0u64
+    while si2 < 4u64 {
+        let all = Vec.with_capacity<V08SiteRing>(600u64)
+        for line in txt.lines() {
+            let t = line.split(" ")
+            if t.len() >= 8u64 && t[0] == names[si2] {
+                let npts = parse_u64_g(t[6])
+                if t.len() >= 7u64 + 2u64 * npts {
+                    let ring = Vec.with_capacity<P2>(npts)
+                    let k = 0u64
+                    while k < npts {
+                        ring.push(P2.new(parse_f64_g(t[7u64 + 2u64 * k]), parse_f64_g(t[8u64 + 2u64 * k])))
+                        k += 1u64
+                    }
+                    let id = parse_u64_g(t[1])
+                    let levels = parse_f64_g(t[2])
+                    let height = parse_f64_g(t[3])
+                    let area = std.f64.abs(signed_area(ring.view_of()))
+                    let storeys_f = if levels >= 1.0 { clamp(levels, 1.0, 8.0) } else if area < 70.0 { 1.0 } else if area < 190.0 { 2.0 } else if area < 600.0 { 3.0 } else { 4.0 }
+                    let storeys = storeys_f.to_u64()
+                    let style = if storeys <= 2u64 { STYLE_BRICK } else if storeys <= 4u64 { STYLE_CIVIC } else { STYLE_GRID }
+                    let house = storeys <= 2u64
+                    let hh = if height > 0.0 { clamp(height, 3.0, 90.0) } else { clamp(storeys_f * 3.1, 3.0, 90.0) }
+                    let c = ring_centroid(ring.view_of())
+                    all.push(V08SiteRing { id: id, ring: ring, cx: c.x, cz: c.z, hh: hh, style: style, house: house })
+                }
+            }
+        }
+        // densest 80 m cluster camera
+        let mut_cam_i = 0u64
+        let mut_cam_cnt = 0u64
+        let i0 = 0u64
+        while i0 < all.len() {
+            let mut_cnt = 0u64
+            let j0 = 0u64
+            while j0 < all.len() {
+                let dx = all[j0].cx - all[i0].cx
+                let dz = all[j0].cz - all[i0].cz
+                if dx * dx + dz * dz <= 6400.0 { mut_cnt += 1u64 }
+                j0 += 1u64
+            }
+            if mut_cnt > mut_cam_cnt || (mut_cnt == mut_cam_cnt && all[i0].id < all[mut_cam_i].id) {
+                mut_cam_cnt = mut_cnt
+                mut_cam_i = i0
+            }
+            i0 += 1u64
+        }
+        let cam_x = all[mut_cam_i].cx
+        let cam_z = all[mut_cam_i].cz
+        let mut_cm = city_mesh_new()
+        let mut_near = 0u64
+        let mut_windows = 0u64
+        let mut_reveal = 0u64
+        let mut_unit = 0u64
+        let mut_ac = 0u64
+        let mut_ac_tris = 0u64
+        let mut_total = 0u64
+        let i1 = 0u64
+        while i1 < all.len() {
+            let dx = all[i1].cx - cam_x
+            let dz = all[i1].cz - cam_z
+            if dx * dx + dz * dz <= 6400.0 {
+                let spec = BuildingSpec {
+                    x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: all[i1].hh, yaw: 0.0,
+                    style: all[i1].style, variant: all[i1].id % VARIANTS, seed: all[i1].id, pitched: false,
+                    balconies: false, awning: false, roof: ROOF_AUTO, lod: LOD_NEAR, house: all[i1].house
+                }
+                let rs = Vec.with_capacity<Vec<P2>>(1u64)
+                rs.push(all[i1].ring.clone())
+                let st = add_building_polygon_relief(mut mut_cm, rs.view_of(), spec, WindowRelief.default())
+                mut_near += 1u64
+                mut_windows += st.windows
+                mut_reveal += st.reveal_tris
+                mut_unit += st.unit_tris
+                mut_ac += st.ac_units
+                mut_ac_tris += st.ac_tris
+                mut_total += st.total_tris
+            }
+            i1 += 1u64
+        }
+        out.push_str("${names[si2]}\t${all.len()}\t${mut_near}\t${mut_windows}\t${mut_reveal}\t${mut_unit}\t${mut_ac}\t${mut_ac_tris}\t${mut_total}\t150000\n")
+        si2 += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn write_v08_pngs(sub: Substrate) -> (bool, str) needs { std.sys.Fs } {
+    let mut_ok = true
+    let out = std.bytes.Bytes.new()
+    out.push_str("file\tbytes\tsha256\n")
+    let p1 = wall_sub_png(STYLE_BRICK, 0u64, sub)
+    let p2 = orm_sub_png(STYLE_BRICK, 0u64, sub)
+    let p3 = roof_pitched_sub_png(STYLE_CIVIC, 0u64, sub)
+    let p4 = to_png(roof_texture_sub(0u64, sub))
+    let p5 = wall_sub_png(STYLE_GRID, 0u64, sub)
+    let files: [str; 5] = ["v08_wall_brick.png", "v08_orm_brick.png", "v08_pitched_civic.png", "v08_roof_bitumen.png", "v08_wall_grid.png"]
+    let datas: [Vec<u8>; 5] = [p1, p2, p3, p4, p5]
+    let k = 0u64
+    while k < 5u64 {
+        if !save_bytes("tests/fixtures/${files[k]}", datas[k].clone()) { mut_ok = false }
+        out.push_str("${files[k]}\t${datas[k].len()}\t${sha_hex(datas[k])}\n")
+        k += 1u64
+    }
+    if !save_text("tests/fixtures/v08_png_hashes.tsv", out.to_str() ?? "") { mut_ok = false }
+    (mut_ok, out.to_str() ?? "")
+}
+
 priv fn write_all() -> bool needs { std.sys.Fs } {
     let mut_ok = true
     if !save_text("tests/fixtures/style_table.tsv", gen_style_table()) { mut_ok = false }
@@ -1568,6 +1857,14 @@ priv fn write_all() -> bool needs { std.sys.Fs } {
     if !save_text("tests/fixtures/lod_bands.tsv", gen_lod_bands()) { mut_ok = false }
     if !save_text("tests/fixtures/lod_archetypes.tsv", gen_lod_archetypes()) { mut_ok = false }
     if !save_text("tests/fixtures/NOTES.md", build_notes()) { mut_ok = false }
+    // v0.8.0 (Wave 13 Phase 2): scanned substrate, relief, wear, masks
+    let sub = v08_load_substrate()
+    if !save_text("tests/fixtures/v08_tiles.tsv", gen_v08_tiles(sub)) { mut_ok = false }
+    if !save_text("tests/fixtures/v08_rules.tsv", gen_v08_rules()) { mut_ok = false }
+    if !save_text("tests/fixtures/v08_relief.tsv", gen_v08_relief()) { mut_ok = false }
+    if !save_text("tests/fixtures/v08_sites.tsv", gen_v08_sites()) { mut_ok = false }
+    let (png_ok, _ph) = write_v08_pngs(sub)
+    if !png_ok { mut_ok = false }
     mut_ok
 }
 
@@ -1580,13 +1877,14 @@ priv fn write_all() -> bool needs { std.sys.Fs } {
 /// every run. Used by the app repo's `data/assets/facade_tiles/` bake.
 priv fn write_default_tiles(dir: str) -> bool needs { std.sys.Fs } {
     std.sys.Fs.make_dir_all(dir.clone()) ?? return false
+    let sub = v08_load_substrate()
     let mut_ok = true
     let mf = std.bytes.Bytes.new()
     mf.push_str("file\tstyle\tvariant\twear\tcomponent\tbytes\tsha256\n")
     let s = 0u64
     while s < STYLE_COUNT {
         let (v, w) = default_variant_wear(s)
-        let ts = facade_texture_set_wear(s, v, w)
+        let ts = facade_texture_set_wear_sub(s, v, w, sub)
         let dn = detail_normal_texture(s)
         let name = style_name(s)
         let files: [str; 12] = ["${name}_wall.png", "${name}_wall_lights.png", "${name}_storefront.png", "${name}_storefront_lights.png", "${name}_roof.png", "${name}_roof_pitched.png", "${name}_gable.png", "${name}_wall_normal.png", "${name}_orm.png", "${name}_storefront_orm.png", "${name}_roof_orm.png", "${name}_detail_normal.png"]
@@ -1604,12 +1902,12 @@ priv fn write_default_tiles(dir: str) -> bool needs { std.sys.Fs } {
     }
     if !save_text(std.path.join(dir.clone(), "manifest.tsv".clone()), mf.to_str() ?? "") { mut_ok = false }
     let notes = std.bytes.Bytes.new()
-    notes.push_str("# Baked default facade tiles (`facade` v0.7.0)\n\n")
+    notes.push_str("# Baked default facade tiles (`facade` v0.8.0)\n\n")
     notes.push_str("Generated by the library itself — do not hand-edit. Written from the repo\nroot by `blood run --release facade.main -- --tiles-dir <dir>` (or the same\ncommand in a consumer workspace that lists `plasma/facade` as a member):\n\n")
     notes.push_str("```sh\nblood run --release facade.main -- --tiles-dir data/assets/facade_tiles\n```\n\n")
     notes.push_str("One default `(variant, wear)` per style from `default_variant_wear(style)`:\n")
     notes.push_str("brick (0, clean), render (1, weathered), glass (0, clean), grid (1, clean),\nwarehouse (3, weathered), civic (3, weathered), siding (0, clean). Twelve PNGs per style = 84\nPNGs + manifest.tsv: 1024² wall albedo, 512² wall lights, 256x128 storefront,\n256x128 storefront lights, 256² flat roof, 256² pitched roof, 512x256\ngable-end masonry tile, 512² tangent-space wall normal map (`0.5n+0.5` linear\nRGB, alpha 255), 512² wall ORM (`R AO / G roughness / B metalness / A 255`,\nlinear — upload `srgb = false`), 256x128 storefront ORM, 256² roof ORM and\nthe 1024² world-UV detail tile (RGB tangent normal + alpha height for\ngpu3d v0.14 parallax; 2.4 m tiling, per style, not per variant; v0.6.0). Each PNG decodes to the exact `TexSet` / detail RGBA bytes\nthe runtime generator would build (lossless PNG); `manifest.tsv` pins style,\nvariant, wear, byte size and sha256 for every file.\n\nBake matrix: the library's default bake covers 7 styles x 1 default variant\n= 84 PNGs; the app bakes per-variant sets lazily with\n`facade_texture_set_wear(style, variant, wear)` (11 textures) +\n`detail_normal_texture(style)` (shared by all variants of a style).\nMemory (base level): one `TexSet` = ${texset_bytes_per_style()} B (${fmt_dec(texset_bytes_per_style().to_f64() / 1048576.0, 3)} MiB); one style incl.\ndetail tile = ${texture_bytes_per_style()} B (${fmt_dec(texture_bytes_per_style().to_f64() / 1048576.0, 3)} MiB); seven styles one variant = ${texture_bytes_all_styles()} B\n(${fmt_dec(texture_bytes_all_styles().to_f64() / 1048576.0, 2)} MiB); an app upload set of 12 TexSets + 7 detail tiles = ${12u64 * texset_bytes_per_style() + 7u64 * detail_bytes()} B\n(${fmt_dec((12u64 * texset_bytes_per_style() + 7u64 * detail_bytes()).to_f64() / 1048576.0, 2)} MiB, vs 500 MiB ceiling).\n")
-    notes.push_str("v0.7.0: the `glass` wall tile changed (glazing gradient x0.56 darker, KI-43); re-bake `glass_wall.png` and any other glass variant wall tiles. All other tiles are byte-identical to v0.6.0.\n")
+    notes.push_str("v0.8.0 (Wave 13 Phase 2): every wall and roof tile is re-baked from the scanned CC0 substrate/roof set decoded from `tests/fixtures/substrate/` (`facade_texture_set_wear_sub`): wall albedo alpha = outer window-assembly opening mask (0) / wall (255), wall ORM alpha = pane-only mask (0 panes / 255 casing, frames, mullions, sills, wall), wear masks folded into wall/ORM, scanned normal in wall fields, scanned slate/bitumen roof tiles. Emissive lights, storefront and storefront ORM tiles are unchanged from v0.7.0. Upload sizes unchanged (memory 148.75 MiB).\n")
     if !save_text(std.path.join(dir.clone(), "NOTES.md".clone()), notes.to_str() ?? "") { mut_ok = false }
     mut_ok
 }

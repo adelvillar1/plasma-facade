@@ -228,3 +228,37 @@ pub fn wall_normal_texture(style: u64, variant: u64) -> TexRgba {
 pub fn wall_normal_png(style: u64, variant: u64) -> Vec<u8> {
     to_png(wall_normal_texture(style, variant))
 }
+
+/// v0.8.0 wall normal map: the procedural normal in the window / casing /
+/// frame fields, and the **scanned substrate normal** (brick / plaster /
+/// sandstone; green already converted to the library +v-down convention) on
+/// wall fields outside each window's outer assembly rectangle. Grid panels
+/// and non-substrate styles return the procedural map unchanged.
+pub fn wall_normal_texture_sub(style: u64, variant: u64, sub: Substrate) -> TexRgba {
+    let t = wall_normal_texture(style, variant)
+    let kind = substrate_kind_for_style(style)
+    if kind == SUB_NONE || style == STYLE_GRID { return t }
+    let tile = substrate_tile(sub, kind)
+    if tile.normal.w == 0u64 { return t }
+    let (fx0, fy0, fx1, fy1) = window_outer(style)
+    let cell_px = 128.0
+    let y = 0u64
+    while y < ORM_H {
+        let cy = (y % 128u64).to_f64() / cell_px
+        let x = 0u64
+        while x < ORM_W {
+            let cx = (x % 128u64).to_f64() / cell_px
+            if !(cx >= fx0 && cx < fx1 && cy >= fy0 && cy < fy1) {
+                let c = sub_wall_normal_pixel(style, x, y, variant, tile)
+                let at = (y * NORMAL_W + x) * 4u64
+                t.rgba[at] = c[0]
+                t.rgba[at + 1u64] = c[1]
+                t.rgba[at + 2u64] = c[2]
+                t.rgba[at + 3u64] = 255u8
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}

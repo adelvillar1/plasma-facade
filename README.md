@@ -15,11 +15,12 @@ saw-tooth, mansard roofs with closed overhangs), day-interior layering and
 LOD bands (near / mid / far) — without any model files or textures shipped
 with the app.
 
-Status: **v0.7.0** (Blood 0.0.19; Wave 12 Phase 3 — ring-conformant extras
-for polygon buildings, f32-ulp roof checker tolerance, taller ring-clipped
-saw-tooth roof with a glass north-light band, far-LOD pitched roof prisms,
-darker glass glazing gradient + STYLE_GLASS roughness 0.08 for reflection
-legibility; 995 real-ring suite). Pure library:
+Status: **v0.8.0** (Blood 0.0.19; Wave 13 Phase 2 — scanned CC0 substrate +
+roof tiles composited under the painted window/relief layers, `WindowRelief`
+geometric reveal + recessed painted window unit at 0.30 m on the 80 m near
+band, `window_openings_alpha` / `pane_openings_alpha` alpha contracts,
+`wear_for` geometry wear masks, extras density rule, 995/995 roofline checker
+kept; 109 tests). Pure library:
 no services (`grep -n "needs\s*{" src/` is empty), deterministic, no
 rendering/GPU types, no sky or app vocabulary. Depends on `geom` (`Vec3`) and
 `png` (`png.encode` / `png.Image` for PNG helpers and fixtures). gpu3d v0.13
@@ -596,6 +597,203 @@ default variant, and any other glass variant they bake; `wall_glass.png` /
 `hashes.tsv` changed; ORM, normals, lights, roofs unchanged) and update any
 pinned `materials.tsv` row (glass roughness 0.080).
 
+### v0.8.0 scanned substrate, window relief, opening masks, wear masks (Wave 13 Phase 2)
+
+**Scanned CC0 substrate + roof tiles (`substrate.blood`, `scripts/material_sources.json`).**
+Five 1K CC0 sets chosen by Wave 13 spike 0M and re-baked here at the library
+tile sizes by `scripts/gen_substrate_tiles.py` (dev-only; Pillow + numpy;
+sources sha256-verified; committed 512² tiles in `tests/fixtures/substrate/`
+with `manifest.tsv` + `SOURCES.md`) — the bake heals `roof_slates_03`'s bright
+top trim strip (top 70 px replaced by field rows 350..420, 10 × 35 px slate
+courses phase-matched), flattens the baked lighting outlier rows (robust
+periodic median profile, window 121), and the 256² roof bakes box-prefilter
+4×4 taps across each output-pixel footprint to stop slate-course moiré:
+
+| Kind | Asset | Licence | Tile | Library mapping |
+| --- | --- | --- | --- | --- |
+| `SUB_BRICK` | Poly Haven `red_brick_03` | CC0 1.0 | 2.4 m | brick wall |
+| `SUB_STONE` | Poly Haven `white_sandstone_blocks_02` | CC0 1.0 | 3.0 m | civic wall |
+| `SUB_PLASTER` | ambientCG `Plaster001` | CC0 1.0 | 2.0 m | render wall; grid wall (modulated — panel joints kept) |
+| `SUB_SLATE` | Poly Haven `roof_slates_03` | CC0 1.0 | 2.4 m | pitched shingle / slate roofs |
+| `SUB_BITUMEN` | Poly Haven `bitumen` | CC0 1.0 | 4.0 m | flat roofs + tar-membrane pitched roofs (glass, grid) |
+
+```blood
+@derive(Copy, Eq) struct SubstrateTile { kind, albedo, normal, orm }   // 512² TexRgba each
+struct Substrate { tiles: Vec<SubstrateTile> }
+substrate_new() -> Substrate
+substrate_push(mut s, kind, albedo, normal, orm) -> ()
+substrate_has(s, kind) -> bool;  substrate_count(s) -> u64
+substrate_tile(s, kind) -> SubstrateTile          // cloned; zero-size placeholder when absent
+substrate_asset(kind) -> str;  substrate_tile_m(kind) -> f64;  substrate_mean_luma(kind) -> f64
+substrate_kind_for_style(style) -> u64            // brick→BRICK, render/grid→PLASTER, civic→STONE, else NONE
+substrate_kind_for_pitched_roof(style) -> u64     // warehouse→NONE (metal stays procedural), glass/grid→BITUMEN, else SLATE
+substrate_wall_mode(style) -> u64                 // 0 replace, 1 modulate (grid), 2 procedural
+substrate_variant_grade(style, variant) -> [f64; 3];  substrate_style_gain(style) -> f64
+sub_sample(t, u, v) -> [u8; 4]                    // bilinear wrapped
+sub_wall_base_pixel(style, x, y, seed, variant, tile) -> [u8; 3]
+sub_wall_normal_pixel(style, x, y, variant, tile) -> [u8; 3]
+sub_wall_orm(style, x, y, variant, tile) -> (f64, f64)
+sub_gable_pixel(style, x, y, seed, variant, tile) -> [u8; 3]
+sub_roof_detail(tile, u, v, mean_luma) -> f64;  sub_roof_orm(tile, u, v) -> (f64, f64)
+sub_roof_detail_filtered(tile, u, v, mean, du, dv) -> f64   // 4×4 box prefilter over pixel footprint
+sub_roof_orm_filtered(tile, u, v, du, dv) -> (f64, f64)
+```
+
+The scanned base is composited **under** the existing procedural window /
+frame / relief / wear layers. World mapping: wall tile spans `4·bay_m` ×
+`4·floor_m` metres; the substrate tile repeats `round(world/tile_m)` times per
+axis (uniform physical scale on the mesh). Grid keeps its procedural precast
+joints/bevels and is modulated by scanned plaster detail. Brick/render/civic
+replace the procedural base with the scanned tile (per-variant palette grade).
+
+```blood
+facade_texture_set_sub(style, variant, sub) -> TexSet                      // weathered
+facade_texture_set_wear_sub(style, variant, wear, sub) -> TexSet
+gable_texture_sub(style, variant, sub) -> TexRgba
+facade_wall_texture_sub(style, variant, sub) -> TexRgba
+facade_wall_texture_wear_sub(style, variant, wear, sub) -> TexRgba        // substrate + wear + opening alpha
+wall_normal_texture_sub(style, variant, sub) -> TexRgba                   // scanned normal in wall fields
+orm_texture_sub(style, variant, sub) -> TexRgba                           // scanned AO/rough + wear + pane mask in alpha
+roof_texture_sub(variant, sub) -> TexRgba                                 // bitumen luminance detail
+roof_pitched_texture_sub(style, variant, sub) -> TexRgba                  // slate / bitumen; warehouse procedural
+roof_orm_texture_sub(style, variant, sub) -> TexRgba                      // scanned roof ORM; warehouse procedural
+wall_sub_png / orm_sub_png / roof_pitched_sub_png(style, variant, sub) -> Vec<u8>
+```
+
+Every wall and roof tile re-bakes on the `*_sub` path (`v08_tiles.tsv` pins
+all 7 styles): wall, ORM, normal (masonry), gable (masonry), flat roof,
+pitched roof (non-warehouse), roof ORM (non-warehouse). Wall lights,
+storefront, storefront lights and storefront ORM are unchanged from v0.7.0.
+The legacy non-`_sub` functions are byte-identical to v0.7.0 (fallback /
+existing consumers). **Upload byte counts are unchanged → memory 148.75 MiB
+stays neutral.**
+
+**Alpha contracts — exactly which channel carries what (0F spike).**
+
+- **Wall albedo alpha = outer window-assembly opening mask** (`0` inside each
+  window's outer assembly rectangle = casings + panes, `255` on the wall).
+  This is the cutout that opens the geometric reveal; it is baked into every
+  `*_sub` wall albedo and also available as
+  `window_openings_alpha(albedo, style, variant) -> TexRgba` (RGB preserved)
+  plus scalar `wall_opening_alpha_at(style, x, y) -> u8`. Outer rect =
+  `window_outer(style) = (fx0, fy0, fx1, fy1)` fractions of a wall cell; the
+  painted casing/frame/glass follows on the recessed window-unit quad.
+- **ORM alpha = pane-only mask** (`0` inside the glass sub-panes, `255` on
+  casing, frames, mullions, sills and wall). Baked into every `*_sub` wall ORM
+  and available as `pane_openings_alpha(albedo, style, variant) -> TexRgba`
+  plus `pane_opening_alpha_at(style, x, y) -> u8`. Consumed by gpu3d v0.16
+  `MeshOpts.alpha_from_orm` on an opt-in window-unit draw (no second texture,
+  no memory growth; 0F recommendation (b)).
+- **Shadow-pass rule:** near-band wall meshes are drawn with `alpha_test =
+  true`, `alpha_cutoff = 0.5` in **both** the colour pass and the shadow depth
+  pass (0F measured ground under a pane / under wall = **3.85** with
+  alpha_test on vs 0.99 off). Reveal and window-unit meshes (`cm.relief[style]`,
+  `cm.units[style]`) must set `cast_shadow = false`. Mid/far bands draw the
+  same wall tile **without** alpha_test (no holes, no relief).
+- **Shadow-alpha gotcha:** cutting only panes hides the reveal (painted casing
+  stays on the wall plane) — the outer-assembly hole + recessed unit is the
+  working mechanism. Default ship is reveals-only: the recessed window-unit
+  quad is **opaque painted glass** (no discard, no rooms); the pane mask /
+  `alpha_from_orm` path is for the opt-in room-box interior (KI-45).
+
+**WindowRelief + near-band relief geometry (`relief.blood`).**
+
+```blood
+@derive struct WindowRelief { reveal_depth_m /*0.30*/, sill_out_m /*0.08*/, sill_h_m /*0.10*/,
+                              jamb_w /*0.12*/, head /*RELIEF_HEAD_FLAT|LINTEL*/ }
+WindowRelief.default() -> WindowRelief
+RELIEF_HEAD_FLAT=0  RELIEF_HEAD_LINTEL=1  RELIEF_TRIS_WINDOW=20  RELIEF_TRIS_REVEAL=18
+RELIEF_TRIS_UNIT=2  ROOM_BOX_TRIS=10  RELIEF_NEAR_ONLY_M=80.0
+pane_union(style) -> (f64,f64,f64,f64)          // glass pane union in cell fractions
+window_outer(style) -> (f64,f64,f64,f64)        // outer assembly rect (pane union + casing margin)
+@derive struct WinRect { s0, s1, y0, y1, cell_c, cell_r }
+@derive struct EdgeFrame { bx, bz, dx, dz, nx, nz, len }
+edge_frame(a: P2, b: P2) -> EdgeFrame;  EdgeFrame.pt(f, s, y, off) -> Vec3
+window_cells(edge_len, mf: MetricFit, style, house) -> Vec<WinRect>
+window_relief_mesh(mut rev, mut unit, frame, w, mf, upper, spec) -> (18, 2)
+room_box_mesh(mut room, frame, w, depth_m, reveal_depth_m, room_uv) -> 10   // opt-in only (KI-45)
+relief_tris_for(spec, windows) -> u64            // windows * 20
+relief_style(style) -> bool                      // brick, render, civic, grid
+@derive struct ExtrasDensity { ac_prob, gutters_per_edge, dormer_scale }
+extras_density_for(style) -> ExtrasDensity
+@derive struct ReliefStats { windows, reveal_tris, unit_tris, total_tris, ac_units, ac_tris, applied }
+add_building_polygon_relief(mut cm, rings, spec, rspec) -> ReliefStats
+```
+
+`CityMesh` gains `relief: Vec<MeshBuf>` and `units: Vec<MeshBuf>` (per style),
+plus counters `relief_tris`, `unit_tris`, `n_ac_units`. Per window geometry:
+reveal ring 4 inward-facing quads = 8 tris + protruding sill ledge = 10 tris
+(18) into `relief[style]` (tint mesh, UV 0) and the recessed painted window
+unit quad = 2 tris into `units[style]` (wall-tile UVs at the reveal depth) —
+**20 tris/window, no room boxes**. Gated to `spec.lod == LOD_NEAR` (80 m) and
+masonry styles; `spec.house` single-band walls supported (grid houses get no
+relief); `reveal_depth_m <= 0.001` disables. The near-band AC condenser boxes
+(0.60×0.42×0.24 m boxes into `cm.extras[SLOT_METAL]`, 12 tris each) follow
+`extras_density_for` (per-window probability table: brick 0.10, render 0.12,
+civic 0.06, grid 0.08; gutters/dormer levers recorded; deterministic hash of
+building seed + edge + cell index). These AC boxes land in `extra_tris` /
+`n_ac_units`; relief/unit tris are reported separately.
+
+**Triangle budget table (near band, 80 m; fixture near-band cameras =
+densest ring cluster, `v08_sites.tsv`; per-window 20 tris):**
+
+| Fixture site | rings | near rings | windows | reveal tris | unit tris | AC units / tris | total relief tris | budget |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| chicago_res | 527 | 57 | 1,349 | 24,282 | 2,698 | 137 / 1,644 | **26,980** | 150,000 |
+| chicago_ind | 26 | 8 | 152 | 2,736 | 304 | 12 / 144 | **3,040** | 150,000 |
+| golden | 239 | 42 | 877 | 15,786 | 1,754 | 86 / 1,032 | **17,540** | 150,000 |
+| loop | 203 | 20 | 2,435 | 43,830 | 4,870 | 197 / 2,364 | **48,700** | 150,000 |
+
+Per style edge-length window counts (`v08_relief.tsv`, height 12 m): brick
+8/12/20 m edge = 6/12/18 windows (120/240/360 tris); render 9/12/18
+(180/240/360); civic 4/6/10 (80/120/200); grid 9/12/18 (180/240/360). The
+older spike 0F bands (max loop 99.3k A / 126.1k B at 80 m including glass) stay
+under the same budget; relief is masonry-only here. The 995 real-ring flat
+roof checker stays **995/995** (`v0.7.0` test + v0.8.0 relief-on-same-mesh
+pass); `add_building_polygon_relief` never writes wall/roof buffers.
+
+**Wear rules + mask channels (`wear.blood`).**
+
+```blood
+@derive struct WearSpec { ao_grime, streak, splash }
+WEAR_ROLE_SILL=0  WEAR_ROLE_CORNICE=1  WEAR_ROLE_PLINTH=2
+WEAR_EXP_SHELTERED=0  WEAR_EXP_RAIN=1  WEAR_EXP_SPLASH=2
+wear_for(role, exposure) -> WearSpec     // sill/sheltered (0.20,0,0);
+                                         // cornice/rain (0,0.45,0); plinth/splash (0,0,0.25); else zero
+wear_mask_texture(style, variant) -> TexRgba   // 1024², channel layout below
+wear_albedo_gain(mr, mg, mb) -> [f64; 3]
+wear_orm_delta(mr, mg, mb) -> (ao_mul, rough_add)
+wall_px_per_m_y(style, variant) -> f64
+```
+
+**Mask channel layout (`wear_mask_texture`, 1024² RGBA8): R = under-sill AO
+grime, G = cornice leak streaks, B = plinth splash, A = 255.** The masks are
+exported to the tile bake (folded into `facade_wall_texture_wear_sub` RGB
+darkening and `orm_texture_sub` AO/roughness); the mask texture itself is a
+bake-time artefact and is not uploaded. Under-sill = 10 cm band below each
+painted outer window rect, width window + 0.2 m; cornice streaks = seeded
+vertical streaks from the tile top (world width / 0.24 m columns, 0.07–0.22 m
+wide, 1.4–4.0 m long, sixth-power decay + noise); plinth = bottom 0.60 m ramp
++ periodic noise + droplets. Probe values over the 0M-style regions
+(`tests/fixtures/v08_tiles.tsv`, brick variant 0): under-sill cover **2.3 %**,
+mean Δ **−25.9 DN** (0M target 1.94 % / −22.3); cornice top-4.8 m strip cover
+**15.4 %**, Δ **−8.6 DN** (0M 20.1 % / −5.3; render 18.3 %); plinth bottom
+4.8 m strip cover **12.7 %**, Δ ≈ **−7 DN** (0M 11.6 % / −7.4). Values are the
+library's own bake; gates in tests: cover ranges 1.3–4.0 % / 12–22 % /
+10–15 %, mean Δ ranges.
+
+**Bake order.** 1) `python3 scripts/gen_substrate_tiles.py` (once; writes
+`tests/fixtures/substrate/` from sha-pinned CC0 sources; needs Pillow + numpy;
+network only at generation). 2) `blood run --release facade.main` (rewrites
+fixtures + v0.8 tables/PNGs). 3) `blood run --release facade.main --
+--tiles-dir <dir>` (default tile bake; now decodes the committed substrate
+fixtures and calls `facade_texture_set_wear_sub`, writing 84 PNGs +
+manifest/NOTES). A consumer re-bakes by decoding its copy of the 15 substrate
+PNGs with `png.decode`, packing a `Substrate`, and calling
+`facade_texture_set_wear_sub` per `(style, variant, wear)`. 4) The app draws
+near-band walls with `alpha_test`, relief/units with `cast_shadow=false`, and
+never enables alpha_test on mid/far wall draws.
+
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
 Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
@@ -959,7 +1157,14 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   parallax interior mapping, or real (proportional/kerning) font rendering —
   signage is a deterministic 5×7 pixel pseudo-font.
 - No PNG decoding inside the library API (fixtures use the `png` dependency
-  only to encode committed tiles and tests decode them to verify).
+  only to encode committed tiles and tests decode them to verify; the
+  `--tiles-dir` example decodes the 15 committed substrate PNGs with
+  `png.decode` and packs `Substrate`, keeping the library pure).
+- Window relief is **near-band (80 m) only**, masonry only (brick, render,
+  civic, grid), reveals + recessed painted unit; **no rooms, no bay-grid**
+  (spike 0F rooms NO-GO 5.7–7.2 % parallax vs 30 % gate; bay-grid +25 % tris
+  no read gain). Wear masks and substrate tiles are bake-time only — no new
+  runtime texture upload (148.75 MiB stays neutral).
 
 ## Named second consumers
 
@@ -1016,8 +1221,25 @@ tiers stay below).
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-103 tests in `tests/facade_tests.blood` (v0.7.0; 97 at v0.6.0 + 6 new; hash
-fixture split into two style-range tests). v0.7.0 additions: boundary
+109 tests: 103 in `tests/facade_tests.blood` (v0.7.0) + 6 new v0.8.0 tests in
+`tests/facade_v08_tests.blood` (substrate fixtures, tiles + alpha contracts,
+WindowRelief geometry, wear rules + masks, extras/relief builder, site
+budgets + roofline 995/995). v0.8.0 additions: scanned CC0 substrate fixtures
+(15 PNGs, sha-pinned manifest + SOURCES.md; albedo luma calibration, normal
+unit length / mean z, ORM AO/rough/metal/alpha ranges, PNG decode
+round-trip); every wall/roof `*_sub` tile re-bakes (v08_tiles.tsv sha256 +
+change flags vs v0.7.0), upload bytes neutral, wall albedo alpha = outer
+opening mask, ORM alpha = pane-only mask (scalar and mask helpers agree, PNG
+fixtures match), empty-substrate fallback, variant sensitivity; WindowRelief
+geometry (20 tris/window, reveal offsets −0.30..+0.08, unit at depth with
+metric UVs, jamb/head constants, opt-in room box, window cell table per
+style × edge length, house cells); add_building_polygon_relief stats/gating
+(LOD_NEAR, masonry only, reveal_depth 0 disables, AC boxes into extras, cm
+counters/mesh buffers, determinism); extras_density_for table; wear_for rule
+table + mask channel layout, determinism, coverage/delta gates vs 0M probes;
+near-band site budgets (1,349/152/877/2,435 windows → 26,980/3,040/17,540/
+48,700 tris ≤ 150,000 each) and 995/995 flat-roof checker with relief added
+on the same mesh. v0.7.0 additions: boundary
 tolerance unit cases (10/300/700 m, 300 m shifted flat cap ok); saw-tooth
 teeth/rise table + ring-clipped roof on rectangle/L rings + glazing into
 `upper[STYLE_GLASS]`; ring-conformant extras primitives (offset ring, bands,

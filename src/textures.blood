@@ -1989,6 +1989,173 @@ pub fn facade_wall_texture_wear(style: u64, variant: u64, wear: u64) -> TexRgba 
     t
 }
 
+// ---------------------------------------------------------------- v0.8.0 substrate wall tile
+
+fn sub_tile_for(style: u64, sub: Substrate) -> SubstrateTile {
+    let kind = substrate_kind_for_style(style)
+    if kind == SUB_NONE { return substrate_tile(sub, SUB_NONE) }
+    substrate_tile(sub, kind)
+}
+
+/// 512x256 plain-masonry gable-end tile with the scanned substrate base
+/// (v0.8.0). Falls back to the procedural base for glass/warehouse/siding or
+/// an empty substrate.
+pub fn gable_texture_sub(style: u64, variant: u64, sub: Substrate) -> TexRgba {
+    let seed = 1000u64 + style * 97u64 + variant * 13u64
+    let tile = sub_tile_for(style, sub)
+    let t = tex_new(GABLE_W, GABLE_H)
+    let y = 0u64
+    while y < GABLE_H {
+        let x = 0u64
+        while x < GABLE_W {
+            let c = sub_gable_pixel(style, x, y, seed, variant, tile)
+            let at = (y * GABLE_W + x) * 4u64
+            t.rgba[at] = c[0]
+            t.rgba[at + 1u64] = c[1]
+            t.rgba[at + 2u64] = c[2]
+            t.rgba[at + 3u64] = 255u8
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+/// 1024² wall albedo tile with scanned substrate, wear masks and opening
+/// alpha (v0.8.0, weathered).
+pub fn facade_wall_texture_sub(style: u64, variant: u64, sub: Substrate) -> TexRgba {
+    facade_wall_texture_wear_sub(style, variant, WEAR_WEATHERED, sub)
+}
+
+/// v0.8.0 wall albedo builder: scanned substrate base (masonry styles) +
+/// procedural window/relief layers, `wear`-scaled geometry wear masks folded
+/// into RGB, and the **outer window-assembly opening mask in alpha** (0 over
+/// each window assembly, 255 on wall — the `alpha_test` wall contract).
+pub fn facade_wall_texture_wear_sub(style: u64, variant: u64, wear: u64, sub: Substrate) -> TexRgba {
+    let seed = 1000u64 + style * 97u64 + variant * 13u64
+    let tile = sub_tile_for(style, sub)
+    // 1. logical 512 stage with the cell artwork over the substrate base
+    let stage = tex_new(512u64, 512u64)
+    let y0 = 0u64
+    while y0 < 512u64 {
+        let x0 = 0u64
+        while x0 < 512u64 {
+            let c = sub_wall_base_pixel(style, x0 * 2u64, y0 * 2u64, seed, variant, tile)
+            let at = (y0 * 512u64 + x0) * 4u64
+            stage.rgba[at] = c[0]
+            stage.rgba[at + 1u64] = c[1]
+            stage.rgba[at + 2u64] = c[2]
+            stage.rgba[at + 3u64] = 255u8
+            x0 += 1u64
+        }
+        y0 += 1u64
+    }
+    let r = 0u64
+    while r < TILE_ROWS {
+        let c = 0u64
+        while c < TILE_COLS {
+            draw_wall_cell(mut stage, style, c, r, seed)
+            c += 1u64
+        }
+        r += 1u64
+    }
+    // 2. 2x bilinear upscale
+    let t = upscale2x_bilinear(stage)
+    // 3. restore native 1024² substrate base where the stage pixel stayed base
+    let y = 0u64
+    while y < TILE_H {
+        let sy = y / 2u64
+        let x = 0u64
+        while x < TILE_W {
+            let sx = x / 2u64
+            let at = (sy * 512u64 + sx) * 4u64
+            let sr = stage.rgba[at]
+            let sg = stage.rgba[at + 1u64]
+            let sb = stage.rgba[at + 2u64]
+            let base_lo = sub_wall_base_pixel(style, sx * 2u64, sy * 2u64, seed, variant, tile)
+            let dr = (sr.to_f64() - base_lo[0].to_f64()).abs()
+            let dg = (sg.to_f64() - base_lo[1].to_f64()).abs()
+            let db = (sb.to_f64() - base_lo[2].to_f64()).abs()
+            if dr + dg + db <= 18.0 {
+                let base_hi = sub_wall_base_pixel(style, x, y, seed, variant, tile)
+                let o = (y * TILE_W + x) * 4u64
+                t.rgba[o] = base_hi[0]
+                t.rgba[o + 1u64] = base_hi[1]
+                t.rgba[o + 2u64] = base_hi[2]
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    // 4. crisp high-resolution detail per cell
+    let rr = 0u64
+    while rr < TILE_ROWS {
+        let cc = 0u64
+        while cc < TILE_COLS {
+            draw_wall_cell_hi(mut t, style, cc, rr, seed, variant, wear)
+            cc += 1u64
+        }
+        rr += 1u64
+    }
+    // 5. geometry wear masks (R under-sill, G cornice streaks, B plinth)
+    let mask = wear_mask_texture(style, variant)
+    let wy = 0u64
+    while wy < TILE_H {
+        let wx = 0u64
+        while wx < TILE_W {
+            let ma = (wy * TILE_W + wx) * 4u64
+            let mr = mask.rgba[ma].to_f64() / 255.0
+            let mg = mask.rgba[ma + 1u64].to_f64() / 255.0
+            let mb = mask.rgba[ma + 2u64].to_f64() / 255.0
+            if mr > 0.0 || mg > 0.0 || mb > 0.0 {
+                let g = wear_albedo_gain(mr, mg, mb)
+                t.rgba[ma] = byte_from_unit((t.rgba[ma].to_f64() * g[0]) / 255.0)
+                t.rgba[ma + 1u64] = byte_from_unit((t.rgba[ma + 1u64].to_f64() * g[1]) / 255.0)
+                t.rgba[ma + 2u64] = byte_from_unit((t.rgba[ma + 2u64].to_f64() * g[2]) / 255.0)
+            }
+            wx += 1u64
+        }
+        wy += 1u64
+    }
+    // 6. keep the tile border periodic to the substrate base (RGB only)
+    let ey = 0u64
+    while ey < TILE_H {
+        let dy = if ey < 12u64 { ey } else if ey + 12u64 > TILE_H { TILE_H - 1u64 - ey } else { 12u64 }
+        let ex = 0u64
+        while ex < TILE_W {
+            let dx = if ex < 12u64 { ex } else if ex + 12u64 > TILE_W { TILE_W - 1u64 - ex } else { 12u64 }
+            let d = if dx < dy { dx } else { dy }
+            if d < 12u64 {
+                let wgt = smoothstep(0.0, 12.0, d.to_f64())
+                if wgt < 1.0 {
+                    let base = sub_wall_base_pixel(style, ex, ey, seed, variant, tile)
+                    let at = (ey * TILE_W + ex) * 4u64
+                    let cr = mixf(base[0].to_f64(), t.rgba[at].to_f64(), wgt)
+                    let cg = mixf(base[1].to_f64(), t.rgba[at + 1u64].to_f64(), wgt)
+                    let cb = mixf(base[2].to_f64(), t.rgba[at + 2u64].to_f64(), wgt)
+                    t.rgba[at] = byte_from_unit(cr / 255.0)
+                    t.rgba[at + 1u64] = byte_from_unit(cg / 255.0)
+                    t.rgba[at + 2u64] = byte_from_unit(cb / 255.0)
+                }
+            }
+            ex += 1u64
+        }
+        ey += 1u64
+    }
+    // 7. opening mask in alpha (0 inside outer window assemblies, 255 wall)
+    let ay = 0u64
+    while ay < TILE_H {
+        let ax = 0u64
+        while ax < TILE_W {
+            let at = (ay * TILE_W + ax) * 4u64 + 3u64
+            t.rgba[at] = wall_opening_alpha_at(style, ax, ay)
+            ax += 1u64
+        }
+        ay += 1u64
+    }
+    t
+}
+
 // ---------------------------------------------------------------- lit windows
 
 /// sRGB lit-window palette by kind: 0 warm, 1 pale, 2 cool.
