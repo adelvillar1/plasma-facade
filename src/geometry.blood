@@ -153,6 +153,12 @@ pub struct CityMesh {
     pub kit_cornice: MeshBuf
     pub kit_shutter: MeshBuf
     pub kit_awning: MeshBuf
+    /// v0.10.0 dark interior recess planes behind kit doors (tint-only, UV 0;
+    /// draw with `recess_tint()`, `cast_shadow = false`).
+    pub kit_recess: MeshBuf
+    /// v0.10.0 sign spill decal quads (storefront spill-pool UVs; only when
+    /// `KitUnits.spill_on` is true, default false).
+    pub kit_spill: MeshBuf
     pub n_buildings: u64
     pub wall_tris: u64
     pub roof_tris: u64
@@ -209,6 +215,8 @@ pub fn city_mesh_new() -> CityMesh {
         kit_cornice: mesh_new()
         kit_shutter: mesh_new()
         kit_awning: mesh_new()
+        kit_recess: mesh_new()
+        kit_spill: mesh_new()
         n_buildings: 0u64
         wall_tris: 0u64
         roof_tris: 0u64

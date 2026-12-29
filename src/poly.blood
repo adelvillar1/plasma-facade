@@ -2233,6 +2233,8 @@ pub fn city_mesh_draws(cm: CityMesh) -> u64 {
     if cm.kit_cornice.indices.len() > 0u64 { n += 1u64 }
     if cm.kit_shutter.indices.len() > 0u64 { n += 1u64 }
     if cm.kit_awning.indices.len() > 0u64 { n += 1u64 }
+    if cm.kit_recess.indices.len() > 0u64 { n += 1u64 }
+    if cm.kit_spill.indices.len() > 0u64 { n += 1u64 }
     n
 }
 

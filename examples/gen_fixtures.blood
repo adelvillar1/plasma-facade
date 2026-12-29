@@ -1880,28 +1880,31 @@ priv fn gen_v09_units() -> str {
     let du = door_unit_for(STYLE_BRICK, 0u64, 0u64, 0u64)
     if du is .Some(unit) {
         let m = mesh_new()
-        let t = door_unit_mesh(mut m, f, 5.0, 0.12, unit)
+        let rz = mesh_new()
+        let t = door_unit_mesh(mut m, mut rz, f, 5.0, 0.12, unit)
         v09_unit_row(mut out, "door_residential", unit.kind, t, m, f)
     }
     let dg = door_unit_for(STYLE_GRID, 0u64, 0u64, 0u64)
     if dg is .Some(unit) {
         let m2 = mesh_new()
-        let t2 = door_unit_mesh(mut m2, f, 5.0, 0.12, unit)
+        let rz2 = mesh_new()
+        let t2 = door_unit_mesh(mut m2, mut rz2, f, 5.0, 0.12, unit)
         v09_unit_row(mut out, "door_commercial", unit.kind, t2, m2, f)
     }
     let dc = door_unit_for(STYLE_CIVIC, 0u64, 0u64, 0u64)
     if dc is .Some(unit) {
         let m3 = mesh_new()
-        let t3 = door_unit_mesh(mut m3, f, 5.0, 0.24, unit)
+        let rz3 = mesh_new()
+        let t3 = door_unit_mesh(mut m3, mut rz3, f, 5.0, 0.24, unit)
         v09_unit_row(mut out, "door_civic2", unit.kind, t3, m3, f)
     }
     let rs = kit_rect(KIT_SIGN_BAKERY)
     let ms = mesh_new()
-    let ts = sign_unit_mesh(mut ms, f, 5.0, 2.49, KIT_SIGN_BAKERY, 2.0, 2.0 / rs.aspect)
+    let ts = sign_unit_mesh(mut ms, f, 5.0, 2.49, KIT_SIGN_BAKERY, 2.0, 2.0 / rs.aspect, SIGN_FIT_STRETCH)
     v09_unit_row(mut out, "sign_bakery", KIT_SIGN_BAKERY, ts, ms, f)
     let rc = kit_rect(KIT_SIGN_COFFEE)
     let ms2 = mesh_new()
-    let ts2 = sign_unit_mesh(mut ms2, f, 5.0, 2.49, KIT_SIGN_COFFEE, 2.0, 2.0 / rc.aspect)
+    let ts2 = sign_unit_mesh(mut ms2, f, 5.0, 2.49, KIT_SIGN_COFFEE, 2.0, 2.0 / rc.aspect, SIGN_FIT_STRETCH)
     v09_unit_row(mut out, "sign_coffee", KIT_SIGN_COFFEE, ts2, ms2, f)
     let mc = mesh_new()
     let tc = cornice_unit(mut mc, f12, 0.06, 11.94, 10.0, 0.42, 0.18)
@@ -1910,7 +1913,7 @@ priv fn gen_v09_units() -> str {
     let tc2 = cornice_unit(mut mc2, f44, 0.06, 43.94, 10.0, 0.42, 0.18)
     v09_unit_row(mut out, "cornice_44", KIT_CORNICE_ORNAMENT, tc2, mc2, f44)
     let msh = mesh_new()
-    let tsh = shutter_unit(mut msh, f, 5.0, 0.12, 1.6, 1.95, 0.30)
+    let tsh = shutter_unit(mut msh, f, 5.0, 0.12, 1.6, 1.95, 0.20)
     v09_unit_row(mut out, "shutter", KIT_SHUTTER_LEAF, tsh, msh, f)
     let ma = mesh_new()
     let ta = awning_unit(mut ma, f, 5.0, 2.4, 2.6, 0.95, 0.42)
@@ -1933,7 +1936,7 @@ priv fn gen_v09_placements() -> str {
             awning: false, roof: ROOF_FLAT, lod: LOD_NEAR, house: false
         }
         let st = add_building_polygon_kit(mut cm, rs.view_of(), spec, KitUnits.default())
-        let (rd, rsg, rc, rsh, ra) = kit_rule_units(s, 12.0, 3u64)
+        let (rd, rsg, rc, rsh, ra) = kit_rule_units_counts(s, 12.0, 3u64)
         out.push_str("${s}\t${style_name(s)}\t${kit_style_class(s)}\t12.0\t${st.doors}\t${st.signs}\t${st.cornices}\t${st.shutters}\t${st.awnings}\t${st.tris}\t${rd}\t${rsg}\t${rc}\t${rsh}\t${ra}\n")
         s += 1u64
     }
@@ -2052,6 +2055,170 @@ priv fn gen_v09_sites() -> str needs { std.sys.Fs } {
     out.to_str() ?? ""
 }
 
+// ---------------------------------------------------------------- v0.10.0 probes (Wave 15 Phase C.1)
+
+priv fn gen_v10_units() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("case\tkind\ttris\trecess_tris\tmesh_tris\tmin_off\tmax_off\tmin_y\tmax_y\treveal\tinterior\tsign_h_stretch\tsign_h_lock\tspill_quads\n")
+    let ring = rect_ring(12.0, 10.0)
+    let f = edge_frame(ring[1], ring[2])
+    let du = door_unit_for(STYLE_BRICK, 0u64, 0u64, 0u64)
+    if du is .Some(unit) {
+        let m = mesh_new()
+        let rz = mesh_new()
+        let t = door_unit_mesh(mut m, mut rz, f, 5.0, 0.12, unit)
+        let b = v09_box(m, f)
+        out.push_str("door_residential\t${unit.kind}\t${t}\t${mesh_tris(rz)}\t${mesh_tris(m)}\t${fmt_dec(b.min_off, 3)}\t${fmt_dec(b.max_off, 3)}\t${fmt_dec(b.min_y, 3)}\t${fmt_dec(b.max_y, 3)}\t${fmt_dec(unit.reveal_m, 3)}\t${fmt_dec(unit.interior_depth_m, 3)}\t0.000\t0.000\t0\n")
+    }
+    let dg = door_unit_for(STYLE_GRID, 0u64, 0u64, 0u64)
+    if dg is .Some(unit) {
+        let m2 = mesh_new()
+        let rz2 = mesh_new()
+        let t2 = door_unit_mesh(mut m2, mut rz2, f, 5.0, 0.12, unit)
+        let b2 = v09_box(m2, f)
+        out.push_str("door_commercial\t${unit.kind}\t${t2}\t${mesh_tris(rz2)}\t${mesh_tris(m2)}\t${fmt_dec(b2.min_off, 3)}\t${fmt_dec(b2.max_off, 3)}\t${fmt_dec(b2.min_y, 3)}\t${fmt_dec(b2.max_y, 3)}\t${fmt_dec(unit.reveal_m, 3)}\t${fmt_dec(unit.interior_depth_m, 3)}\t0.000\t0.000\t0\n")
+    }
+    let dc = door_unit_for(STYLE_CIVIC, 0u64, 0u64, 0u64)
+    if dc is .Some(unit) {
+        let m3 = mesh_new()
+        let rz3 = mesh_new()
+        let t3 = door_unit_mesh(mut m3, mut rz3, f, 5.0, 0.24, unit)
+        let b3 = v09_box(m3, f)
+        out.push_str("door_civic2\t${unit.kind}\t${t3}\t${mesh_tris(rz3)}\t${mesh_tris(m3)}\t${fmt_dec(b3.min_off, 3)}\t${fmt_dec(b3.max_off, 3)}\t${fmt_dec(b3.min_y, 3)}\t${fmt_dec(b3.max_y, 3)}\t${fmt_dec(unit.reveal_m, 3)}\t${fmt_dec(unit.interior_depth_m, 3)}\t0.000\t0.000\t0\n")
+    }
+    let rb = kit_rect(KIT_SIGN_BAKERY)
+    let ms = mesh_new()
+    let hst = 1.1
+    let ts = sign_unit_mesh(mut ms, f, 5.0, 2.49, KIT_SIGN_BAKERY, 2.0, hst, SIGN_FIT_STRETCH)
+    let ms2 = mesh_new()
+    let tl = sign_unit_mesh(mut ms2, f, 5.0, 2.49, KIT_SIGN_BAKERY, 2.0, hst, SIGN_FIT_LOCK_ASPECT)
+    let msp = mesh_new()
+    let tsp = sign_spill_quads(mut msp, f, 5.0, 2.49, 2.0, 2.0 / rb.aspect)
+    out.push_str("sign_bakery\t${KIT_SIGN_BAKERY}\t${ts}\t0\t${mesh_tris(ms)}\t0.000\t0.180\t0.000\t0.000\t0.000\t0.000\t${fmt_dec(2.0 / rb.aspect, 3)}\t${fmt_dec(2.0 / rb.aspect, 3)}\t${tsp}\n")
+    out.push_str("sign_lock_delta\t${KIT_SIGN_BAKERY}\t${tl}\t0\t${mesh_tris(ms2)}\t0.000\t0.180\t0.000\t0.000\t0.000\t0.000\t${fmt_dec(hst, 3)}\t${fmt_dec(2.0 / rb.aspect, 3)}\t0\n")
+    out.to_str() ?? ""
+}
+
+priv fn gen_v10_rule() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tname\tvariant\th\tbays\tfrontage\topen_bays\tdoors\tsigns\tcornices\tshutters\tawnings\trejected\trn\trm\trb\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let k1 = kit_rule_units(s, 0u64, 12.0, 3u64, 12.0, 1u64)
+        out.push_str("${s}\t${style_name(s)}\t0\t12.0\t3\t12.0\t1\t${k1.doors}\t${k1.signs}\t${k1.cornices}\t${k1.shutters}\t${k1.awnings}\t${k1.doors_rejected}\t${k1.reject_no_wall}\t${k1.reject_margin}\t${k1.reject_bay}\n")
+        s += 1u64
+    }
+    // R-DOOR edge cases: margin reject, bay reject, no-wall reject
+    let km = kit_rule_units(STYLE_BRICK, 0u64, 12.0, 1u64, 3.0, 1u64)
+    out.push_str("margin\tbrick\t0\t12.0\t1\t3.0\t1\t${km.doors}\t${km.signs}\t${km.cornices}\t${km.shutters}\t${km.awnings}\t${km.doors_rejected}\t${km.reject_no_wall}\t${km.reject_margin}\t${km.reject_bay}\n")
+    let kb = kit_rule_units(STYLE_BRICK, 0u64, 12.0, 3u64, 12.0, 0u64)
+    out.push_str("bay\tbrick\t0\t12.0\t3\t12.0\t0\t${kb.doors}\t${kb.signs}\t${kb.cornices}\t${kb.shutters}\t${kb.awnings}\t${kb.doors_rejected}\t${kb.reject_no_wall}\t${kb.reject_margin}\t${kb.reject_bay}\n")
+    let kn = kit_rule_units(STYLE_BRICK, 0u64, 12.0, 0u64, 3.0, 0u64)
+    out.push_str("no_wall\tbrick\t0\t12.0\t0\t3.0\t0\t${kn.doors}\t${kn.signs}\t${kn.cornices}\t${kn.shutters}\t${kn.awnings}\t${kn.doors_rejected}\t${kn.reject_no_wall}\t${kn.reject_margin}\t${kn.reject_bay}\n")
+    out.to_str() ?? ""
+}
+
+priv fn gen_v10_sites() -> str needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("site\trings\tnear_rings\tdoors\trejected\trn\trm\trb\tsigns\tcornices\tshutters\tawnings\tspill_quads\tkit_tris\tbudget_tris\n")
+    let txt = try { std.sys.Fs.read_text("tests/fixtures/rings_995.txt") ? } catch { _ => "" }
+    if txt == "" { return out.to_str() ?? "" }
+    let names: [str; 4] = ["chicago_res", "chicago_ind", "golden", "loop"]
+    let si = 0u64
+    while si < 4u64 {
+        let all = Vec.with_capacity<V08SiteRing>(600u64)
+        for line in txt.lines() {
+            let t = line.split(" ")
+            if t.len() >= 8u64 && t[0] == names[si] {
+                let npts = parse_u64_g(t[6])
+                if t.len() >= 7u64 + 2u64 * npts {
+                    let ring = Vec.with_capacity<P2>(npts)
+                    let k = 0u64
+                    while k < npts {
+                        ring.push(P2.new(parse_f64_g(t[7u64 + 2u64 * k]), parse_f64_g(t[8u64 + 2u64 * k])))
+                        k += 1u64
+                    }
+                    let id = parse_u64_g(t[1])
+                    let levels = parse_f64_g(t[2])
+                    let height = parse_f64_g(t[3])
+                    let area = std.f64.abs(signed_area(ring.view_of()))
+                    let storeys_f = if levels >= 1.0 { clamp(levels, 1.0, 8.0) } else if area < 70.0 { 1.0 } else if area < 190.0 { 2.0 } else if area < 600.0 { 3.0 } else { 4.0 }
+                    let storeys = storeys_f.to_u64()
+                    let style = if storeys <= 2u64 { STYLE_BRICK } else if storeys <= 4u64 { STYLE_CIVIC } else { STYLE_GRID }
+                    let house = storeys <= 2u64
+                    let hh = if height > 0.0 { clamp(height, 3.0, 90.0) } else { clamp(storeys_f * 3.1, 3.0, 90.0) }
+                    let c = ring_centroid(ring.view_of())
+                    all.push(V08SiteRing { id: id, ring: ring, cx: c.x, cz: c.z, hh: hh, style: style, house: house })
+                }
+            }
+        }
+        let mut_cam_i = 0u64
+        let mut_cam_cnt = 0u64
+        let i0 = 0u64
+        while i0 < all.len() {
+            let mut_cnt = 0u64
+            let j0 = 0u64
+            while j0 < all.len() {
+                let dx = all[j0].cx - all[i0].cx
+                let dz = all[j0].cz - all[i0].cz
+                if dx * dx + dz * dz <= 6400.0 { mut_cnt += 1u64 }
+                j0 += 1u64
+            }
+            if mut_cnt > mut_cam_cnt || (mut_cnt == mut_cam_cnt && all[i0].id < all[mut_cam_i].id) {
+                mut_cam_cnt = mut_cnt
+                mut_cam_i = i0
+            }
+            i0 += 1u64
+        }
+        let cam_x = all[mut_cam_i].cx
+        let cam_z = all[mut_cam_i].cz
+        let mut_cm = city_mesh_new()
+        let mut_near = 0u64
+        let mut_d = 0u64
+        let mut_rj = 0u64
+        let mut_rn = 0u64
+        let mut_rm = 0u64
+        let mut_rb = 0u64
+        let mut_sg = 0u64
+        let mut_co = 0u64
+        let mut_sh = 0u64
+        let mut_aw = 0u64
+        let mut_sp = 0u64
+        let mut_tris = 0u64
+        let i1 = 0u64
+        while i1 < all.len() {
+            let dx = all[i1].cx - cam_x
+            let dz = all[i1].cz - cam_z
+            if dx * dx + dz * dz <= 6400.0 {
+                let spec = BuildingSpec {
+                    x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: all[i1].hh, yaw: 0.0,
+                    style: all[i1].style, variant: all[i1].id % VARIANTS, seed: all[i1].id, pitched: false,
+                    balconies: false, awning: false, roof: ROOF_AUTO, lod: LOD_NEAR, house: all[i1].house
+                }
+                let rs = Vec.with_capacity<Vec<P2>>(1u64)
+                rs.push(all[i1].ring.clone())
+                let st = add_building_polygon_kit(mut mut_cm, rs.view_of(), spec, KitUnits.default())
+                mut_near += 1u64
+                mut_d += st.doors
+                mut_rj += st.doors_rejected
+                mut_rn += st.reject_no_wall
+                mut_rm += st.reject_margin
+                mut_rb += st.reject_bay
+                mut_sg += st.signs
+                mut_co += st.cornices
+                mut_sh += st.shutters
+                mut_aw += st.awnings
+                mut_sp += st.spill_quads
+                mut_tris += st.tris
+            }
+            i1 += 1u64
+        }
+        out.push_str("${names[si]}\t${all.len()}\t${mut_near}\t${mut_d}\t${mut_rj}\t${mut_rn}\t${mut_rm}\t${mut_rb}\t${mut_sg}\t${mut_co}\t${mut_sh}\t${mut_aw}\t${mut_sp}\t${mut_tris}\t${KIT_SITE_BUDGET_TRIS}\n")
+        si += 1u64
+    }
+    out.to_str() ?? ""
+}
+
 priv fn write_v08_pngs(sub: Substrate) -> (bool, str) needs { std.sys.Fs } {
     let mut_ok = true
     let out = std.bytes.Bytes.new()
@@ -2116,6 +2283,10 @@ priv fn write_all() -> bool needs { std.sys.Fs } {
     if !save_text("tests/fixtures/v09_placements.tsv", gen_v09_placements()) { mut_ok = false }
     if !save_text("tests/fixtures/v09_masks.tsv", gen_v09_masks()) { mut_ok = false }
     if !save_text("tests/fixtures/v09_sites.tsv", gen_v09_sites()) { mut_ok = false }
+    // v0.10.0 (Wave 15 Phase C.1): native kit/sign atlases, recess, R-DOOR
+    if !save_text("tests/fixtures/v10_units.tsv", gen_v10_units()) { mut_ok = false }
+    if !save_text("tests/fixtures/v10_rule.tsv", gen_v10_rule()) { mut_ok = false }
+    if !save_text("tests/fixtures/v10_sites.tsv", gen_v10_sites()) { mut_ok = false }
     mut_ok
 }
 

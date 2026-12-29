@@ -1,56 +1,89 @@
-/// Wave 14 facade element kit (v0.9.0): the 0Q Qwen-generated kit atlas and
-/// its pure lookup/placement rules.
+/// Wave 15 facade element kit (v0.10.0): the 0Q kit atlas at native isolated
+/// resolution plus the dedicated sign atlas.
 ///
-/// Four maps share one 9-cell MaxRects layout (6 px gutter):
-/// - `ATLAS_KIT_ALBEDO` 1024² RGBA sRGB (4.00 MiB raw) — 9 cells, alpha only
-///   carries the awning scallop cutout;
-/// - `ATLAS_KIT_NORMAL` 1024² RGB linear (3.00 MiB) — same rects as albedo;
-/// - `ATLAS_KIT_ORM` 512² RGB linear (0.75 MiB) — half-res ORM (R AO,
-///   G roughness, B metal 0; glazed door pane 0.12);
-/// - `ATLAS_KIT_EMISSIVE` 512² RGB sRGB (0.75 MiB) — warm lightbox mask on
-///   the three sign cells only.
+/// The kit atlas holds the six non-sign elements at 2048² albedo + 2048²
+/// normal + 1024² ORM + 1024² emissive (doors, cornice, shutter, awning;
+/// signs left the kit atlas in v0.10.0, so the kit emissive map is blank and
+/// kept only for the fixed atlas contract):
+/// - `ATLAS_KIT_ALBEDO` 2048² RGBA sRGB;
+/// - `ATLAS_KIT_NORMAL` 2048² RGB linear;
+/// - `ATLAS_KIT_ORM` 1024² RGB linear (half-res placement, same UV rect);
+/// - `ATLAS_KIT_EMISSIVE` 1024² RGB sRGB (blank).
 ///
-/// Total raw **8.5 MiB** (8,912,896 B); decoded RGBA8 upload 10.0 MiB
-/// (10,485,760 B base, 13.3 MiB with mips). The atlas PNGs + JSON live in
-/// `tests/fixtures/kit/` with `SOURCES.md` provenance (courtesy record only:
-/// personal Blood-language testbed, Wave 14 Decision 8 — no commercial or
-/// licence gate; the model does not return seeds, raw image sha256 pinned).
+/// The sign atlas holds the three fascia boards at native resolution:
+/// - `ATLAS_SIGN_ALBEDO` 2048x1024 RGBA sRGB;
+/// - `ATLAS_SIGN_EMISSIVE` 2048x1024 RGB sRGB (board-face gradient with edge
+///   falloff, letters brighter than the face, frame mid);
+/// - `ATLAS_SIGN_NORMAL` 1024x512 RGB linear (half-res, same UV rect).
 ///
-/// Cells (kinds 0..8): door_panel6, door_glazed, door_double, sign_bakery,
-/// sign_coffee, sign_books, cornice_ornament, shutter_leaf, awning_fabric.
-/// Roles (0..4): door, sign, cornice_band, shutter, awning.
+/// Cell crops are the native isolated (chroma-keyed, rectified,
+/// detail-transferred) element images; the six kit cells are packed at a
+/// uniform 0.91 fit scale (the largest scale that fits 2048², no upscale and
+/// no regeneration), the three sign cells at 1.0. Every cell keeps its content
+/// w/h (`aspect` = w/h), ORM/emissive/normal copies sit at exactly half
+/// coordinates, so one normalised UV rect addresses every map of an atlas.
+///
+/// The atlas PNGs, `cells.tsv`, `atlas_manifest.tsv`, `kit_atlas.json` and
+/// `SOURCES.md` live in `tests/fixtures/kit/`; the nine raw 0Q generations +
+/// `gen_records.json` are committed under `tests/fixtures/kit/raw/` (the repo
+/// is the owner; provenance remains a courtesy record per Wave 14 D8).
 namespace facade
 
 // ---------------------------------------------------------------- atlas ids
 
-/// Kit atlas map ids (index into `kit_atlas_info` dimensions / sha helpers).
+/// Kit atlas map ids (`kit_atlas_dims` / `kit_atlas_file` / sha helpers).
 pub const ATLAS_KIT_ALBEDO: u64 = 0
 pub const ATLAS_KIT_NORMAL: u64 = 1
 pub const ATLAS_KIT_ORM: u64 = 2
 pub const ATLAS_KIT_EMISSIVE: u64 = 3
 pub const ATLAS_KIT_COUNT: u64 = 4
+/// Dedicated sign atlas ids (v0.10.0).
+pub const ATLAS_SIGN_ALBEDO: u64 = 4
+pub const ATLAS_SIGN_NORMAL: u64 = 5
+pub const ATLAS_SIGN_EMISSIVE: u64 = 6
+pub const ATLAS_SIGN_COUNT: u64 = 3
+pub const ATLAS_COUNT: u64 = 7
 
-pub const KIT_ALBEDO_W: u64 = 1024
-pub const KIT_ALBEDO_H: u64 = 1024
-pub const KIT_NORMAL_W: u64 = 1024
-pub const KIT_NORMAL_H: u64 = 1024
-pub const KIT_ORM_W: u64 = 512
-pub const KIT_ORM_H: u64 = 512
-pub const KIT_EMISSIVE_W: u64 = 512
-pub const KIT_EMISSIVE_H: u64 = 512
+pub const KIT_ALBEDO_W: u64 = 2048
+pub const KIT_ALBEDO_H: u64 = 2048
+pub const KIT_NORMAL_W: u64 = 2048
+pub const KIT_NORMAL_H: u64 = 2048
+pub const KIT_ORM_W: u64 = 1024
+pub const KIT_ORM_H: u64 = 1024
+pub const KIT_EMISSIVE_W: u64 = 1024
+pub const KIT_EMISSIVE_H: u64 = 1024
 
-/// Raw authored byte count of the four atlas maps (albedo RGBA + normal RGB
-/// + ORM RGB + emissive RGB = 8,912,896 B = 8.5 MiB).
+/// Dedicated sign atlas dimensions (v0.10.0).
+pub const SIGN_ATLAS_W: u64 = 2048
+pub const SIGN_ATLAS_H: u64 = 1024
+pub const SIGN_ATLAS_NORMAL_W: u64 = 1024
+pub const SIGN_ATLAS_NORMAL_H: u64 = 512
+
+/// Raw authored byte count of the four kit atlas maps (albedo RGBA + normal
+/// RGB + ORM RGB + emissive RGB = 35,651,584 B).
 pub const KIT_ATLAS_RAW_BYTES: u64 = (KIT_ALBEDO_W * KIT_ALBEDO_H * 4u64)
     + (KIT_NORMAL_W * KIT_NORMAL_H * 3u64)
     + (KIT_ORM_W * KIT_ORM_H * 3u64)
     + (KIT_EMISSIVE_W * KIT_EMISSIVE_H * 3u64)
-/// Decoded RGBA8 upload bytes of the four atlas maps at base level
-/// (4 + 4 + 1 + 1 MiB = 10,485,760 B; mips ×4/3 → 13.3 MiB).
+/// Decoded RGBA8 upload bytes of the four kit maps at base level
+/// (16 + 16 + 4 + 4 MiB = 41,943,040 B; mips x4/3 -> 53.4 MiB).
 pub const KIT_ATLAS_DECODED_BYTES: u64 = (KIT_ALBEDO_W * KIT_ALBEDO_H * 4u64)
     + (KIT_NORMAL_W * KIT_NORMAL_H * 4u64)
     + (KIT_ORM_W * KIT_ORM_H * 4u64)
     + (KIT_EMISSIVE_W * KIT_EMISSIVE_H * 4u64)
+/// Raw authored bytes of the three sign atlas maps (albedo RGBA + normal RGB
+/// + emissive RGB = 16,252,928 B).
+pub const SIGN_ATLAS_RAW_BYTES: u64 = (SIGN_ATLAS_W * SIGN_ATLAS_H * 4u64)
+    + (SIGN_ATLAS_NORMAL_W * SIGN_ATLAS_NORMAL_H * 3u64)
+    + (SIGN_ATLAS_W * SIGN_ATLAS_H * 3u64)
+/// Decoded RGBA8 upload bytes of the three sign maps (8 + 2 + 8 MiB =
+/// 18,874,368 B; mips x4/3 -> 24.0 MiB).
+pub const SIGN_ATLAS_DECODED_BYTES: u64 = (SIGN_ATLAS_W * SIGN_ATLAS_H * 4u64)
+    + (SIGN_ATLAS_NORMAL_W * SIGN_ATLAS_NORMAL_H * 4u64)
+    + (SIGN_ATLAS_W * SIGN_ATLAS_H * 4u64)
+
+/// Number of sign cells (all three live in the dedicated sign atlas).
+pub const KIT_SIGN_COUNT: u64 = 3
 
 // ---------------------------------------------------------------- cell kinds
 
@@ -74,12 +107,15 @@ pub const KIT_ROLE_SHUTTER: u64 = 3
 pub const KIT_ROLE_AWNING: u64 = 4
 pub const KIT_ROLE_COUNT: u64 = 5
 
-/// One kit atlas cell: UV rect (v grows downward, top-left origin), pixel
-/// rect in the 1024² albedo/normal maps, aspect `w/h` of the packed cell.
+/// One kit / sign atlas cell: atlas id (UV space), UV rect (v grows downward,
+/// top-left origin), pixel rect, and the immutable content aspect `w/h`.
 @derive(Copy, Eq)
 pub struct KitRect {
     pub kind: u64
     pub role: u64
+    /// `ATLAS_KIT_ALBEDO` (kit atlas UV space) or `ATLAS_SIGN_ALBEDO` (sign
+    /// atlas UV space).
+    pub atlas: u64
     pub u0: f64
     pub v0: f64
     pub u1: f64
@@ -106,9 +142,19 @@ pub struct KitAtlasInfo {
     pub roles: u64
     pub raw_bytes: u64
     pub decoded_bytes: u64
+    pub sign_albedo_w: u64
+    pub sign_albedo_h: u64
+    pub sign_normal_w: u64
+    pub sign_normal_h: u64
+    pub sign_emissive_w: u64
+    pub sign_emissive_h: u64
+    pub sign_raw_bytes: u64
+    pub sign_decoded_bytes: u64
+    pub total_raw_bytes: u64
+    pub total_decoded_bytes: u64
 }
 
-/// Atlas dimensions, cell count and memory totals (4 maps, 9 cells).
+/// Atlas dimensions, cell/role counts and memory totals (kit + sign atlases).
 pub fn kit_atlas_info() -> KitAtlasInfo {
     KitAtlasInfo {
         albedo_w: KIT_ALBEDO_W
@@ -123,37 +169,56 @@ pub fn kit_atlas_info() -> KitAtlasInfo {
         roles: KIT_ROLE_COUNT
         raw_bytes: KIT_ATLAS_RAW_BYTES
         decoded_bytes: KIT_ATLAS_DECODED_BYTES
+        sign_albedo_w: SIGN_ATLAS_W
+        sign_albedo_h: SIGN_ATLAS_H
+        sign_normal_w: SIGN_ATLAS_NORMAL_W
+        sign_normal_h: SIGN_ATLAS_NORMAL_H
+        sign_emissive_w: SIGN_ATLAS_W
+        sign_emissive_h: SIGN_ATLAS_H
+        sign_raw_bytes: SIGN_ATLAS_RAW_BYTES
+        sign_decoded_bytes: SIGN_ATLAS_DECODED_BYTES
+        total_raw_bytes: KIT_ATLAS_RAW_BYTES + SIGN_ATLAS_RAW_BYTES
+        total_decoded_bytes: KIT_ATLAS_DECODED_BYTES + SIGN_ATLAS_DECODED_BYTES
     }
 }
 
-/// Dimensions `(w, h)` of one atlas map (`ATLAS_KIT_*`).
+/// Dimensions `(w, h)` of one atlas map (`ATLAS_*`).
 pub fn kit_atlas_dims(source: u64) -> (u64, u64) {
     if source == ATLAS_KIT_ALBEDO { (KIT_ALBEDO_W, KIT_ALBEDO_H) }
     else if source == ATLAS_KIT_NORMAL { (KIT_NORMAL_W, KIT_NORMAL_H) }
     else if source == ATLAS_KIT_ORM { (KIT_ORM_W, KIT_ORM_H) }
     else if source == ATLAS_KIT_EMISSIVE { (KIT_EMISSIVE_W, KIT_EMISSIVE_H) }
+    else if source == ATLAS_SIGN_ALBEDO { (SIGN_ATLAS_W, SIGN_ATLAS_H) }
+    else if source == ATLAS_SIGN_NORMAL { (SIGN_ATLAS_NORMAL_W, SIGN_ATLAS_NORMAL_H) }
+    else if source == ATLAS_SIGN_EMISSIVE { (SIGN_ATLAS_W, SIGN_ATLAS_H) }
     else { (0u64, 0u64) }
 }
 
-/// Fixture file name of one atlas map (`kit_albedo.png`, ...).
+/// Fixture file name of one atlas map.
 pub fn kit_atlas_file(source: u64) -> str {
     if source == ATLAS_KIT_ALBEDO { "kit_albedo.png" }
     else if source == ATLAS_KIT_NORMAL { "kit_normal.png" }
     else if source == ATLAS_KIT_ORM { "kit_orm.png" }
     else if source == ATLAS_KIT_EMISSIVE { "kit_emissive.png" }
+    else if source == ATLAS_SIGN_ALBEDO { "sign_albedo.png" }
+    else if source == ATLAS_SIGN_NORMAL { "sign_normal.png" }
+    else if source == ATLAS_SIGN_EMISSIVE { "sign_emissive.png" }
     else { "" }
 }
 
-/// SHA-256 of the committed atlas PNG bytes (pins the 0Q bake).
+/// SHA-256 of the committed atlas PNG bytes (pins the v0.10.0 bake).
 pub fn kit_atlas_sha256(source: u64) -> str {
-    if source == ATLAS_KIT_ALBEDO { "c5843fa9e289df6850ff08b997d15e23ebc0b22dceb2a874ebfdf61c892a9903" }
-    else if source == ATLAS_KIT_NORMAL { "ed21ae49d7a427cee2a56dd0cf64f0ed9cf1f1e30f52a77f7cc8be591a8c64dd" }
-    else if source == ATLAS_KIT_ORM { "80c8b131fc2ba800f2f0812e1faa763f3504bc714e1546592e207c6b056ed576" }
-    else if source == ATLAS_KIT_EMISSIVE { "f66bd44bdf877178e28f1052d1a3c962459ef82a03701f34916a53661f7e779a" }
+    if source == ATLAS_KIT_ALBEDO { "27eeae758f518e1dc836ea70a32b7d8367f98eb732a14c0c32c1401fcd64694c" }
+    else if source == ATLAS_KIT_NORMAL { "3b1377de07c23c46bfe1ddcfbe90c5cc7d57118a5b3ea4b1454974ff5fbe239a" }
+    else if source == ATLAS_KIT_ORM { "831dbf3a6f6181d72e26775a0693ae465203bbf200bab9c37588d5658b035feb" }
+    else if source == ATLAS_KIT_EMISSIVE { "d69112264db6c2c1b6f6bc930b7d7cf38c27a4fead1b5000259265c5405c66ef" }
+    else if source == ATLAS_SIGN_ALBEDO { "62c242159c0d99f92bafb39e0135509e92d03077aa737a05d2344b115e4af844" }
+    else if source == ATLAS_SIGN_NORMAL { "986d7e4bbd9b0f6737a5cf0c4f30355f7f236edca19cabe24fbf773fd9e1c30f" }
+    else if source == ATLAS_SIGN_EMISSIVE { "a96e460fed013c40c83553249b90d4871118ba5fe3d6bca4ca58e1a2f29e17f7" }
     else { "" }
 }
 
-/// Canonical cell name (`door_panel6`, ...); out-of-range clamps to kind 0.
+/// Canonical cell name; out-of-range clamps to kind 0.
 pub fn kit_kind_name(kind: u64) -> str {
     if kind == KIT_DOOR_GLAZED { "door_glazed" }
     else if kind == KIT_DOOR_DOUBLE { "door_double" }
@@ -166,8 +231,7 @@ pub fn kit_kind_name(kind: u64) -> str {
     else { "door_panel6" }
 }
 
-/// Canonical role name (`door`, `sign`, `cornice_band`, `shutter`,
-/// `awning`); out-of-range clamps to `door`.
+/// Canonical role name; out-of-range clamps to `door`.
 pub fn kit_role_name(role: u64) -> str {
     if role == KIT_ROLE_SIGN { "sign" }
     else if role == KIT_ROLE_CORNICE_BAND { "cornice_band" }
@@ -185,8 +249,8 @@ pub fn kit_kind_role(kind: u64) -> u64 {
     else { KIT_ROLE_AWNING }
 }
 
-/// Raw source-image SHA-256 of a cell (provenance courtesy record; the
-/// generated raw PNG is not committed, only the atlas + this digest).
+/// Raw source-image SHA-256 of a cell (provenance courtesy record; the raws
+/// are committed under `tests/fixtures/kit/raw/`).
 pub fn kit_source_sha256(kind: u64) -> str {
     if kind == KIT_DOOR_GLAZED { "aefa08bf6e3e41a577e170bbf7194b87b1991d7a405d9b3014417a6aa1d0285c" }
     else if kind == KIT_DOOR_DOUBLE { "35cce5dcdd15cd13929a990c42353d8c6626c4577ddcfb0daec3af65aa23a5f3" }
@@ -199,28 +263,36 @@ pub fn kit_source_sha256(kind: u64) -> str {
     else { "9ef66b6b2a52aa442c54adb4091b6086bc41d8cbc378a0394efdd125bf96d66d" }
 }
 
-/// UV/pixel rect of one kit cell (kind 0..8; out-of-range clamps to kind 0).
-/// Values mirror `tests/fixtures/kit/kit_atlas.json` (0Q atlas bake).
+/// UV/pixel rect of one cell (kind 0..8; out-of-range clamps to kind 0).
+/// Values mirror `tests/fixtures/kit/cells.tsv`; signs carry
+/// `atlas = ATLAS_SIGN_ALBEDO` (sign atlas UV space) and their UV denominator
+/// is 2048x1024.
 pub fn kit_rect(kind: u64) -> KitRect {
     if kind == KIT_DOOR_GLAZED {
-        KitRect { kind: KIT_DOOR_GLAZED, role: KIT_ROLE_DOOR, u0: 0.73535, v0: 0.0, u1: 0.93359, v1: 0.36914, x: 753, y: 0, w: 203, h: 378, aspect: 0.537 }
+        KitRect { kind: KIT_DOOR_GLAZED, role: KIT_ROLE_DOOR, atlas: ATLAS_KIT_ALBEDO, u0: 0.0, v0: 0.0, u1: 0.23779, v1: 0.44189, x: 0, y: 0, w: 487, h: 905, aspect: 487.0 / 905.0 }
     } else if kind == KIT_DOOR_DOUBLE {
-        KitRect { kind: KIT_DOOR_DOUBLE, role: KIT_ROLE_DOOR, u0: 0.0, v0: 0.0, u1: 0.30469, v1: 0.3457, x: 0, y: 0, w: 312, h: 354, aspect: 0.881 }
+        KitRect { kind: KIT_DOOR_DOUBLE, role: KIT_ROLE_DOOR, atlas: ATLAS_KIT_ALBEDO, u0: 0.46777, v0: 0.0, u1: 0.83301, v1: 0.41406, x: 958, y: 0, w: 748, h: 848, aspect: 748.0 / 848.0 }
     } else if kind == KIT_SIGN_BAKERY {
-        KitRect { kind: KIT_SIGN_BAKERY, role: KIT_ROLE_SIGN, u0: 0.31055, v0: 0.23926, u1: 0.71973, v1: 0.44141, x: 318, y: 245, w: 419, h: 207, aspect: 2.024 }
+        KitRect { kind: KIT_SIGN_BAKERY, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.46777, v0: 0.0, u1: 0.92285, v1: 0.44824, x: 958, y: 0, w: 932, h: 459, aspect: 932.0 / 459.0 }
     } else if kind == KIT_SIGN_COFFEE {
-        KitRect { kind: KIT_SIGN_COFFEE, role: KIT_ROLE_SIGN, u0: 0.27734, v0: 0.44727, u1: 0.68066, v1: 0.5957, x: 284, y: 458, w: 413, h: 152, aspect: 2.717 }
+        KitRect { kind: KIT_SIGN_COFFEE, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.46777, v0: 0.45215, u1: 0.91553, v1: 0.78125, x: 958, y: 463, w: 917, h: 337, aspect: 917.0 / 337.0 }
     } else if kind == KIT_SIGN_BOOKS {
-        KitRect { kind: KIT_SIGN_BOOKS, role: KIT_ROLE_SIGN, u0: 0.31055, v0: 0.0, u1: 0.72949, v1: 0.2334, x: 318, y: 0, w: 429, h: 239, aspect: 1.795 }
+        KitRect { kind: KIT_SIGN_BOOKS, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.0, v0: 0.0, u1: 0.46582, v1: 0.51855, x: 0, y: 0, w: 954, h: 531, aspect: 954.0 / 531.0 }
     } else if kind == KIT_CORNICE_ORNAMENT {
-        KitRect { kind: KIT_CORNICE_ORNAMENT, role: KIT_ROLE_CORNICE_BAND, u0: 0.19434, v0: 0.61328, u1: 0.61426, v1: 0.76562, x: 199, y: 628, w: 430, h: 156, aspect: 2.756 }
+        KitRect { kind: KIT_CORNICE_ORNAMENT, role: KIT_ROLE_CORNICE_BAND, atlas: ATLAS_KIT_ALBEDO, u0: 0.41406, v0: 0.83105, u1: 0.86865, v1: 0.99658, x: 848, y: 1702, w: 931, h: 339, aspect: 931.0 / 339.0 }
     } else if kind == KIT_SHUTTER_LEAF {
-        KitRect { kind: KIT_SHUTTER_LEAF, role: KIT_ROLE_SHUTTER, u0: 0.72559, v0: 0.375, u1: 0.97656, v1: 0.62891, x: 743, y: 384, w: 257, h: 260, aspect: 0.988 }
+        KitRect { kind: KIT_SHUTTER_LEAF, role: KIT_ROLE_SHUTTER, atlas: ATLAS_KIT_ALBEDO, u0: 0.46777, v0: 0.41602, u1: 0.875, v1: 0.8291, x: 958, y: 852, w: 834, h: 846, aspect: 834.0 / 846.0 }
     } else if kind == KIT_AWNING_FABRIC {
-        KitRect { kind: KIT_AWNING_FABRIC, role: KIT_ROLE_AWNING, u0: 0.0, v0: 0.35156, u1: 0.27148, v1: 0.60742, x: 0, y: 360, w: 278, h: 262, aspect: 1.061 }
+        KitRect { kind: KIT_AWNING_FABRIC, role: KIT_ROLE_AWNING, atlas: ATLAS_KIT_ALBEDO, u0: 0.0, v0: 0.44385, u1: 0.41211, v1: 0.83154, x: 0, y: 909, w: 844, h: 794, aspect: 844.0 / 794.0 }
     } else {
-        KitRect { kind: KIT_DOOR_PANEL6, role: KIT_ROLE_DOOR, u0: 0.0, v0: 0.61328, u1: 0.18848, v1: 0.97461, x: 0, y: 628, w: 193, h: 370, aspect: 0.522 }
+        KitRect { kind: KIT_DOOR_PANEL6, role: KIT_ROLE_DOOR, atlas: ATLAS_KIT_ALBEDO, u0: 0.23975, v0: 0.0, u1: 0.46582, v1: 0.43311, x: 491, y: 0, w: 463, h: 887, aspect: 463.0 / 887.0 }
     }
+}
+
+/// Atlas id a cell's UV rect lives in (`ATLAS_KIT_ALBEDO` or
+/// `ATLAS_SIGN_ALBEDO`).
+pub fn kit_rect_atlas(kind: u64) -> u64 {
+    kit_rect(kind).atlas
 }
 
 // ---------------------------------------------------------------- placement rule
@@ -230,7 +302,7 @@ pub fn kit_rect(kind: u64) -> KitRect {
 /// double, civic -> double, grid/warehouse -> glazed); `seed` rotates through
 /// the role's cells (3 doors, 3 signs); cornice_band / shutter / awning are
 /// single-cell roles. `STYLE_GLASS` (curtain wall) and unknown roles return
-/// `.None` (see KI-51/KI-52).
+/// `.None`.
 pub fn element_for(style: u64, role: u64, seed: u64) -> Option<KitRect> {
     let s = style % STYLE_COUNT
     if s == STYLE_GLASS { return .None }
@@ -254,7 +326,7 @@ pub fn element_for(style: u64, role: u64, seed: u64) -> Option<KitRect> {
     .None
 }
 
-/// Like `element_for` returning the cell kind id (None for glass/unknown).
+/// Like `element_for` returning the cell kind id.
 pub fn element_kind_for(style: u64, role: u64, seed: u64) -> Option<u64> {
     let r = element_for(style, role, seed)
     if r is .Some(c) { .Some(c.kind) } else { .None }
@@ -270,7 +342,7 @@ pub const KIT_CLASS_COMMERCIAL: u64 = 1
 pub const KIT_CLASS_NONE: u64 = 2
 
 /// Residential -> door + shutter; commercial -> door + sign + awning; glass ->
-/// none. (F1/F2 wave 14 model-fit rule table.)
+/// none.
 pub fn kit_style_class(style: u64) -> u64 {
     let s = style % STYLE_COUNT
     if s == STYLE_GLASS { KIT_CLASS_NONE }

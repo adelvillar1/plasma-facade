@@ -15,14 +15,16 @@ saw-tooth, mansard roofs with closed overhangs), day-interior layering and
 LOD bands (near / mid / far) — without any model files or textures shipped
 with the app.
 
-Status: **v0.9.0** (Blood 0.0.19; Wave 14 Phase 2 — 0Q kit atlas fixtures +
-`element_for` style/seed rule, recessed kit unit meshes (`door_unit_mesh`,
-`sign_unit_mesh`, `cornice_unit`, `shutter_unit`, `awning_unit`) with typology
-placement (`add_building_polygon_kit`, `kit_rule_units`, ≤ +8k tris/site near
-band), mask split contract (`orm_pane` = ORM alpha pane mask for `pane_sheen`,
-`orm_open` = ORM alpha outer opening mask via `orm_open_png` /
-`orm_open_sub_png` for `alpha_test` / shadow caster), 995/995 roofline checker
-kept; 115 tests). Pure library:
+Status: **v0.10.0** (Blood 0.0.19; Wave 15 Phase C.1 — native kit atlas
+(2048² albedo + 2048² normal + 1024² ORM + 1024² emissive) and a dedicated
+2048×1024 sign atlas (albedo + board-gradient emissive + 1024×512 normal,
+`KIT_SIGN_COUNT 3`), recessed door openings (`DoorUnit` reveal 0.20 m,
+interior 0.40 m, jambs/lintel/threshold, dark interior recess plane,
+`cast_shadow = true`), the R-DOOR frontage invariant in `kit_rule_units` /
+`add_building_polygon_kit` with `KitStats.doors_rejected` reasons, sign spill
+decal quads (`KitUnits.spill_on`, default false), aspect-locked cornice /
+shutter / awning / sign (`SignFit.LockAspect`), 995/995 roofline kept; 123
+tests). Pure library:
 no services (`grep -n "needs\s*{" src/` is empty), deterministic, no
 rendering/GPU types, no sky or app vocabulary. Depends on `geom` (`Vec3`) and
 `png` (`png.encode` / `png.Image` for PNG helpers and fixtures). gpu3d v0.13
@@ -968,6 +970,78 @@ Consumer recipe: upload `orm` (pane mask) where gpu3d `pane_sheen` /
 `alpha_from_orm` reads the pane mask, and upload `orm_open` for the
 shadow-casting near-band wall draw; see KI-57 and `v09_masks.tsv`.
 
+### v0.10.0 native kit + sign atlases, recessed doors, R-DOOR, spill decals (Wave 15 Phase C.1)
+
+**Atlases (`kits.blood`).** The nine raw 0Q generations + `gen_records.json`
+are committed under `tests/fixtures/kit/raw/` (sha256-verified 9/9 by
+`scripts/gen_kit_atlas.py`). The kit atlas keeps the six non-sign elements at
+2048² albedo + 2048² normal + 1024² ORM + 1024² emissive; signs moved out:
+
+```
+KIT_ALBEDO_W/H 2048  KIT_NORMAL_W/H 2048  KIT_ORM_W/H 1024  KIT_EMISSIVE_W/H 1024
+SIGN_ATLAS_W 2048  SIGN_ATLAS_H 1024  SIGN_ATLAS_NORMAL_W 1024  SIGN_ATLAS_NORMAL_H 512
+KIT_SIGN_COUNT 3  ATLAS_SIGN_ALBEDO 4  ATLAS_SIGN_NORMAL 5  ATLAS_SIGN_EMISSIVE 6
+KIT_ATLAS_RAW_BYTES 35,651,584  KIT_ATLAS_DECODED_BYTES 41,943,040
+SIGN_ATLAS_RAW_BYTES 16,252,928  SIGN_ATLAS_DECODED_BYTES 18,874,368
+```
+
+Six kit cells (door_panel6, door_glazed, door_double, cornice_ornament,
+shutter_leaf, awning_fabric) and three sign cells (bakery, coffee, books) are
+packed from the native isolated (chroma-keyed, rectified, detail-transferred)
+images — the kit cells at a uniform 0.91 fit scale (largest that fits 2048²,
+no upscale / no regeneration), signs at 1.0. `KitRect` gains `atlas`
+(`ATLAS_KIT_ALBEDO` or `ATLAS_SIGN_ALBEDO`) and keeps exact content
+`aspect = w/h`; ORM/emissive/normal copies are placed at half coordinates, so
+one normalised UV rect addresses every map. `kit_rect` is aspect-locked
+(R-SIGN); the kit emissive map is blank (signs left it in v0.10.0).
+
+**Sign atlas + emissive.** `sign_albedo.png` 2048×1024 RGBA,
+`sign_emissive.png` 2048×1024 RGB, `sign_normal.png` 1024×512 RGB. The
+emissive is a **board-face gradient with edge falloff** derived from the
+albedo board region: face p99 150–152 DN (target ≤ 215 at app gain), letters
+mean 188–190 DN (brighter than the face), frame mid 63 DN, max channel 228.
+`SignFit.{Stretch, LockAspect}` (`SIGN_FIT_STRETCH` 0 legacy default,
+`SIGN_FIT_LOCK_ASPECT` 1); `sign_unit_mesh(..., fit)` keeps the caller height
+for Stretch and forces `h = w / cell aspect` for LockAspect. `sign_unit_for`
+returns a `SignUnit { kind, w, h, spill_quads }`.
+
+**Recessed door opening (`units.blood`).** `DoorUnit` gains `reveal_m 0.20`,
+`interior_depth_m 0.40`, `cast_shadow true`. `door_unit_mesh(mut m, mut
+recess, f, s, y0, unit)` builds four frame boxes (two jambs, lintel,
+threshold; 0.08/0.06 m, 12 tris each) projecting the 0.20 m reveal from the
+leaf plane, a leaf inside the reveal (full cell UV, 0.02 m shadow gap, 0.02 m
+plane) and a dark tint-only interior recess plane into `CityMesh.kit_recess`
+(UV 0; draw with `recess_tint()` linear RGB). Triangle counts:
+`door_unit_tris` 60 (residential, 1 step), 66 (commercial, transom + 1 step),
+74 (civic, transom + 2 steps) — +28 over v0.9 and well inside +160/door.
+`KitStats.tris` includes the recess plane; kit door/recess draw with
+`cast_shadow = true`.
+
+**R-DOOR frontage invariant.** A kit door is emitted only when its rect is
+fully inside one planar frontage wall quad with `KIT_DOOR_MARGIN_M = 0.60` to
+both wall ends **and** inside one fully open ground-floor bay
+(`kit_bay_open`, the painted door bay). `kit_door_check(frontage_m, s_center,
+w, open_bay) -> KIT_REJECT_NONE | NO_WALL | MARGIN | BAY`;
+`kit_rule_units(style, variant, height_m, bays, frontage_m, open_bays) ->
+KitRule` applies it; `add_building_polygon_kit` reports
+`KitStats.doors_rejected` split into `reject_no_wall` / `reject_margin` /
+`reject_bay` and leaves the painted door on rejected faces.
+`kit_rule_units_counts(style, height_m, bays)` keeps the legacy v0.9 count
+table.
+
+**Sign spill decals.** `sign_spill_quads` emits four quads (wall above the
+board, awning underside, two posts) with UVs inside the storefront spill
+pool (`SPILL_POOL_U0/V0/U1/V1` = 0.02/0.02/0.98/0.22 of the storefront lights
+tile). `KitUnits.spill_on` defaults **false** (no geometry, byte identity);
+when true `add_building_polygon_kit` writes into `CityMesh.kit_spill` and
+`KitStats.spill_quads` counts 4 per sign (8 tris).
+
+**Cornice / shutter / awning aspect lock.** `cornice_unit` tiles by the cell
+aspect, `shutter_unit` locks the leaf height to `w / aspect`,
+`awning_unit` locks its u span to `w / (sheet_len * aspect)`; door/shutter
+reveal is checked against `UNIT_REVEAL_MIN_M` 0.15 / `UNIT_REVEAL_MAX_M` 0.25.
+No new art.
+
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
 Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
@@ -1320,16 +1394,18 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   the painted glazing gradient is ×0.56 darker; consumers that baked glass
   wall tile bytes must re-run their bake (`wall_glass.png` / all glass
   variants) and refresh any pinned material tables.
-- v0.9.0 kit atlas (0Q, `tests/fixtures/kit/`): 1024² albedo + 1024² normal +
-  512² ORM + 512² emissive = **8.5 MiB raw / 10.0 MiB decoded RGBA8 base /
-  13.3 MiB with mips**; the mask split adds ~1 MiB per 512² style set for
-  `orm_open` when both ORM uploads are bound (KI-57). Provenance is a
-  **courtesy record only** (personal Blood-language testbed, Wave 14 D8;
-  KI-51) — `tests/fixtures/kit/SOURCES.md` carries 9 element rows plus the
-  four atlas PNG sha256s. Kit units are near-band (`LOD_NEAR`) geometry only,
-  `LOD_MID`/`LOD_FAR` and `STYLE_GLASS` add nothing; every kit draw sets
-  `cast_shadow = false`; the near-band kit budget is ≤ **8,000 tris/site**
-  (`v09_sites.tsv`: 4,418 / 458 / 2,930 / 1,718).
+- v0.10.0 kit + sign atlases (0Q raws committed, `tests/fixtures/kit/`):
+  kit **35.65 MB raw / 41.94 MB decoded RGBA8 base** (53.4 MiB with mips) +
+  sign **16.25 MB raw / 18.87 MB base** (24.0 MiB with mips) — 60.8 MB base /
+  ~77 MiB with mips total. Provenance is a **courtesy record only** (personal
+  Blood-language testbed, Wave 14 D8; KI-51) —
+  `tests/fixtures/kit/SOURCES.md` carries the 9 raw sha256s, the 7 atlas PNG
+  sha256s and the raw fixture record. Kit units are near-band (`LOD_NEAR`)
+  geometry only; `LOD_MID`/`LOD_FAR` and `STYLE_GLASS` add nothing. Kit doors
+  and recess planes draw with `cast_shadow = true` (v0.10 DoorUnit contract,
+  KI-58); the near-band kit budget is ≤ **8,000 tris/site**
+  (`v10_sites.tsv`: 5,986 / 598 / 4,078 / 2,222, 0 R-DOOR rejections on the
+  near clusters; `v09_sites.tsv` carries the same counts).
 - v0.9.0 kit geometry sits **in front of** the painted wall: the wall albedo
   alpha has no door-opening cutout, so the casing/head box stands `0.02 + 0.30
   m` proud of the wall plane and the 0.30 m reveal is measured from that front
@@ -1433,8 +1509,8 @@ let split = facade.wall_mask_split(facade.orm_texture(s, v), s, v)   // orm_pane
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-115 tests: 109 pre-v0.9.0 (103 in `tests/facade_tests.blood` + 6 v0.8.0
-tests in `tests/facade_v08_tests.blood`) + 6 new v0.9.0 tests in
+123 tests: 109 pre-v0.9.0 (103 in `tests/facade_tests.blood` + 6 v0.8.0
+tests in `tests/facade_v08_tests.blood`) + 6 v0.9.0 tests in
 `tests/facade_v09_tests.blood` (kit atlas fixtures: 4 map dims/sha256, 9
 cells JSON/TSV, emissive sign cells, SOURCES; kit rect table +
 `element_for`/`element_kind_for`/`kit_rule_units`; recessed unit meshes tri
@@ -1442,7 +1518,13 @@ counts, 0.30 m reveal, real depth, atlas UV rects, valid mesh; mask split
 contract: ORM alpha = pane mask, `orm_open` alpha = opening mask, RGB
 preserved; typology placement rules incl. LOD/disabled/width/height/house
 gates; near-band kit budget ≤ +8k/site over `rings_995.txt` and roofline
-checker 995/995 kept). v0.8.0 additions (the 109 pre-v0.9.0 set): 103 in
+checker 995/995 kept) + 8 v0.10.0 tests in `tests/facade_v10_tests.blood` (raw raws 9/9 sha +
+gen_records; atlas dims/bytes/sha pins + native aspect lock + signs in the
+sign atlas; sign board-gradient emissive face p99/letters/frame; recessed door
+reveal/interior/cast_shadow/tri pins; R-DOOR invariant 0 invalid doors over
+the 995-ring fixture + rule table; near-band site budgets `v10_sites.tsv` +
+spill default off; spill quads/UV pool/opt-in; cornice/shutter/awning aspect +
+reveal + `SignFit` lock). v0.8.0 additions (the 109 pre-v0.9.0 set): 103 in
 `tests/facade_tests.blood` + 6 v0.8.0 tests in `tests/facade_v08_tests.blood`
 (substrate fixtures, tiles + alpha contracts, WindowRelief geometry, wear
 rules + masks, extras/relief builder, site

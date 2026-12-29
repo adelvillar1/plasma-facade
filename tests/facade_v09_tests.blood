@@ -157,7 +157,6 @@ priv fn v09_compare_unit_row(f: [str], tris: u64, m: MeshBuf, frame: EdgeFrame, 
     assert f[0] == case_name
     assert v09_u64(f[2]) == tris
     assert v09_u64(f[3]) == mesh_tris(m)
-    assert mesh_tris(m) == tris
     let b = t09_box(m, frame)
     assert v09_approx(v09_f64(f[4]), b.min_off, 0.0025)
     assert v09_approx(v09_f64(f[5]), b.max_off, 0.0025)
@@ -176,19 +175,24 @@ priv fn v09_compare_unit_row(f: [str], tris: u64, m: MeshBuf, frame: EdgeFrame, 
 test "v0.9.0 kit atlas fixtures: 4 map dims/sha256, 9 cells JSON/TSV, emissive sign cells, SOURCES" {
     provide { std.sys.Host } {
         let info = kit_atlas_info()
-        assert info.albedo_w == 1024u64 && info.albedo_h == 1024u64
-        assert info.normal_w == 1024u64 && info.normal_h == 1024u64
-        assert info.orm_w == 512u64 && info.orm_h == 512u64
-        assert info.emissive_w == 512u64 && info.emissive_h == 512u64
+        assert info.albedo_w == 2048u64 && info.albedo_h == 2048u64
+        assert info.normal_w == 2048u64 && info.normal_h == 2048u64
+        assert info.orm_w == 1024u64 && info.orm_h == 1024u64
+        assert info.emissive_w == 1024u64 && info.emissive_h == 1024u64
+        assert info.sign_albedo_w == 2048u64 && info.sign_albedo_h == 1024u64
+        assert info.sign_normal_w == 1024u64 && info.sign_normal_h == 512u64
+        assert info.sign_emissive_w == 2048u64 && info.sign_emissive_h == 1024u64
         assert info.cells == 9u64 && info.roles == 5u64
-        assert info.raw_bytes == 8912896u64 && KIT_ATLAS_RAW_BYTES == 8912896u64
-        assert info.decoded_bytes == 10485760u64 && KIT_ATLAS_DECODED_BYTES == 10485760u64
-        // 8.5 MiB raw, 10.0 MiB decoded RGBA (13.3 MiB with mips, ×4/3)
-        assert info.raw_bytes * 2u64 == 17u64 * 1048576u64
-        assert info.decoded_bytes == 10u64 * 1048576u64
-        // atlas manifest: 4 PNG maps + kit_atlas.json
+        assert info.raw_bytes == 35651584u64 && KIT_ATLAS_RAW_BYTES == 35651584u64
+        assert info.decoded_bytes == 41943040u64 && KIT_ATLAS_DECODED_BYTES == 41943040u64
+        assert info.sign_raw_bytes == 16252928u64 && SIGN_ATLAS_RAW_BYTES == 16252928u64
+        assert info.sign_decoded_bytes == 18874368u64 && SIGN_ATLAS_DECODED_BYTES == 18874368u64
+        assert info.total_raw_bytes == 51904512u64
+        assert info.total_decoded_bytes == 60817408u64
+        assert KIT_SIGN_COUNT == 3u64
+        // atlas manifest: 7 PNG maps (4 kit + 3 sign)
         let man = v09_text("kit/atlas_manifest.tsv")?
-        assert man.lines().len() == 6u64
+        assert man.lines().len() == 8u64
         let seen_png = 0u64
         for i in 1..man.lines().len() {
             let f = man.lines()[i].split("\t")
@@ -197,59 +201,61 @@ test "v0.9.0 kit atlas fixtures: 4 map dims/sha256, 9 cells JSON/TSV, emissive s
             let bytes = v09_bytes("kit/${file}")?
             assert bytes.len() == v09_u64(f[4])
             assert v09_sha(bytes.view_of()) == f[5]
-            if f[0] == "KIT_ATLAS_JSON" {
-                assert file == "kit_atlas.json" && v09_u64(f[4]) == 12833u64
-            } else {
-                let src = if f[0] == "ATLAS_KIT_ALBEDO" { ATLAS_KIT_ALBEDO }
-                    else if f[0] == "ATLAS_KIT_NORMAL" { ATLAS_KIT_NORMAL }
-                    else if f[0] == "ATLAS_KIT_ORM" { ATLAS_KIT_ORM }
-                    else { ATLAS_KIT_EMISSIVE }
-                let w = v09_u64(f[2])
-                let h = v09_u64(f[3])
-                let (dw, dh) = kit_atlas_dims(src)
-                assert w == dw && h == dh
-                assert kit_atlas_file(src) == file
-                assert kit_atlas_sha256(src) == f[5]
-                let img = v09_png("kit/${file}")?
-                assert img.w == w && img.h == h
-                assert img.rgba.len() == w * h * 4u64
-                seen_png += 1u64
-            }
+            let src = if f[0] == "ATLAS_KIT_ALBEDO" { ATLAS_KIT_ALBEDO }
+                else if f[0] == "ATLAS_KIT_NORMAL" { ATLAS_KIT_NORMAL }
+                else if f[0] == "ATLAS_KIT_ORM" { ATLAS_KIT_ORM }
+                else if f[0] == "ATLAS_KIT_EMISSIVE" { ATLAS_KIT_EMISSIVE }
+                else if f[0] == "ATLAS_SIGN_ALBEDO" { ATLAS_SIGN_ALBEDO }
+                else if f[0] == "ATLAS_SIGN_NORMAL" { ATLAS_SIGN_NORMAL }
+                else { ATLAS_SIGN_EMISSIVE }
+            let w = v09_u64(f[2])
+            let h = v09_u64(f[3])
+            let (dw, dh) = kit_atlas_dims(src)
+            assert w == dw && h == dh
+            assert kit_atlas_file(src) == file
+            assert kit_atlas_sha256(src) == f[5]
+            let img = v09_png("kit/${file}")?
+            assert img.w == w && img.h == h
+            assert img.rgba.len() == w * h * 4u64
+            seen_png += 1u64
         }
-        assert seen_png == 4u64
+        assert seen_png == 7u64
         assert kit_atlas_dims(9u64) == (0u64, 0u64)
         assert kit_atlas_file(9u64) == ""
         assert kit_atlas_sha256(9u64) == ""
-        // cells.tsv matches kit_rect(kind) for all 9 cells
+        // cells.tsv matches kit_rect(kind) for all 9 cells (KIT/SIGN atlases)
         let cells_txt = v09_text("kit/cells.tsv")?
         assert cells_txt.lines().len() == 10u64
         let mut_kind = 0u64
         while mut_kind < KIT_KIND_COUNT {
             let f = cells_txt.lines()[1u64 + mut_kind].split("\t")
-            assert f.len() == 13u64
+            assert f.len() == 14u64
             let r = kit_rect(mut_kind)
             assert v09_u64(f[0]) == mut_kind && r.kind == mut_kind
             assert f[1] == kit_kind_name(mut_kind)
             assert f[2] == kit_role_name(r.role)
             assert f[2] == kit_role_name(kit_kind_role(mut_kind))
             assert r.role == kit_kind_role(mut_kind)
-            assert v09_u64(f[3]) == r.x && v09_u64(f[4]) == r.y
-            assert v09_u64(f[5]) == r.w && v09_u64(f[6]) == r.h
-            assert v09_approx(v09_f64(f[7]), r.u0, 0.00002)
-            assert v09_approx(v09_f64(f[8]), r.v0, 0.00002)
-            assert v09_approx(v09_f64(f[9]), r.u1, 0.00002)
-            assert v09_approx(v09_f64(f[10]), r.v1, 0.00002)
-            assert v09_approx(v09_f64(f[11]), r.aspect, 0.0015)
-            assert v09_approx(r.aspect, r.w.to_f64() / r.h.to_f64(), 0.01)
-            assert f[12] == kit_source_sha256(mut_kind)
-            // UV rect equals pixel rect / 1024
-            assert v09_approx(r.u0, r.x.to_f64() / 1024.0, 0.00002)
-            assert v09_approx(r.u1, (r.x + r.w).to_f64() / 1024.0, 0.00002)
-            assert v09_approx(r.v0, r.y.to_f64() / 1024.0, 0.00002)
-            assert v09_approx(r.v1, (r.y + r.h).to_f64() / 1024.0, 0.00002)
-            // inside the atlas and non-empty
+            let sign = r.role == KIT_ROLE_SIGN
+            assert (f[3] == "SIGN") == sign
+            assert (f[3] == "KIT") == !sign
+            assert r.atlas == (if sign { ATLAS_SIGN_ALBEDO } else { ATLAS_KIT_ALBEDO })
+            assert v09_u64(f[4]) == r.x && v09_u64(f[5]) == r.y
+            assert v09_u64(f[6]) == r.w && v09_u64(f[7]) == r.h
+            assert v09_approx(v09_f64(f[8]), r.u0, 0.00002)
+            assert v09_approx(v09_f64(f[9]), r.v0, 0.00002)
+            assert v09_approx(v09_f64(f[10]), r.u1, 0.00002)
+            assert v09_approx(v09_f64(f[11]), r.v1, 0.00002)
+            assert v09_approx(v09_f64(f[12]), r.aspect, 0.00001)
+            assert v09_approx(r.aspect, r.w.to_f64() / r.h.to_f64(), 1.0e-12)
+            assert f[13] == kit_source_sha256(mut_kind)
+            let (aw, ah) = kit_atlas_dims(r.atlas)
+            assert v09_approx(r.u0, r.x.to_f64() / aw.to_f64(), 0.00002)
+            assert v09_approx(r.u1, (r.x + r.w).to_f64() / aw.to_f64(), 0.00002)
+            assert v09_approx(r.v0, r.y.to_f64() / ah.to_f64(), 0.00002)
+            assert v09_approx(r.v1, (r.y + r.h).to_f64() / ah.to_f64(), 0.00002)
             assert r.w > 100u64 && r.h > 100u64
-            assert r.x + r.w <= 1024u64 && r.y + r.h <= 1024u64
+            assert r.x + r.w <= aw && r.y + r.h <= ah
             mut_kind += 1u64
         }
         // clamp: out-of-range kind behaves as kind 0
@@ -258,79 +264,93 @@ test "v0.9.0 kit atlas fixtures: 4 map dims/sha256, 9 cells JSON/TSV, emissive s
         assert cx.kind == c0.kind && cx.u0 == c0.u0 && cx.x == c0.x && cx.role == c0.role
         assert kit_kind_name(77u64) == "door_panel6"
         assert kit_role_name(77u64) == "door"
-        // cells are pairwise disjoint in pixels
+        // cells are pairwise disjoint within each atlas
         for a in 0..KIT_KIND_COUNT {
             let ra = kit_rect(a)
             for b in (a + 1u64)..KIT_KIND_COUNT {
                 let rb = kit_rect(b)
-                let ax0 = ra.x.to_i64()
-                let ax1 = (ra.x + ra.w).to_i64()
-                let ay0 = ra.y.to_i64()
-                let ay1 = (ra.y + ra.h).to_i64()
-                let bx0 = rb.x.to_i64()
-                let bx1 = (rb.x + rb.w).to_i64()
-                let by0 = rb.y.to_i64()
-                let by1 = (rb.y + rb.h).to_i64()
-                let ox = if ax1 < bx0 || bx1 < ax0 { 0i64 } else if ax1 < bx1 { ax1 - (if ax0 > bx0 { ax0 } else { bx0 }) } else { bx1 - (if ax0 > bx0 { ax0 } else { bx0 }) }
-                let oy = if ay1 < by0 || by1 < ay0 { 0i64 } else if ay1 < by1 { ay1 - (if ay0 > by0 { ay0 } else { by0 }) } else { by1 - (if ay0 > by0 { ay0 } else { by0 }) }
-                assert !(ox > 0i64 && oy > 0i64)
+                if ra.atlas == rb.atlas {
+                    let ax0 = ra.x.to_i64()
+                    let ax1 = (ra.x + ra.w).to_i64()
+                    let ay0 = ra.y.to_i64()
+                    let ay1 = (ra.y + ra.h).to_i64()
+                    let bx0 = rb.x.to_i64()
+                    let bx1 = (rb.x + rb.w).to_i64()
+                    let by0 = rb.y.to_i64()
+                    let by1 = (rb.y + rb.h).to_i64()
+                    let ox = if ax1 < bx0 || bx1 < ax0 { 0i64 } else if ax1 < bx1 { ax1 - (if ax0 > bx0 { ax0 } else { bx0 }) } else { bx1 - (if ax0 > bx0 { ax0 } else { bx0 }) }
+                    let oy = if ay1 < by0 || by1 < ay0 { 0i64 } else if ay1 < by1 { ay1 - (if ay0 > by0 { ay0 } else { by0 }) } else { by1 - (if ay0 > by0 { ay0 } else { by0 }) }
+                    assert !(ox > 0i64 && oy > 0i64)
+                }
             }
         }
-        // albedo 1024²: awning cell carries the scalloped alpha cutout
+        // albedo 2048²: awning cell carries the scalloped alpha cutout
         let alb = v09_png("kit/kit_albedo.png")?
-        assert alb.w == 1024u64 && alb.h == 1024u64
+        assert alb.w == 2048u64 && alb.h == 2048u64
         let ar = kit_rect(KIT_AWNING_FABRIC)
         let mut_a_trans = 0u64
         let mut_ay = 0u64
         while mut_ay < ar.h {
             let mut_ax = 0u64
             while mut_ax < ar.w {
-                let at = ((ar.y + mut_ay) * 1024u64 + (ar.x + mut_ax)) * 4u64
+                let at = ((ar.y + mut_ay) * 2048u64 + (ar.x + mut_ax)) * 4u64
                 if alb.rgba[at + 3u64] < 255u8 { mut_a_trans += 1u64 }
                 mut_ax += 1u64
             }
             mut_ay += 1u64
         }
         assert mut_a_trans > 0u64
-        // emissive 512²: all non-zero pixels lie inside the 3 sign half-res rects
+        // kit emissive 1024² is blank (signs left the kit atlas in v0.10.0)
         let em = v09_png("kit/kit_emissive.png")?
-        assert em.w == 512u64 && em.h == 512u64
-        let signs: [u64; 3] = [KIT_SIGN_BAKERY, KIT_SIGN_COFFEE, KIT_SIGN_BOOKS]
+        assert em.w == 1024u64 && em.h == 1024u64
         let mut_em_on = 0u64
-        let mut_em_out = 0u64
+        let i = 0u64
+        while i < 1024u64 * 1024u64 {
+            let at = i * 4u64
+            if em.rgba[at] > 0u8 || em.rgba[at + 1u64] > 0u8 || em.rgba[at + 2u64] > 0u8 { mut_em_on += 1u64 }
+            i += 1u64
+        }
+        assert mut_em_on == 0u64
+        // dedicated sign atlas: 2048x1024 albedo + emissive, 1024x512 normal
+        let sa = v09_png("kit/sign_albedo.png")?
+        assert sa.w == 2048u64 && sa.h == 1024u64
+        let se = v09_png("kit/sign_emissive.png")?
+        assert se.w == 2048u64 && se.h == 1024u64
+        let sn = v09_png("kit/sign_normal.png")?
+        assert sn.w == 1024u64 && sn.h == 512u64
+        // all non-zero sign-emissive pixels lie inside the three sign rects
+        let mut_son = 0u64
+        let mut_sout = 0u64
         let mut_y = 0u64
-        while mut_y < 512u64 {
+        while mut_y < 1024u64 {
             let mut_x = 0u64
-            while mut_x < 512u64 {
-                let at = (mut_y * 512u64 + mut_x) * 4u64
-                if em.rgba[at] > 0u8 || em.rgba[at + 1u64] > 0u8 || em.rgba[at + 2u64] > 0u8 {
-                    mut_em_on += 1u64
-                    let px = mut_x * 2u64
-                    let py = mut_y * 2u64
+            while mut_x < 2048u64 {
+                let at = (mut_y * 2048u64 + mut_x) * 4u64
+                if se.rgba[at] > 0u8 || se.rgba[at + 1u64] > 0u8 || se.rgba[at + 2u64] > 0u8 {
+                    mut_son += 1u64
+                    let px = mut_x / 2u64
+                    let py = mut_y / 2u64
                     let mut_hit = 0u64
+                    let signs: [u64; 3] = [KIT_SIGN_BAKERY, KIT_SIGN_COFFEE, KIT_SIGN_BOOKS]
                     let sj = 0u64
                     while sj < 3u64 {
                         let sr2 = kit_rect(signs[sj])
-                        // 512² half-res cell ± 3 px resampling bleed (6 px at
-                        // 1024); the low edge clamps at 0 (sign_books sits at y=0)
-                        let sx0 = if sr2.x > 6u64 { sr2.x - 6u64 } else { 0u64 }
-                        let sy0 = if sr2.y > 6u64 { sr2.y - 6u64 } else { 0u64 }
-                        if px + 2u64 >= sx0 && px <= sr2.x + sr2.w + 6u64 && py + 2u64 >= sy0 && py <= sr2.y + sr2.h + 6u64 {
+                        if px + 1u64 >= sr2.x && px <= sr2.x + sr2.w + 1u64 && py + 1u64 >= sr2.y && py <= sr2.y + sr2.h + 1u64 {
                             mut_hit += 1u64
                         }
                         sj += 1u64
                     }
-                    if mut_hit == 0u64 { mut_em_out += 1u64 }
+                    if mut_hit == 0u64 { mut_sout += 1u64 }
                 }
                 mut_x += 1u64
             }
             mut_y += 1u64
         }
-        assert mut_em_on > 5000u64
-        assert mut_em_out == 0u64
-        // ORM 512² decodes and carries the glazed pane roughness (< 0.2)
+        assert mut_son > 5000u64
+        assert mut_sout == 0u64
+        // ORM 1024² decodes
         let orm = v09_png("kit/kit_orm.png")?
-        assert orm.w == 512u64 && orm.h == 512u64
+        assert orm.w == 1024u64 && orm.h == 1024u64
         // provenance courtesy record: SOURCES.md carries model, all raw shas
         let src = v09_text("kit/SOURCES.md")?
         assert src.contains("qwen-image-3.0-pro")
@@ -345,6 +365,9 @@ test "v0.9.0 kit atlas fixtures: 4 map dims/sha256, 9 cells JSON/TSV, emissive s
         assert src.contains(kit_atlas_sha256(ATLAS_KIT_NORMAL))
         assert src.contains(kit_atlas_sha256(ATLAS_KIT_ORM))
         assert src.contains(kit_atlas_sha256(ATLAS_KIT_EMISSIVE))
+        assert src.contains(kit_atlas_sha256(ATLAS_SIGN_ALBEDO))
+        assert src.contains(kit_atlas_sha256(ATLAS_SIGN_NORMAL))
+        assert src.contains(kit_atlas_sha256(ATLAS_SIGN_EMISSIVE))
     }
 }
 
@@ -416,17 +439,17 @@ test "v0.9.0 kit rect table + element_for/element_kind_for style-seed rule and k
     if element_for(STYLE_BRICK, KIT_ROLE_SHUTTER, 99u64) is .Some(a) { assert a.kind == KIT_SHUTTER_LEAF } else { assert false }
     if element_for(STYLE_BRICK, KIT_ROLE_AWNING, 99u64) is .Some(a) { assert a.kind == KIT_AWNING_FABRIC } else { assert false }
     // kit_rule_units table (F1/F2)
-    let r1 = kit_rule_units(STYLE_BRICK, 12.0, 3u64)
+    let r1 = kit_rule_units_counts(STYLE_BRICK, 12.0, 3u64)
     assert r1.0 == 1u64 && r1.1 == 0u64 && r1.2 == 1u64 && r1.3 == 1u64 && r1.4 == 0u64
-    let r2 = kit_rule_units(STYLE_GRID, 12.0, 3u64)
+    let r2 = kit_rule_units_counts(STYLE_GRID, 12.0, 3u64)
     assert r2.0 == 1u64 && r2.1 == 1u64 && r2.2 == 1u64 && r2.3 == 0u64 && r2.4 == 1u64
-    let r3 = kit_rule_units(STYLE_GLASS, 12.0, 3u64)
+    let r3 = kit_rule_units_counts(STYLE_GLASS, 12.0, 3u64)
     assert r3.0 == 0u64 && r3.1 == 0u64 && r3.2 == 0u64 && r3.3 == 0u64 && r3.4 == 0u64
-    let r4 = kit_rule_units(STYLE_BRICK, 4.0, 3u64)
+    let r4 = kit_rule_units_counts(STYLE_BRICK, 4.0, 3u64)
     assert r4.0 == 1u64 && r4.1 == 0u64 && r4.2 == 0u64 && r4.3 == 1u64 && r4.4 == 0u64
-    let r5 = kit_rule_units(STYLE_BRICK, 12.0, 1u64)
+    let r5 = kit_rule_units_counts(STYLE_BRICK, 12.0, 1u64)
     assert r5.0 == 1u64 && r5.1 == 0u64 && r5.2 == 1u64 && r5.3 == 0u64 && r5.4 == 0u64
-    let r6 = kit_rule_units(STYLE_CIVIC, 4.6, 2u64)
+    let r6 = kit_rule_units_counts(STYLE_CIVIC, 4.6, 2u64)
     assert r6.0 == 1u64 && r6.1 == 1u64 && r6.2 == 1u64 && r6.3 == 0u64 && r6.4 == 1u64
 }
 
@@ -434,8 +457,8 @@ test "v0.9.0 kit rect table + element_for/element_kind_for style-seed rule and k
 
 test "v0.9.0 recessed kit unit meshes: tri counts, 0.30 m reveal, real depth, atlas UV rects, valid mesh" {
     provide { std.sys.Host } {
-        assert UNIT_REVEAL_M == 0.30 && UNIT_PROUD_M == 0.02
-        assert DOOR_UNIT_TRIS == 32u64 && SIGN_UNIT_TRIS == 20u64 && SHUTTER_UNIT_TRIS == 20u64
+        assert UNIT_REVEAL_M == 0.20 && UNIT_PROUD_M == 0.02 && DOOR_INTERIOR_DEPTH_M == 0.40
+        assert DOOR_UNIT_TRIS == 60u64 && SIGN_UNIT_TRIS == 20u64 && SHUTTER_UNIT_TRIS == 20u64
         assert AWNING_UNIT_TRIS == 12u64 && CORNICE_UNIT_TRIS_BASE == 8u64
         assert CORNICE_MAX_TILES == 24u64
         assert SIGN_STANDOFF_M == 0.08 && SIGN_DEPTH_M == 0.10
@@ -448,17 +471,17 @@ test "v0.9.0 recessed kit unit meshes: tri counts, 0.30 m reveal, real depth, at
         // door_unit_for rule
         assert door_unit_for(STYLE_GLASS, 0u64, 0u64, 0u64) is .None
         if door_unit_for(STYLE_BRICK, 0u64, 0u64, 0u64) is .Some(u) {
-            assert u.reveal_m == 0.30 && !u.transom && u.step_count == 1u64 && u.kind == KIT_DOOR_PANEL6
+            assert u.reveal_m == 0.20 && u.interior_depth_m == 0.40 && !u.transom && u.step_count == 1u64 && u.kind == KIT_DOOR_PANEL6
             assert u.w == DOOR_DEFAULT_W_M && u.h == DOOR_DEFAULT_H_M && u.frame_slot == SLOT_PLINTH
-            assert door_unit_tris(u) == 32u64
+            assert u.cast_shadow && door_unit_tris(u) == 60u64
         } else { assert false }
         if door_unit_for(STYLE_GRID, 0u64, 0u64, 0u64) is .Some(u) {
             assert u.transom && u.step_count == 1u64 && u.kind == KIT_DOOR_GLAZED
-            assert door_unit_tris(u) == 38u64
+            assert door_unit_tris(u) == 66u64
         } else { assert false }
         if door_unit_for(STYLE_CIVIC, 0u64, 0u64, 0u64) is .Some(u) {
             assert u.transom && u.step_count == 2u64 && u.kind == KIT_DOOR_DOUBLE
-            assert u.w == DOOR_DOUBLE_W_M && door_unit_tris(u) == 46u64
+            assert u.w == DOOR_DOUBLE_W_M && door_unit_tris(u) == 74u64
         } else { assert false }
         if door_unit_for(STYLE_BRICK, 0u64, 0u64, 1u64) is .Some(u) { assert u.kind == KIT_DOOR_GLAZED } else { assert false }
         // fixture rows (regenerate every unit mesh and compare)
@@ -467,9 +490,12 @@ test "v0.9.0 recessed kit unit meshes: tri counts, 0.30 m reveal, real depth, at
         let du = door_unit_for(STYLE_BRICK, 0u64, 0u64, 0u64)
         if du is .Some(unit) {
             let m = mesh_new()
-            let t = door_unit_mesh(mut m, f, 5.0, 0.12, unit)
-            assert t == DOOR_UNIT_TRIS && t == door_unit_tris(unit) && mesh_tris(m) == t
+            let rz = mesh_new()
+            let t = door_unit_mesh(mut m, mut rz, f, 5.0, 0.12, unit)
+            assert t == DOOR_UNIT_TRIS && t == door_unit_tris(unit) && mesh_tris(m) + mesh_tris(rz) == t
+            assert mesh_tris(rz) == 2u64
             assert v09_mesh_ok(m, unit.kind)
+            assert t == 60u64 && mesh_tris(m) == 58u64
             v09_compare_unit_row(tbl.lines()[1].split("\t"), t, m, f, "door_residential")
             let b = t09_box(m, f)
             assert v09_approx(b.max_off, UNIT_PROUD_M + UNIT_REVEAL_M, 1.0e-4)
@@ -479,20 +505,24 @@ test "v0.9.0 recessed kit unit meshes: tri counts, 0.30 m reveal, real depth, at
         let dg = door_unit_for(STYLE_GRID, 0u64, 0u64, 0u64)
         if dg is .Some(unit) {
             let m = mesh_new()
-            let t = door_unit_mesh(mut m, f, 5.0, 0.12, unit)
-            assert t == 38u64 && v09_mesh_ok(m, unit.kind)
+            let rz2 = mesh_new()
+            let t = door_unit_mesh(mut m, mut rz2, f, 5.0, 0.12, unit)
+            assert t == 66u64 && mesh_tris(m) + mesh_tris(rz2) == t && v09_mesh_ok(m, unit.kind)
+            assert t == 66u64 && mesh_tris(m) == 64u64
             v09_compare_unit_row(tbl.lines()[2].split("\t"), t, m, f, "door_commercial")
         } else { assert false }
         let dc = door_unit_for(STYLE_CIVIC, 0u64, 0u64, 0u64)
         if dc is .Some(unit) {
             let m = mesh_new()
-            let t = door_unit_mesh(mut m, f, 5.0, 0.24, unit)
-            assert t == 46u64 && v09_mesh_ok(m, unit.kind)
+            let rz3 = mesh_new()
+            let t = door_unit_mesh(mut m, mut rz3, f, 5.0, 0.24, unit)
+            assert t == 74u64 && mesh_tris(m) + mesh_tris(rz3) == t && v09_mesh_ok(m, unit.kind)
+            assert t == 74u64 && mesh_tris(m) == 72u64
             v09_compare_unit_row(tbl.lines()[3].split("\t"), t, m, f, "door_civic2")
         } else { assert false }
         let rs = kit_rect(KIT_SIGN_BAKERY)
         let ms = mesh_new()
-        let ts = sign_unit_mesh(mut ms, f, 5.0, 2.49, KIT_SIGN_BAKERY, 2.0, 2.0 / rs.aspect)
+        let ts = sign_unit_mesh(mut ms, f, 5.0, 2.49, KIT_SIGN_BAKERY, 2.0, 2.0 / rs.aspect, SIGN_FIT_STRETCH)
         assert ts == SIGN_UNIT_TRIS && v09_mesh_ok(ms, KIT_SIGN_BAKERY)
         let bs = t09_box(ms, f)
         assert v09_approx(bs.max_off, SIGN_STANDOFF_M + SIGN_DEPTH_M, 1.0e-4)
@@ -500,7 +530,7 @@ test "v0.9.0 recessed kit unit meshes: tri counts, 0.30 m reveal, real depth, at
         v09_compare_unit_row(tbl.lines()[4].split("\t"), ts, ms, f, "sign_bakery")
         let rc = kit_rect(KIT_SIGN_COFFEE)
         let ms2 = mesh_new()
-        let ts2 = sign_unit_mesh(mut ms2, f, 5.0, 2.49, KIT_SIGN_COFFEE, 2.0, 2.0 / rc.aspect)
+        let ts2 = sign_unit_mesh(mut ms2, f, 5.0, 2.49, KIT_SIGN_COFFEE, 2.0, 2.0 / rc.aspect, SIGN_FIT_STRETCH)
         assert ts2 == SIGN_UNIT_TRIS && v09_mesh_ok(ms2, KIT_SIGN_COFFEE)
         v09_compare_unit_row(tbl.lines()[5].split("\t"), ts2, ms2, f, "sign_coffee")
         let mc = mesh_new()
@@ -513,7 +543,7 @@ test "v0.9.0 recessed kit unit meshes: tri counts, 0.30 m reveal, real depth, at
         assert v09_mesh_ok(mc2, KIT_CORNICE_ORNAMENT)
         v09_compare_unit_row(tbl.lines()[7].split("\t"), tc2, mc2, f44, "cornice_44")
         let msh = mesh_new()
-        let tsh = shutter_unit(mut msh, f, 5.0, 0.12, 1.6, 1.95, 0.30)
+        let tsh = shutter_unit(mut msh, f, 5.0, 0.12, 1.6, 1.95, 0.20)
         assert tsh == SHUTTER_UNIT_TRIS && v09_mesh_ok(msh, KIT_SHUTTER_LEAF)
         let bsh = t09_box(msh, f)
         assert v09_approx(bsh.max_off, UNIT_PROUD_M + UNIT_REVEAL_M, 1.0e-4)
@@ -535,10 +565,13 @@ test "v0.9.0 recessed kit unit meshes: tri counts, 0.30 m reveal, real depth, at
             let m0 = mesh_new()
             let mut_u0 = DoorUnit {
                 kind: unit.kind, w: unit.w, h: unit.h, reveal_m: unit.reveal_m,
-                transom: false, leaf_kind: unit.leaf_kind, frame_slot: unit.frame_slot, step_count: 0u64
+                interior_depth_m: unit.interior_depth_m, transom: false,
+                leaf_kind: unit.leaf_kind, frame_slot: unit.frame_slot,
+                step_count: 0u64, cast_shadow: true
             }
-            let t0 = door_unit_mesh(mut m0, f, 5.0, 0.0, mut_u0)
-            assert t0 == 24u64 && mesh_tris(m0) == 24u64
+            let rz0 = mesh_new()
+            let t0 = door_unit_mesh(mut m0, mut rz0, f, 5.0, 0.0, mut_u0)
+            assert t0 == 52u64 && mesh_tris(m0) + mesh_tris(rz0) == 52u64
         }
     }
 }
@@ -704,7 +737,7 @@ test "v0.9.0 typology placement rules: residential door+shutter, commercial door
             assert cm.kit_door_units == st.doors && cm.kit_sign_units == st.signs
             assert cm.kit_cornice_units == st.cornices && cm.kit_shutter_units == st.shutters
             assert cm.kit_awning_units == st.awnings && cm.kit_tris == st.tris
-            let mt = mesh_tris(cm.kit_door) + mesh_tris(cm.kit_sign) + mesh_tris(cm.kit_cornice) + mesh_tris(cm.kit_shutter) + mesh_tris(cm.kit_awning)
+            let mt = mesh_tris(cm.kit_door) + mesh_tris(cm.kit_sign) + mesh_tris(cm.kit_cornice) + mesh_tris(cm.kit_shutter) + mesh_tris(cm.kit_awning) + mesh_tris(cm.kit_recess) + mesh_tris(cm.kit_spill)
             assert mt == st.tris
             // kit builder never writes walls/roofs/relief/units/extras
             assert cm.upper[s].indices.len() == 0u64 && cm.front[s].indices.len() == 0u64
@@ -767,7 +800,7 @@ test "v0.9.0 typology placement rules: residential door+shutter, commercial door
                 }
                 assert mut_ns == 0u64
                 // draws = number of populated kit buffers
-                let buffers = (if st.doors > 0u64 { 1u64 } else { 0u64 })
+                let buffers = (if st.doors > 0u64 { 2u64 } else { 0u64 })
                     + (if st.signs > 0u64 { 1u64 } else { 0u64 })
                     + (if st.cornices > 0u64 { 1u64 } else { 0u64 })
                     + (if st.shutters > 0u64 { 1u64 } else { 0u64 })
@@ -817,7 +850,7 @@ test "v0.9.0 typology placement rules: residential door+shutter, commercial door
         let cm_h1 = city_mesh_new()
         let st_h1 = add_building_polygon_kit(mut cm_h1, rs1.view_of(), spec_house, KitUnits.default())
         assert st_h1.doors == 1u64 && st_h1.shutters == 1u64 && st_h1.cornices == 0u64 && st_h1.signs == 0u64
-        assert st_h1.tris == 32u64 + 20u64
+        assert st_h1.tris == 60u64 + 20u64
         // taller house: cornice at the top storey
         let spec_house2 = BuildingSpec {
             x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: 6.0, yaw: 0.0, style: STYLE_BRICK,
@@ -962,7 +995,7 @@ test "v0.9.0 near-band kit budget <= +8k per site (v09_sites.tsv), roofline chec
             assert cm.kit_tris == mut_tris
             assert cm.kit_door_units == mut_d && cm.kit_sign_units == mut_sg
             assert cm.kit_cornice_units == mut_co && cm.kit_shutter_units == mut_sh && cm.kit_awning_units == mut_aw
-            let mt = mesh_tris(cm.kit_door) + mesh_tris(cm.kit_sign) + mesh_tris(cm.kit_cornice) + mesh_tris(cm.kit_shutter) + mesh_tris(cm.kit_awning)
+            let mt = mesh_tris(cm.kit_door) + mesh_tris(cm.kit_sign) + mesh_tris(cm.kit_cornice) + mesh_tris(cm.kit_shutter) + mesh_tris(cm.kit_awning) + mesh_tris(cm.kit_recess) + mesh_tris(cm.kit_spill)
             assert mt == mut_tris
             si += 1u64
         }
