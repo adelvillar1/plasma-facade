@@ -144,6 +144,15 @@ pub struct CityMesh {
     /// `cast_shadow = false`, draw opaque or with `alpha_from_orm`).
     pub units: Vec<MeshBuf>
     pub extras: Vec<MeshBuf>
+    /// v0.9.0 kit unit meshes (single kit atlas UVs; near band only,
+    /// `cast_shadow = false`): doors, signs (emissive lightbox map), cornice
+    /// bands, shutter leaves, awnings. Separate buffers per role so the
+    /// consumer binds `ATLAS_KIT_EMISSIVE` on `kit_sign` only (KI-56).
+    pub kit_door: MeshBuf
+    pub kit_sign: MeshBuf
+    pub kit_cornice: MeshBuf
+    pub kit_shutter: MeshBuf
+    pub kit_awning: MeshBuf
     pub n_buildings: u64
     pub wall_tris: u64
     pub roof_tris: u64
@@ -153,6 +162,12 @@ pub struct CityMesh {
     pub relief_tris: u64
     pub unit_tris: u64
     pub n_ac_units: u64
+    pub kit_tris: u64
+    pub kit_door_units: u64
+    pub kit_sign_units: u64
+    pub kit_cornice_units: u64
+    pub kit_shutter_units: u64
+    pub kit_awning_units: u64
 }
 
 pub fn city_mesh_new() -> CityMesh {
@@ -189,6 +204,11 @@ pub fn city_mesh_new() -> CityMesh {
         relief: relief
         units: units
         extras: extras
+        kit_door: mesh_new()
+        kit_sign: mesh_new()
+        kit_cornice: mesh_new()
+        kit_shutter: mesh_new()
+        kit_awning: mesh_new()
         n_buildings: 0u64
         wall_tris: 0u64
         roof_tris: 0u64
@@ -198,6 +218,12 @@ pub fn city_mesh_new() -> CityMesh {
         relief_tris: 0u64
         unit_tris: 0u64
         n_ac_units: 0u64
+        kit_tris: 0u64
+        kit_door_units: 0u64
+        kit_sign_units: 0u64
+        kit_cornice_units: 0u64
+        kit_shutter_units: 0u64
+        kit_awning_units: 0u64
     }
 }
 

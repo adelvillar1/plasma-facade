@@ -1,0 +1,651 @@
+/// Recessed kit units for near-band ground floors and top-storey cornices
+/// (v0.9.0, Wave 14 Phase 2 — building on 0Q's kit atlas and 0G's mask split).
+///
+/// Every unit is real geometry (never a flat quad overlay): it samples the
+/// kit atlas through its UV rect (`kit_rect(kind)`), has depth towards and
+/// away from the wall plane, and carries a documented triangle count.
+///
+/// - `door_unit_mesh`: casing ring proud of the wall, 0.30 m reveal back to a
+///   recessed leaf at +0.02 m, threshold steps, optional transom rail.
+/// - `sign_unit_mesh`: board box (standoff 0.08 m + 0.10 m depth) with two
+///   mounting brackets below; sign cells carry the emissive lightbox mask.
+/// - `cornice_unit`: ornament band with 0.18 m depth, tiled along an edge
+///   (tiles capped at 24, stretched evenly), front + underside/top + caps.
+/// - `shutter_unit`: roller leaf at +0.02 m, head box at 0.30 m reveal
+///   (0.28 m tall), two guide rails.
+/// - `awning_unit`: sloped sheet (0.95 m out, 0.42 m drop), valance, side
+///   triangles, two support arms.
+///
+/// Placement (`add_building_polygon_kit`) is the pure typology rule: the
+/// longest cleaned ring edge is the frontage; residential styles get a door +
+/// a shutter, commercial/civic styles get a glazed door + fascia sign over it
+/// + an awning; every style with wall height >= 4.5 m gets a cornice band at
+/// the top of the frontage. `LOD_NEAR` only, glass curtain wall excluded.
+///
+/// Contract notes: all unit meshes sample the kit atlas (`ATLAS_KIT_ALBEDO`
+/// etc.); draw them with `cast_shadow = false` like the v0.8 relief/units;
+/// sign geometry is written into its own `CityMesh.kit_sign` buffer so the
+/// consumer binds `ATLAS_KIT_EMISSIVE` only on that draw (existing emissive
+/// lightbox channel — see KI-56). 0.30 m reveal is relative to the casing /
+/// head-box front face, which stands 0.02 + 0.30 m proud of the wall plane
+/// because the wall albedo alpha has no door opening cutout (KI-53).
+namespace facade
+
+// ---------------------------------------------------------------- constants
+
+/// Reveal depth of the recessed door / shutter leaf behind the casing or head
+/// box front face (metres).
+pub const UNIT_REVEAL_M: f64 = 0.30
+/// Clearance of the recessed leaf in front of the wall plane (metres).
+pub const UNIT_PROUD_M: f64 = 0.02
+pub const DOOR_CASING_W_M: f64 = 0.08
+pub const DOOR_TRANSOM_H_M: f64 = 0.42
+pub const DOOR_TRANSOM_RAIL_H_M: f64 = 0.06
+pub const DOOR_STEP_H_M: f64 = 0.12
+pub const DOOR_STEP_OUT_M: f64 = 0.16
+pub const DOOR_DEFAULT_W_M: f64 = 1.05
+pub const DOOR_DOUBLE_W_M: f64 = 1.85
+pub const DOOR_DEFAULT_H_M: f64 = 2.15
+pub const SIGN_STANDOFF_M: f64 = 0.08
+pub const SIGN_DEPTH_M: f64 = 0.10
+pub const SIGN_BRACKET_W_M: f64 = 0.06
+pub const SIGN_BRACKET_H_M: f64 = 0.12
+pub const SIGN_DEFAULT_W_M: f64 = 2.00
+pub const CORNICE_DEFAULT_H_M: f64 = 0.42
+pub const CORNICE_DEFAULT_OUT_M: f64 = 0.18
+/// Cornice tile cap per edge (longer edges stretch tiles evenly; KI-54).
+pub const CORNICE_MAX_TILES: u64 = 24
+pub const SHUTTER_HEAD_H_M: f64 = 0.28
+pub const SHUTTER_RAIL_W_M: f64 = 0.07
+pub const SHUTTER_DEFAULT_W_M: f64 = 1.60
+pub const SHUTTER_DEFAULT_H_M: f64 = 1.95
+pub const AWNING_OUT_M: f64 = 0.95
+pub const AWNING_DROP_M: f64 = 0.42
+pub const AWNING_VALANCE_M: f64 = 0.20
+pub const AWNING_DEFAULT_W_M: f64 = 2.60
+/// Near-band kit triangle budget per site (Wave 14 Phase 2 gate).
+pub const KIT_SITE_BUDGET_TRIS: u64 = 8000
+/// Minimum frontage edge length that receives kit units (metres).
+pub const KIT_MIN_EDGE_M: f64 = 4.0
+/// Minimum building height for a top-storey cornice band (metres).
+pub const KIT_CORNICE_MIN_H_M: f64 = 4.5
+/// Default unit triangle counts (verified by fixtures/tests).
+pub const DOOR_UNIT_TRIS: u64 = 32
+pub const SIGN_UNIT_TRIS: u64 = 20
+pub const CORNICE_UNIT_TRIS_BASE: u64 = 8
+pub const SHUTTER_UNIT_TRIS: u64 = 20
+pub const AWNING_UNIT_TRIS: u64 = 12
+
+// ---------------------------------------------------------------- door spec
+
+/// Door unit specification (`door_unit_for` / `DoorUnit` in the wave 14
+/// contract). `reveal_m` defaults to 0.30; `leaf_kind` mirrors the kit cell
+/// kind (0 six-panel, 1 glazed, 2 double, 3 service reserved); `frame_slot`
+/// is the extras/plinth tint slot hint for the threshold steps; `step_count`
+/// is clamped to 0..2.
+@derive(Copy, Eq)
+pub struct DoorUnit {
+    pub kind: u64
+    pub w: f64
+    pub h: f64
+    pub reveal_m: f64
+    pub transom: bool
+    pub leaf_kind: u64
+    pub frame_slot: u64
+    pub step_count: u64
+}
+
+/// Pure door-unit rule: residential styles -> panel6 / double leaf, ceil 1
+/// step; commercial/civic -> glazed / double leaf with a transom rail, civic
+/// ceil 2 steps. `STYLE_GLASS` returns `.None`.
+pub fn door_unit_for(style: u64, bay: u64, variant: u64, seed: u64) -> Option<DoorUnit> {
+    let s = style % STYLE_COUNT
+    if kit_style_class(s) == KIT_CLASS_NONE { return .None }
+    let seed2 = seed + bay * 17u64 + variant * 3u64
+    let r = element_for(s, KIT_ROLE_DOOR, seed2)
+    if r is .Some(c) {
+        let commercial = kit_style_class(s) == KIT_CLASS_COMMERCIAL
+        let w = if c.kind == KIT_DOOR_DOUBLE { DOOR_DOUBLE_W_M } else { DOOR_DEFAULT_W_M }
+        let steps = if s == STYLE_CIVIC { 2u64 } else { 1u64 }
+        return .Some(DoorUnit {
+            kind: c.kind
+            w: w
+            h: DOOR_DEFAULT_H_M
+            reveal_m: UNIT_REVEAL_M
+            transom: commercial
+            leaf_kind: c.kind
+            frame_slot: SLOT_PLINTH
+            step_count: steps
+        })
+    }
+    .None
+}
+
+/// Triangle count of `door_unit_mesh` for a door spec (steps clamped 0..2).
+pub fn door_unit_tris(unit: DoorUnit) -> u64 {
+    let steps = if unit.step_count > 2u64 { 2u64 } else { unit.step_count }
+    24u64 + (if unit.transom { 6u64 } else { 0u64 }) + 8u64 * steps
+}
+
+// ---------------------------------------------------------------- local helpers
+
+priv fn u_pn(f: EdgeFrame) -> geom.Vec3 { geom.Vec3.new(f.nx, 0.0, f.nz) }
+priv fn u_pd(f: EdgeFrame) -> geom.Vec3 { geom.Vec3.new(f.dx, 0.0, f.dz) }
+priv fn u_up() -> geom.Vec3 { geom.Vec3.new(0.0, 1.0, 0.0) }
+
+priv fn u_kuv(r: KitRect, fu: f64, fv: f64) -> [f32; 2] {
+    [(r.u0 + (r.u1 - r.u0) * fu).to_f32(), (r.v0 + (r.v1 - r.v0) * fv).to_f32()]
+}
+
+/// Vertical quad in edge-frame local coords: `s` in `[sa, sb]`, `y` in
+/// `[ya, yb]`, at outward offset `off`, facing `desired`, with UV sub-rect
+/// `[ua, ub] x [vtop, vbot]` (image-v fraction from the top).
+priv fn u_front_quad(
+    mut m: MeshBuf, f: EdgeFrame, desired: geom.Vec3,
+    sa: f64, sb: f64, ya: f64, yb: f64, off: f64,
+    r: KitRect, ua: f64, ub: f64, vtop: f64, vbot: f64
+) -> () {
+    m.quad(
+        f.pt(sa, ya, off), f.pt(sb, ya, off), f.pt(sb, yb, off), f.pt(sa, yb, off), desired,
+        u_kuv(r, ua, vbot), u_kuv(r, ub, vbot), u_kuv(r, ub, vtop), u_kuv(r, ua, vtop)
+    )
+}
+
+// ---------------------------------------------------------------- door unit
+
+/// Recessed door unit mesh: casing ring (4 front quads + 3 outer returns),
+/// reveal ring (4 quads from casing front at `+0.32 m` to leaf at `+0.02 m`),
+/// recessed leaf quad (full kit cell UV), optional transom rail (3 quads) and
+/// `step_count` (0..2) threshold steps (8 tris each). Returns the triangle
+/// count (`door_unit_tris(unit)`).
+pub fn door_unit_mesh(mut m: MeshBuf, f: EdgeFrame, s: f64, y0: f64, unit: DoorUnit) -> u64 {
+    let r = kit_rect(unit.kind)
+    let hw = unit.w * 0.5
+    let s0 = s - hw
+    let s1 = s + hw
+    let y1 = y0 + unit.h
+    let d = if unit.reveal_m > 0.001 { unit.reveal_m } else { UNIT_REVEAL_M }
+    let leaf_off = UNIT_PROUD_M
+    let front_off = leaf_off + d
+    let pn = u_pn(f)
+    let pd = u_pd(f)
+    let nd = pd.scale(-1.0)
+    let up = u_up()
+    let dn = up.scale(-1.0)
+    let cw = DOOR_CASING_W_M
+    // casing front ring, facing out (4 quads)
+    u_front_quad(mut m, f, pn, s0 - cw, s1 + cw, y1, y1 + cw, front_off, r, 0.0, 1.0, 0.0, 0.06)
+    u_front_quad(mut m, f, pn, s0 - cw, s1 + cw, y0 - cw, y0, front_off, r, 0.0, 1.0, 0.94, 1.0)
+    u_front_quad(mut m, f, pn, s0 - cw, s0, y0, y1, front_off, r, 0.0, 0.06, 0.0, 1.0)
+    u_front_quad(mut m, f, pn, s1, s1 + cw, y0, y1, front_off, r, 0.94, 1.0, 0.0, 1.0)
+    // casing outer returns back to the wall plane (3 quads: top + sides)
+    let eu = u_kuv(r, 0.0, 0.02)
+    let eu2 = u_kuv(r, 1.0, 0.02)
+    let eu3 = u_kuv(r, 1.0, 0.06)
+    let eu4 = u_kuv(r, 0.0, 0.06)
+    m.quad(
+        f.pt(s0 - cw, y1 + cw, front_off), f.pt(s1 + cw, y1 + cw, front_off),
+        f.pt(s1 + cw, y1 + cw, 0.0), f.pt(s0 - cw, y1 + cw, 0.0), up, eu, eu2, eu3, eu4
+    )
+    m.quad(
+        f.pt(s0 - cw, y0 - cw, front_off), f.pt(s0 - cw, y1 + cw, front_off),
+        f.pt(s0 - cw, y1 + cw, 0.0), f.pt(s0 - cw, y0 - cw, 0.0), nd, eu, eu4, eu3, eu2
+    )
+    m.quad(
+        f.pt(s1 + cw, y0 - cw, front_off), f.pt(s1 + cw, y1 + cw, front_off),
+        f.pt(s1 + cw, y1 + cw, 0.0), f.pt(s1 + cw, y0 - cw, 0.0), pd, eu2, eu, eu4, eu3
+    )
+    // reveal ring from casing front to leaf (4 inward-facing quads)
+    let rv0 = u_kuv(r, 0.0, 0.0)
+    let rv1 = u_kuv(r, 0.04, 0.0)
+    let rv2 = u_kuv(r, 0.04, 1.0)
+    let rv3 = u_kuv(r, 0.0, 1.0)
+    m.quad(
+        f.pt(s0, y0, front_off), f.pt(s0, y0, leaf_off),
+        f.pt(s0, y1, leaf_off), f.pt(s0, y1, front_off), pd, rv0, rv1, rv2, rv3
+    )
+    m.quad(
+        f.pt(s1, y0, front_off), f.pt(s1, y0, leaf_off),
+        f.pt(s1, y1, leaf_off), f.pt(s1, y1, front_off), nd, rv1, rv0, rv3, rv2
+    )
+    m.quad(
+        f.pt(s0, y1, front_off), f.pt(s0, y1, leaf_off),
+        f.pt(s1, y1, leaf_off), f.pt(s1, y1, front_off), dn, rv1, rv0, rv3, rv2
+    )
+    m.quad(
+        f.pt(s0, y0, front_off), f.pt(s0, y0, leaf_off),
+        f.pt(s1, y0, leaf_off), f.pt(s1, y0, front_off), up, rv0, rv1, rv2, rv3
+    )
+    // recessed leaf, full kit cell UV
+    u_front_quad(mut m, f, pn, s0, s1, y0, y1, leaf_off, r, 0.0, 1.0, 0.0, 1.0)
+    // optional transom rail (front + underside + top)
+    if unit.transom {
+        let yt = y1 - DOOR_TRANSOM_H_M
+        let ra = yt - DOOR_TRANSOM_RAIL_H_M * 0.5
+        let rb = yt + DOOR_TRANSOM_RAIL_H_M * 0.5
+        let roff = leaf_off + 0.05
+        u_front_quad(mut m, f, pn, s0, s1, ra, rb, roff, r, 0.0, 1.0, 0.48, 0.52)
+        let tu0 = u_kuv(r, 0.0, 0.0)
+        let tu1 = u_kuv(r, 1.0, 0.0)
+        let tu2 = u_kuv(r, 1.0, 0.03)
+        let tu3 = u_kuv(r, 0.0, 0.03)
+        m.quad(f.pt(s0, ra, roff), f.pt(s1, ra, roff), f.pt(s1, ra, leaf_off), f.pt(s0, ra, leaf_off), dn, tu0, tu1, tu2, tu3)
+        m.quad(f.pt(s0, rb, roff), f.pt(s1, rb, roff), f.pt(s1, rb, leaf_off), f.pt(s0, rb, leaf_off), up, tu0, tu1, tu2, tu3)
+    }
+    // threshold steps (8 tris each, sit below y0 down to y0 - 0.12*steps)
+    let steps = if unit.step_count > 2u64 { 2u64 } else { unit.step_count }
+    let si = 0u64
+    while si < steps {
+        let sw = unit.w + 0.36 + 0.16 * si.to_f64()
+        let sa = s - sw * 0.5
+        let sb = s + sw * 0.5
+        let ya = y0 - DOOR_STEP_H_M * (si + 1u64).to_f64()
+        let yb = y0 - DOOR_STEP_H_M * si.to_f64()
+        let out = DOOR_STEP_OUT_M + 0.12 * si.to_f64()
+        u_front_quad(mut m, f, pn, sa, sb, ya, yb, out, r, 0.0, 1.0, 0.94, 1.0)
+        let su0 = u_kuv(r, 0.0, 0.95)
+        let su1 = u_kuv(r, 1.0, 0.95)
+        let su2 = u_kuv(r, 1.0, 1.0)
+        let su3 = u_kuv(r, 0.0, 1.0)
+        m.quad(f.pt(sa, yb, 0.0), f.pt(sb, yb, 0.0), f.pt(sb, yb, out), f.pt(sa, yb, out), up, su0, su1, su2, su3)
+        m.quad(f.pt(sa, ya, 0.0), f.pt(sa, ya, out), f.pt(sa, yb, out), f.pt(sa, yb, 0.0), nd, su0, su1, su2, su3)
+        m.quad(f.pt(sb, ya, 0.0), f.pt(sb, ya, out), f.pt(sb, yb, out), f.pt(sb, yb, 0.0), pd, su1, su0, su3, su2)
+        si += 1u64
+    }
+    door_unit_tris(unit)
+}
+
+// ---------------------------------------------------------------- sign unit
+
+/// Sign board box with real depth: front face shows the full kit sign cell
+/// (emissive mask mapped through the same UV rect), back/edges sample edge
+/// slices, two mounting brackets under the board bridge the 0.08 m standoff.
+/// Returns 20 tris (`SIGN_UNIT_TRIS`).
+pub fn sign_unit_mesh(mut m: MeshBuf, f: EdgeFrame, s: f64, y0: f64, kind: u64, w: f64, h: f64) -> u64 {
+    let r = kit_rect(kind)
+    let hw = w * 0.5
+    let s0 = s - hw
+    let s1 = s + hw
+    let y1 = y0 + h
+    let z0 = SIGN_STANDOFF_M
+    let z1 = z0 + SIGN_DEPTH_M
+    let pn = u_pn(f)
+    let pd = u_pd(f)
+    let nd = pd.scale(-1.0)
+    let up = u_up()
+    let dn = up.scale(-1.0)
+    let e00 = u_kuv(r, 0.0, 0.0)
+    let e10 = u_kuv(r, 1.0, 0.0)
+    let e11 = u_kuv(r, 1.0, 0.05)
+    let e01 = u_kuv(r, 0.0, 0.05)
+    // front face: full kit sign cell
+    u_front_quad(mut m, f, pn, s0, s1, y0, y1, z1, r, 0.0, 1.0, 0.0, 1.0)
+    // back face (toward wall)
+    u_front_quad(mut m, f, nd, s0, s1, y0, y1, z0, r, 0.0, 1.0, 0.0, 0.06)
+    // edges: top, bottom, left, right
+    m.quad(f.pt(s0, y1, z0), f.pt(s1, y1, z0), f.pt(s1, y1, z1), f.pt(s0, y1, z1), up, e00, e10, e11, e01)
+    m.quad(f.pt(s0, y0, z0), f.pt(s1, y0, z0), f.pt(s1, y0, z1), f.pt(s0, y0, z1), dn, e01, e11, e10, e00)
+    m.quad(f.pt(s0, y0, z0), f.pt(s0, y0, z1), f.pt(s0, y1, z1), f.pt(s0, y1, z0), nd, e00, e01, e11, e10)
+    m.quad(f.pt(s1, y0, z0), f.pt(s1, y0, z1), f.pt(s1, y1, z1), f.pt(s1, y1, z0), pd, e10, e11, e01, e00)
+    // two mounting brackets under the board (front + top per bracket)
+    let bw = SIGN_BRACKET_W_M
+    let bh = SIGN_BRACKET_H_M
+    let mut_bx = s0 + 0.18
+    let bx2 = s1 - 0.18
+    u_front_quad(mut m, f, pn, mut_bx - bw * 0.5, mut_bx + bw * 0.5, y0 - bh, y0, z0, r, 0.0, 0.05, 0.10, 0.70)
+    m.quad(f.pt(mut_bx - bw * 0.5, y0, 0.0), f.pt(mut_bx + bw * 0.5, y0, 0.0), f.pt(mut_bx + bw * 0.5, y0, z0), f.pt(mut_bx - bw * 0.5, y0, z0), up, e00, e01, e11, e10)
+    u_front_quad(mut m, f, pn, bx2 - bw * 0.5, bx2 + bw * 0.5, y0 - bh, y0, z0, r, 0.95, 1.0, 0.10, 0.70)
+    m.quad(f.pt(bx2 - bw * 0.5, y0, 0.0), f.pt(bx2 + bw * 0.5, y0, 0.0), f.pt(bx2 + bw * 0.5, y0, z0), f.pt(bx2 - bw * 0.5, y0, z0), up, e00, e01, e11, e10)
+    SIGN_UNIT_TRIS
+}
+
+// ---------------------------------------------------------------- cornice
+
+/// Ornament band along one edge segment `[s0, s1]` at bottom height `y`,
+/// height `h` and protrusion `out_m`. Front face is split into `tiles` quads
+/// (nominal tile width `h * aspect`, clamped 1..CORNICE_MAX_TILES and
+/// stretched evenly), each sampling the full ornament cell; plus underside,
+/// top and two end caps. Returns `2 * tiles + 8` tris.
+pub fn cornice_unit(mut m: MeshBuf, f: EdgeFrame, s0: f64, s1: f64, y: f64, h: f64, out_m: f64) -> u64 {
+    let len = s1 - s0
+    if len < 0.5 || h <= 0.01 || out_m <= 0.001 { return 0u64 }
+    let r = kit_rect(KIT_CORNICE_ORNAMENT)
+    let nominal = h * r.aspect
+    let raw = std.f64.round(len / fmax(nominal, 0.1))
+    let mut_tiles = if raw < 1.0 { 1u64 } else { raw.to_u64() }
+    if mut_tiles > CORNICE_MAX_TILES { mut_tiles = CORNICE_MAX_TILES }
+    let tw = len / mut_tiles.to_f64()
+    let pn = u_pn(f)
+    let pd = u_pd(f)
+    let nd = pd.scale(-1.0)
+    let up = u_up()
+    let dn = up.scale(-1.0)
+    let ti = 0u64
+    while ti < mut_tiles {
+        let sa = s0 + tw * ti.to_f64()
+        let sb = sa + tw
+        u_front_quad(mut m, f, pn, sa, sb, y, y + h, out_m, r, 0.0, 1.0, 0.0, 1.0)
+        ti += 1u64
+    }
+    let e00 = u_kuv(r, 0.0, 0.0)
+    let e10 = u_kuv(r, 1.0, 0.0)
+    let e11 = u_kuv(r, 1.0, 1.0)
+    let e01 = u_kuv(r, 0.0, 1.0)
+    // underside (faces down) + top (faces up)
+    m.quad(f.pt(s0, y, 0.0), f.pt(s1, y, 0.0), f.pt(s1, y, out_m), f.pt(s0, y, out_m), dn, e00, e10, e11, e01)
+    m.quad(f.pt(s0, y + h, 0.0), f.pt(s1, y + h, 0.0), f.pt(s1, y + h, out_m), f.pt(s0, y + h, out_m), up, e00, e10, e11, e01)
+    // end caps
+    m.quad(f.pt(s0, y, 0.0), f.pt(s0, y, out_m), f.pt(s0, y + h, out_m), f.pt(s0, y + h, 0.0), nd, e00, e01, e11, e10)
+    m.quad(f.pt(s1, y, 0.0), f.pt(s1, y, out_m), f.pt(s1, y + h, out_m), f.pt(s1, y + h, 0.0), pd, e10, e11, e01, e00)
+    2u64 * mut_tiles + 8u64
+}
+
+// ---------------------------------------------------------------- shutter
+
+/// Closed roller-shutter unit: recessed leaf at `+0.02 m` (full kit cell UV),
+/// head box front face at `+0.32 m` (0.28 m tall; front + underside + top +
+/// two end caps = 10 tris) and two guide rails (0.07 m wide, front at
+/// `+0.12 m` + inner face each = 8 tris). Returns 20 tris.
+pub fn shutter_unit(mut m: MeshBuf, f: EdgeFrame, s: f64, y0: f64, w: f64, h: f64, reveal_m: f64) -> u64 {
+    let r = kit_rect(KIT_SHUTTER_LEAF)
+    let hw = w * 0.5
+    let s0 = s - hw
+    let s1 = s + hw
+    let y1 = y0 + h
+    let d = if reveal_m > 0.001 { reveal_m } else { UNIT_REVEAL_M }
+    let leaf_off = UNIT_PROUD_M
+    let front_off = leaf_off + d
+    let head_h = fmin(SHUTTER_HEAD_H_M, h * 0.4)
+    let yh = y1 - head_h
+    let pn = u_pn(f)
+    let pd = u_pd(f)
+    let nd = pd.scale(-1.0)
+    let up = u_up()
+    let dn = up.scale(-1.0)
+    // leaf (full cell)
+    u_front_quad(mut m, f, pn, s0, s1, y0, yh, leaf_off, r, 0.0, 1.0, 0.0, 1.0)
+    // head box front face at the reveal front plane
+    u_front_quad(mut m, f, pn, s0, s1, yh, y1, front_off, r, 0.0, 1.0, 0.0, 0.10)
+    let e00 = u_kuv(r, 0.0, 0.0)
+    let e10 = u_kuv(r, 1.0, 0.0)
+    let e11 = u_kuv(r, 1.0, 0.06)
+    let e01 = u_kuv(r, 0.0, 0.06)
+    // head box underside (reveal soffit over the leaf), top, end caps
+    m.quad(f.pt(s0, yh, front_off), f.pt(s1, yh, front_off), f.pt(s1, yh, leaf_off), f.pt(s0, yh, leaf_off), dn, e00, e10, e11, e01)
+    m.quad(f.pt(s0, y1, front_off), f.pt(s1, y1, front_off), f.pt(s1, y1, leaf_off), f.pt(s0, y1, leaf_off), up, e00, e10, e11, e01)
+    m.quad(f.pt(s0, yh, leaf_off), f.pt(s0, yh, front_off), f.pt(s0, y1, front_off), f.pt(s0, y1, leaf_off), nd, e00, e01, e11, e10)
+    m.quad(f.pt(s1, yh, leaf_off), f.pt(s1, yh, front_off), f.pt(s1, y1, front_off), f.pt(s1, y1, leaf_off), pd, e10, e11, e01, e00)
+    // guide rails: left s0..s0+rw, right s1-rw..s1, front + inner face
+    let rw = fmin(SHUTTER_RAIL_W_M, w * 0.12)
+    let rail_off = leaf_off + 0.10
+    u_front_quad(mut m, f, pn, s0, s0 + rw, y0, yh, rail_off, r, 0.0, 0.08, 0.0, 1.0)
+    m.quad(f.pt(s0 + rw, y0, rail_off), f.pt(s0 + rw, y0, leaf_off), f.pt(s0 + rw, yh, leaf_off), f.pt(s0 + rw, yh, rail_off), pd, e00, e01, e11, e10)
+    u_front_quad(mut m, f, pn, s1 - rw, s1, y0, yh, rail_off, r, 0.92, 1.0, 0.0, 1.0)
+    m.quad(f.pt(s1 - rw, y0, rail_off), f.pt(s1 - rw, y0, leaf_off), f.pt(s1 - rw, yh, leaf_off), f.pt(s1 - rw, yh, rail_off), nd, e10, e11, e01, e00)
+    SHUTTER_UNIT_TRIS
+}
+
+// ---------------------------------------------------------------- awning
+
+/// Sloped fabric awning: sheet from wall at `y_top` out `out_m` and down
+/// `drop_m`, valance (0.20 m) at the outer edge, two side triangles and two
+/// support arms. Full awning cell UV on the sheet; returns 12 tris.
+pub fn awning_unit(mut m: MeshBuf, f: EdgeFrame, s: f64, y_top: f64, w: f64, out_m: f64, drop_m: f64) -> u64 {
+    let r = kit_rect(KIT_AWNING_FABRIC)
+    let hw = w * 0.5
+    let s0 = s - hw
+    let s1 = s + hw
+    let zw = UNIT_PROUD_M
+    let y_bot = y_top - drop_m
+    let y_val = y_bot - AWNING_VALANCE_M
+    let pn = u_pn(f)
+    let pd = u_pd(f)
+    let nd = pd.scale(-1.0)
+    let up = u_up()
+    let dn = up.scale(-1.0)
+    let desired = pn.scale(fmax(drop_m, 0.05)).add(up.scale(fmax(out_m - zw, 0.05)))
+    let desired_dn = desired.scale(-1.0)
+    // sloped sheet, full cell UV (top of image at wall, scalloped bottom at outer edge)
+    m.quad(
+        f.pt(s0, y_bot, out_m), f.pt(s1, y_bot, out_m), f.pt(s1, y_top, zw), f.pt(s0, y_top, zw),
+        desired, u_kuv(r, 0.0, 1.0), u_kuv(r, 1.0, 1.0), u_kuv(r, 1.0, 0.0), u_kuv(r, 0.0, 0.0)
+    )
+    // underside
+    m.quad(
+        f.pt(s0, y_bot, out_m), f.pt(s1, y_bot, out_m), f.pt(s1, y_top, zw), f.pt(s0, y_top, zw),
+        desired_dn, u_kuv(r, 0.0, 0.90), u_kuv(r, 0.10, 0.90), u_kuv(r, 0.10, 0.86), u_kuv(r, 0.0, 0.86)
+    )
+    // valance at the outer edge (vertical, faces out)
+    u_front_quad(mut m, f, pn, s0, s1, y_val, y_bot, out_m, r, 0.0, 1.0, 0.78, 1.0)
+    // side triangles closing the profile at s0 / s1
+    let c0 = u_kuv(r, 0.0, 0.0)
+    let c1 = u_kuv(r, 0.04, 0.0)
+    let c2 = u_kuv(r, 0.04, 0.10)
+    m.oriented_tri(
+        f.pt(s0, y_top, zw), f.pt(s0, y_bot, out_m), f.pt(s0, y_bot, zw), nd, c0, c1, c2
+    )
+    m.oriented_tri(
+        f.pt(s1, y_top, zw), f.pt(s1, y_bot, out_m), f.pt(s1, y_bot, zw), pd, c0, c1, c2
+    )
+    // support arms (two quads)
+    let arm0 = s0 + 0.10
+    let arm1 = s1 - 0.10
+    let arm_h = 0.05
+    m.quad(
+        f.pt(arm0, y_bot - arm_h, out_m), f.pt(arm1, y_bot - arm_h, out_m),
+        f.pt(arm1, y_bot, out_m), f.pt(arm0, y_bot, out_m), dn, c0, c1, c2, c2
+    )
+    m.quad(
+        f.pt(arm0, y_top - drop_m * 0.5 - arm_h, zw), f.pt(arm1, y_top - drop_m * 0.5 - arm_h, zw),
+        f.pt(arm1, y_top - drop_m * 0.5, zw), f.pt(arm0, y_top - drop_m * 0.5, zw), dn, c0, c1, c2, c2
+    )
+    AWNING_UNIT_TRIS
+}
+
+// ---------------------------------------------------------------- placement
+
+/// Kit placement configuration (`KitUnits.default()`): reveal 0.30 m,
+/// cornice 0.42 x 0.18 m, sign 2.0 m wide, awning 0.95 x 0.42 m.
+@derive(Copy, Eq)
+pub struct KitUnits {
+    pub enabled: bool
+    pub reveal_m: f64
+    pub cornice_h_m: f64
+    pub cornice_out_m: f64
+    pub sign_w_m: f64
+    pub awning_out_m: f64
+    pub awning_drop_m: f64
+}
+
+/// Default kit placement config.
+pub fn KitUnits.default() -> KitUnits {
+    KitUnits {
+        enabled: true
+        reveal_m: UNIT_REVEAL_M
+        cornice_h_m: CORNICE_DEFAULT_H_M
+        cornice_out_m: CORNICE_DEFAULT_OUT_M
+        sign_w_m: SIGN_DEFAULT_W_M
+        awning_out_m: AWNING_OUT_M
+        awning_drop_m: AWNING_DROP_M
+    }
+}
+
+/// Counts / triangles added by `add_building_polygon_kit` for one building.
+@derive(Copy, Eq)
+pub struct KitStats {
+    pub doors: u64
+    pub signs: u64
+    pub cornices: u64
+    pub shutters: u64
+    pub awnings: u64
+    pub tris: u64
+    pub applied: bool
+}
+
+fn kit_stats_zero() -> KitStats {
+    KitStats { doors: 0u64, signs: 0u64, cornices: 0u64, shutters: 0u64, awnings: 0u64, tris: 0u64, applied: false }
+}
+
+/// Adds the near-band kit units for one cleaned ring building into
+/// `cm.kit_door` / `kit_sign` / `kit_cornice` / `kit_shutter` / `kit_awning`.
+///
+/// Rule (pure, no road data): longest cleaned ring edge = frontage.
+/// - residential (brick/render/siding): door (bay `door_bay(style)`) + one
+///   shutter on the next bay (when the edge has >= 2 bays);
+/// - commercial/civic (grid/warehouse/civic): door + fascia sign centred over
+///   the door (bottom `door_top + 0.22`, width `sign_w_m`, height from the
+///   cell aspect) + awning over the door (top `door_top + 0.10`);
+/// - every style with `h >= KIT_CORNICE_MIN_H_M` gets one cornice band along
+///   the frontage at `y = h - cornice_h - 0.10`;
+/// - `STYLE_GLASS` and `LOD != LOD_NEAR` add nothing; `spec.house` works
+///   (residential house gets door + shutter + cornice when tall enough).
+///
+/// Never touches `upper`/`front`/`roofs`/`pitched`/`gables`/`relief`/`units`/
+/// `extras`; `cast_shadow = false` on every kit draw; sign geometry lives in
+/// its own buffer for the emissive lightbox map (KI-56).
+pub fn add_building_polygon_kit(
+    mut cm: CityMesh, rings: [Vec<P2>], spec: BuildingSpec, ku: KitUnits
+) -> KitStats {
+    let zero = kit_stats_zero()
+    if !ku.enabled { return zero }
+    if rings.len() == 0u64 { return zero }
+    let style = spec.style % STYLE_COUNT
+    let class = kit_style_class(style)
+    if class == KIT_CLASS_NONE { return zero }
+    if (spec.lod % LOD_BAND_COUNT) != LOD_NEAR { return zero }
+    let (ring_v, cst) = clean_ring(rings[0].view_of(), 0.10, 0.02)
+    if !cst.ok { return zero }
+    let ring = ring_v.view_of()
+    let n = ring.len()
+    if n < 3u64 { return zero }
+    // frontage = longest edge (ties: lowest index)
+    let mut_best = 0u64
+    let mut_best_len = 0.0
+    let ei = 0u64
+    while ei < n {
+        let a = ring[ei]
+        let b = ring[(ei + 1u64) % n]
+        let l = p2_dist(a, b)
+        if l > mut_best_len {
+            mut_best_len = l
+            mut_best = ei
+        }
+        ei += 1u64
+    }
+    if mut_best_len < KIT_MIN_EDGE_M { return zero }
+    let fa = ring[mut_best]
+    let fb = ring[(mut_best + 1u64) % n]
+    let ff = edge_frame(fa, fb)
+    let len = ff.len
+    let mf = metric_fit(style, spec.variant, spec.h)
+    let bayw = len / fmax(1.0, std.f64.floor(len / mf.bay_m))
+    let bays_f = std.f64.floor(len / mf.bay_m)
+    let bays = if bays_f < 1.0 { 1u64 } else { bays_f.to_u64() }
+    let db = door_bay(style) % bays
+    let mut_s_door = (db.to_f64() + 0.5) * bayw
+    let seed = spec.seed
+    let mut_doors = 0u64
+    let mut_signs = 0u64
+    let mut_cornices = 0u64
+    let mut_shutters = 0u64
+    let mut_awnings = 0u64
+    let mut_tris = 0u64
+    // ---- door
+    let mut_door_top = 0.0
+    let mut_have_door = false
+    let du = door_unit_for(style, 0u64, spec.variant, seed)
+    if du is .Some(unit) {
+        let steps = if unit.step_count > 2u64 { 2u64 } else { unit.step_count }
+        let y0 = DOOR_STEP_H_M * steps.to_f64()
+        let hw = unit.w * 0.5
+        if mut_s_door - hw >= 0.35 && mut_s_door + hw <= len - 0.35 {
+            let t = door_unit_mesh(mut cm.kit_door, ff, mut_s_door, y0, unit)
+            mut_doors += 1u64
+            mut_tris += t
+            mut_door_top = y0 + unit.h
+            mut_have_door = true
+        }
+    }
+    // ---- residential: one shutter on the next bay
+    if class == KIT_CLASS_RESIDENTIAL && bays >= 2u64 {
+        let sb = (db + 1u64) % bays
+        let sh_s = (sb.to_f64() + 0.5) * bayw
+        let sh_w = fmin(SHUTTER_DEFAULT_W_M, bayw - 0.45)
+        if sh_w >= 0.80 && sh_s - sh_w * 0.5 >= 0.25 && sh_s + sh_w * 0.5 <= len - 0.25 {
+            let t = shutter_unit(mut cm.kit_shutter, ff, sh_s, DOOR_STEP_H_M, sh_w, SHUTTER_DEFAULT_H_M, ku.reveal_m)
+            mut_shutters += 1u64
+            mut_tris += t
+        }
+    }
+    // ---- commercial/civic: fascia sign over the door + awning
+    if class == KIT_CLASS_COMMERCIAL && mut_have_door {
+        let sign = element_for(style, KIT_ROLE_SIGN, seed + 5u64)
+        if sign is .Some(sr) {
+            let sw = fmin(ku.sign_w_m, len - 0.60)
+            let sh = sw / fmax(sr.aspect, 0.5)
+            let s_bottom = mut_door_top + 0.22
+            if sw >= 0.80 && mut_s_door - sw * 0.5 >= 0.30 && mut_s_door + sw * 0.5 <= len - 0.30 {
+                let t2 = sign_unit_mesh(mut cm.kit_sign, ff, mut_s_door, s_bottom, sr.kind, sw, sh)
+                mut_signs += 1u64
+                mut_tris += t2
+            }
+        }
+        let aw = fmin(AWNING_DEFAULT_W_M, len - 0.60)
+        let a_top = mut_door_top + 0.10
+        if aw >= 1.20 && mut_s_door - aw * 0.5 >= 0.30 && mut_s_door + aw * 0.5 <= len - 0.30 {
+            let t3 = awning_unit(mut cm.kit_awning, ff, mut_s_door, a_top, aw, ku.awning_out_m, ku.awning_drop_m)
+            mut_awnings += 1u64
+            mut_tris += t3
+        }
+    }
+    // ---- cornice band on the top storey (frontage edge)
+    if spec.h >= KIT_CORNICE_MIN_H_M {
+        let cy = spec.h - ku.cornice_h_m - 0.10
+        let ca = 0.06
+        let cb = len - 0.06
+        if cy > 2.8 && cb - ca >= 1.0 {
+            let t4 = cornice_unit(mut cm.kit_cornice, ff, ca, cb, cy, ku.cornice_h_m, ku.cornice_out_m)
+            if t4 > 0u64 {
+                mut_cornices += 1u64
+                mut_tris += t4
+            }
+        }
+    }
+    cm.kit_door_units += mut_doors
+    cm.kit_sign_units += mut_signs
+    cm.kit_cornice_units += mut_cornices
+    cm.kit_shutter_units += mut_shutters
+    cm.kit_awning_units += mut_awnings
+    cm.kit_tris += mut_tris
+    let total = mut_doors + mut_signs + mut_cornices + mut_shutters + mut_awnings
+    KitStats {
+        doors: mut_doors
+        signs: mut_signs
+        cornices: mut_cornices
+        shutters: mut_shutters
+        awnings: mut_awnings
+        tris: mut_tris
+        applied: total > 0u64
+    }
+}
+
+/// Triangle count of the kit unit hi-stat summary `kit_stats_total` helper:
+/// sum of the per-role counts (not tris).
+pub fn kit_stats_units(k: KitStats) -> u64 {
+    k.doors + k.signs + k.cornices + k.shutters + k.awnings
+}
+
+/// Explicit unit-count summary for the placement rule table (`F1`/`F2`):
+/// returns `(doors, signs, cornices, shutters, awnings)` expected for one
+/// near-band building of `style` with a long-enough frontage and `height`.
+pub fn kit_rule_units(style: u64, height_m: f64, bays: u64) -> (u64, u64, u64, u64, u64) {
+    let s = style % STYLE_COUNT
+    let class = kit_style_class(s)
+    if class == KIT_CLASS_NONE { return (0u64, 0u64, 0u64, 0u64, 0u64) }
+    let doors = 1u64
+    let signs = if class == KIT_CLASS_COMMERCIAL { 1u64 } else { 0u64 }
+    let shutters = if class == KIT_CLASS_RESIDENTIAL && bays >= 2u64 { 1u64 } else { 0u64 }
+    let awnings = if class == KIT_CLASS_COMMERCIAL { 1u64 } else { 0u64 }
+    let cornices = if height_m >= KIT_CORNICE_MIN_H_M { 1u64 } else { 0u64 }
+    (doors, signs, cornices, shutters, awnings)
+}

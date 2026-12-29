@@ -2228,6 +2228,11 @@ pub fn city_mesh_draws(cm: CityMesh) -> u64 {
         if cm.extras[k].indices.len() > 0u64 { n += 1u64 }
         k += 1u64
     }
+    if cm.kit_door.indices.len() > 0u64 { n += 1u64 }
+    if cm.kit_sign.indices.len() > 0u64 { n += 1u64 }
+    if cm.kit_cornice.indices.len() > 0u64 { n += 1u64 }
+    if cm.kit_shutter.indices.len() > 0u64 { n += 1u64 }
+    if cm.kit_awning.indices.len() > 0u64 { n += 1u64 }
     n
 }
 

@@ -1241,6 +1241,7 @@ priv fn build_notes() -> str {
     b.push_str("- v0.5.0 lights: deeper per-room gradient (3-stop, stronger ceiling line + under-glow, lamp glows, per-room colour temperature, corner vignette, six furniture silhouettes, TV/screen cool glow, stronger blinds/curtains); storefront emissive shelves/counter/pendant silhouettes; room_luma_std per style in `emissive_probes.tsv`, pane_std in `storefront_stats.tsv`.\n")
     b.push_str("- v0.5.0 cleanup: corbel tops embedded 0.01 m into slabs/sills (no coplanar z-fight), roof-unit lids/legs/grounded chiller pipe, clean `NO. N` address plaque texture helper (`address_plaque_texture`, 72x24; no plaque mesh added to CityMesh).\n")
     b.push_str("- v0.8.0 scanned substrate (`tests/fixtures/substrate/`, 15 PNGs, 7.0 MB): `scripts/gen_substrate_tiles.py` downloads/verifies the sha-pinned CC0 sources in `scripts/material_sources.json` (Poly Haven `red_brick_03`, `white_sandstone_blocks_02`, `roof_slates_03`, `bitumen`; ambientCG `Plaster001`), rasterises 512² albedo/normal/ORM tiles (`manifest.tsv` pins bytes + sha256, `SOURCES.md` derivation + stats). `v08_tiles.tsv` pins, per style default variant/wear: wall/ORM/normal/gable/roof/pitched/roof_orm sha256, wall alpha-0 permille (outer window opening mask), ORM alpha-0 permille (pane-only mask), and wear-mask coverage / mean delta probes (under-sill full tile, cornice top 4.8 m strip, plinth bottom 4.8 m strip). `v08_png_hashes.tsv` + `v08_*.png` pin five baked tiles (brick wall/ORM, grid wall, civic pitched, bitumen flat roof). `v08_rules.tsv` records the wear_for table, extras density table, relief defaults/constants and substrate mapping. `v08_relief.tsv` records window cell counts / relief tris for 4 masonry styles x edge lengths 8/12/20 m at 12 m height (12 windows = 240 tris for brick 12 m). `v08_sites.tsv` records the near-band (80 m dense-cluster camera) relief budget per fixture site over `rings_995.txt`: res 57 near rings / 26,980 tris, ind 8 / 3,040, golden 42 / 17,540, loop 20 / 48,700 — all <= 150,000 budget; the 995-ring flat-roof checker stays 995/995. Old v0.7.0 tables/PNGs are byte-identical (the legacy non-`_sub` API is unchanged; the `--tiles-dir` default bake uses `facade_texture_set_wear_sub` with these fixtures).\n")
+    b.push_str("- v0.9.0 kit atlas (`tests/fixtures/kit/`, 4 PNGs + kit_atlas.json + SOURCES.md): 0Q Qwen kit (9 cells: door_panel6/door_glazed/door_double, sign_bakery/sign_coffee/sign_books, cornice_ornament, shutter_leaf, awning_fabric; 1024² albedo + 1024² normal + 512² ORM + 512² emissive = 8.5 MiB raw / 10.0 MiB decoded RGBA base / 13.3 MiB with mips; provenance courtesy record only per Wave 14 D8). `kit/atlas_manifest.tsv` pins PNG dims/bytes/sha256; `kit/cells.tsv` pins the 9 rects/roles/source shas and the tests compare `kit_rect(kind)`/`kit_atlas_info()`/`kit_source_sha256` against it. `v09_units.tsv` pins the 9 unit-mesh cases (door residential/commercial/civic2, sign bakery/coffee, cornice 12 m/44 m cap, shutter, awning): tri counts, offsets (`max_off` 0.32 door/shutter = 0.02 proud + 0.30 reveal; 0.18 sign/cornice, 0.95 awning), s/y spans, UV rect bounds. `v09_placements.tsv` pins the typology rule result per style on a 12x10 m h=12 ring (residential: 1 door + 1 shutter + 1 cornice; commercial/civic/warehouse: 1 door + 1 sign + 1 awning + 1 cornice; glass: 0; tris 80/98/106). `v09_masks.tsv` pins the mask split per style variant 0: ORM pane-mask zeros, `orm_open` opening-mask zeros, casing pixels (pane 255 & open 0), RGBA hashes of `orm_pane`/`orm_open` and base ORM. `v09_sites.tsv` pins the near-band (80 m dense-cluster camera) kit budget per fixture site over `rings_995.txt`: res 57 near rings 4,418 tris (doors 56, signs 7, cornice 37, shutters 41, awnings 7), ind 8 / 458, golden 42 / 2,930, loop 20 / 1,718 — all <= 8,000 budget; the 995-ring flat-roof checker stays 995/995. Existing v0.7/v0.8 tables and PNGs are byte-identical (kit units are opt-in via `add_building_polygon_kit`; legacy paths unchanged).\n")
     b.push_str("\n## Regenerating\n\n")
     b.push_str("Run the command above from the repo root; it rewrites every fixture and this file.\n")
     b.to_str() ?? ""
@@ -1806,6 +1807,251 @@ priv fn gen_v08_sites() -> str needs { std.sys.Fs } {
     out.to_str() ?? ""
 }
 
+// ---------------------------------------------------------------- v0.9.0 probes (Wave 14 Phase 2)
+
+priv struct V09Off {
+    min_off: f64
+    max_off: f64
+    min_s: f64
+    max_s: f64
+    min_y: f64
+    max_y: f64
+    min_u: f64
+    max_u: f64
+    min_v: f64
+    max_v: f64
+}
+
+priv fn v09_box(m: MeshBuf, f: EdgeFrame) -> V09Off {
+    let mut_min_off = 1.0e9
+    let mut_max_off = -1.0e9
+    let mut_min_s = 1.0e9
+    let mut_max_s = -1.0e9
+    let mut_min_y = 1.0e9
+    let mut_max_y = -1.0e9
+    let mut_min_u = 1.0e9
+    let mut_max_u = -1.0e9
+    let mut_min_v = 1.0e9
+    let mut_max_v = -1.0e9
+    let nv = m.positions.len() / 3u64
+    let i = 0u64
+    while i < nv {
+        let px = m.positions[i * 3u64].to_f64()
+        let py = m.positions[i * 3u64 + 1u64].to_f64()
+        let pz = m.positions[i * 3u64 + 2u64].to_f64()
+        let off = (px - f.bx) * f.nx + (pz - f.bz) * f.nz
+        let s = (px - f.bx) * f.dx + (pz - f.bz) * f.dz
+        let u = m.uvs[i * 2u64].to_f64()
+        let v = m.uvs[i * 2u64 + 1u64].to_f64()
+        if off < mut_min_off { mut_min_off = off }
+        if off > mut_max_off { mut_max_off = off }
+        if s < mut_min_s { mut_min_s = s }
+        if s > mut_max_s { mut_max_s = s }
+        if py < mut_min_y { mut_min_y = py }
+        if py > mut_max_y { mut_max_y = py }
+        if u < mut_min_u { mut_min_u = u }
+        if u > mut_max_u { mut_max_u = u }
+        if v < mut_min_v { mut_min_v = v }
+        if v > mut_max_v { mut_max_v = v }
+        i += 1u64
+    }
+    V09Off {
+        min_off: mut_min_off, max_off: mut_max_off,
+        min_s: mut_min_s, max_s: mut_max_s,
+        min_y: mut_min_y, max_y: mut_max_y,
+        min_u: mut_min_u, max_u: mut_max_u,
+        min_v: mut_min_v, max_v: mut_max_v
+    }
+}
+
+priv fn v09_unit_row(mut out: std.bytes.Bytes, case_name: str, kind: u64, tris: u64, m: MeshBuf, f: EdgeFrame) -> () {
+    let b = v09_box(m, f)
+    out.push_str("${case_name}\t${kind}\t${tris}\t${mesh_tris(m)}\t${fmt_dec(b.min_off, 3)}\t${fmt_dec(b.max_off, 3)}\t${fmt_dec(b.min_s, 3)}\t${fmt_dec(b.max_s, 3)}\t${fmt_dec(b.min_y, 3)}\t${fmt_dec(b.max_y, 3)}\t${fmt_dec(b.min_u, 5)}\t${fmt_dec(b.max_u, 5)}\t${fmt_dec(b.min_v, 5)}\t${fmt_dec(b.max_v, 5)}\n")
+}
+
+priv fn gen_v09_units() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("case\tkind\ttris\tmesh_tris\tmin_off\tmax_off\tmin_s\tmax_s\tmin_y\tmax_y\tmin_u\tmax_u\tmin_v\tmax_v\n")
+    let ring = rect_ring(12.0, 10.0)
+    let f = edge_frame(ring[1], ring[2])
+    let f12 = edge_frame(ring[0], ring[1])
+    let wide = rect_ring(44.0, 10.0)
+    let f44 = edge_frame(wide[0], wide[1])
+    let du = door_unit_for(STYLE_BRICK, 0u64, 0u64, 0u64)
+    if du is .Some(unit) {
+        let m = mesh_new()
+        let t = door_unit_mesh(mut m, f, 5.0, 0.12, unit)
+        v09_unit_row(mut out, "door_residential", unit.kind, t, m, f)
+    }
+    let dg = door_unit_for(STYLE_GRID, 0u64, 0u64, 0u64)
+    if dg is .Some(unit) {
+        let m2 = mesh_new()
+        let t2 = door_unit_mesh(mut m2, f, 5.0, 0.12, unit)
+        v09_unit_row(mut out, "door_commercial", unit.kind, t2, m2, f)
+    }
+    let dc = door_unit_for(STYLE_CIVIC, 0u64, 0u64, 0u64)
+    if dc is .Some(unit) {
+        let m3 = mesh_new()
+        let t3 = door_unit_mesh(mut m3, f, 5.0, 0.24, unit)
+        v09_unit_row(mut out, "door_civic2", unit.kind, t3, m3, f)
+    }
+    let rs = kit_rect(KIT_SIGN_BAKERY)
+    let ms = mesh_new()
+    let ts = sign_unit_mesh(mut ms, f, 5.0, 2.49, KIT_SIGN_BAKERY, 2.0, 2.0 / rs.aspect)
+    v09_unit_row(mut out, "sign_bakery", KIT_SIGN_BAKERY, ts, ms, f)
+    let rc = kit_rect(KIT_SIGN_COFFEE)
+    let ms2 = mesh_new()
+    let ts2 = sign_unit_mesh(mut ms2, f, 5.0, 2.49, KIT_SIGN_COFFEE, 2.0, 2.0 / rc.aspect)
+    v09_unit_row(mut out, "sign_coffee", KIT_SIGN_COFFEE, ts2, ms2, f)
+    let mc = mesh_new()
+    let tc = cornice_unit(mut mc, f12, 0.06, 11.94, 10.0, 0.42, 0.18)
+    v09_unit_row(mut out, "cornice_12", KIT_CORNICE_ORNAMENT, tc, mc, f12)
+    let mc2 = mesh_new()
+    let tc2 = cornice_unit(mut mc2, f44, 0.06, 43.94, 10.0, 0.42, 0.18)
+    v09_unit_row(mut out, "cornice_44", KIT_CORNICE_ORNAMENT, tc2, mc2, f44)
+    let msh = mesh_new()
+    let tsh = shutter_unit(mut msh, f, 5.0, 0.12, 1.6, 1.95, 0.30)
+    v09_unit_row(mut out, "shutter", KIT_SHUTTER_LEAF, tsh, msh, f)
+    let ma = mesh_new()
+    let ta = awning_unit(mut ma, f, 5.0, 2.4, 2.6, 0.95, 0.42)
+    v09_unit_row(mut out, "awning", KIT_AWNING_FABRIC, ta, ma, f)
+    out.to_str() ?? ""
+}
+
+priv fn gen_v09_placements() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tname\tclass\th\tdoors\tsigns\tcornices\tshutters\tawnings\ttris\trule_doors\trule_signs\trule_cornices\trule_shutters\trule_awnings\n")
+    let ring = rect_ring(12.0, 10.0)
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let cm = city_mesh_new()
+        let rs = Vec.with_capacity<Vec<P2>>(1u64)
+        rs.push(ring.clone())
+        let spec = BuildingSpec {
+            x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: 12.0, yaw: 0.0, style: s,
+            variant: 0u64, seed: 1001u64, pitched: false, balconies: false,
+            awning: false, roof: ROOF_FLAT, lod: LOD_NEAR, house: false
+        }
+        let st = add_building_polygon_kit(mut cm, rs.view_of(), spec, KitUnits.default())
+        let (rd, rsg, rc, rsh, ra) = kit_rule_units(s, 12.0, 3u64)
+        out.push_str("${s}\t${style_name(s)}\t${kit_style_class(s)}\t12.0\t${st.doors}\t${st.signs}\t${st.cornices}\t${st.shutters}\t${st.awnings}\t${st.tris}\t${rd}\t${rsg}\t${rc}\t${rsh}\t${ra}\n")
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn gen_v09_masks() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("style\tname\tpane_zero\topen_zero\tcasing_px\tpane_sha\topen_sha\torm_sha\n")
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let orm = orm_texture(s, 0u64)
+        let split = wall_mask_split(orm, s, 0u64)
+        let mut_casing = 0u64
+        let n = split.orm_w * split.orm_h
+        let i = 0u64
+        while i < n {
+            let at = i * 4u64 + 3u64
+            if split.orm_pane.rgba[at] == 255u8 && split.orm_open.rgba[at] == 0u8 { mut_casing += 1u64 }
+            i += 1u64
+        }
+        out.push_str("${s}\t${style_name(s)}\t${split.pane_zero_px}\t${split.open_zero_px}\t${mut_casing}\t${sha_hex(split.orm_pane.rgba)}\t${sha_hex(split.orm_open.rgba)}\t${sha_hex(orm.rgba)}\n")
+        s += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn gen_v09_sites() -> str needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("site\trings\tnear_rings\tdoors\tsigns\tcornices\tshutters\tawnings\tkit_tris\tbudget_tris\n")
+    let txt = try { std.sys.Fs.read_text("tests/fixtures/rings_995.txt") ? } catch { _ => "" }
+    if txt == "" { return out.to_str() ?? "" }
+    let names: [str; 4] = ["chicago_res", "chicago_ind", "golden", "loop"]
+    let si = 0u64
+    while si < 4u64 {
+        let all = Vec.with_capacity<V08SiteRing>(600u64)
+        for line in txt.lines() {
+            let t = line.split(" ")
+            if t.len() >= 8u64 && t[0] == names[si] {
+                let npts = parse_u64_g(t[6])
+                if t.len() >= 7u64 + 2u64 * npts {
+                    let ring = Vec.with_capacity<P2>(npts)
+                    let k = 0u64
+                    while k < npts {
+                        ring.push(P2.new(parse_f64_g(t[7u64 + 2u64 * k]), parse_f64_g(t[8u64 + 2u64 * k])))
+                        k += 1u64
+                    }
+                    let id = parse_u64_g(t[1])
+                    let levels = parse_f64_g(t[2])
+                    let height = parse_f64_g(t[3])
+                    let area = std.f64.abs(signed_area(ring.view_of()))
+                    let storeys_f = if levels >= 1.0 { clamp(levels, 1.0, 8.0) } else if area < 70.0 { 1.0 } else if area < 190.0 { 2.0 } else if area < 600.0 { 3.0 } else { 4.0 }
+                    let storeys = storeys_f.to_u64()
+                    let style = if storeys <= 2u64 { STYLE_BRICK } else if storeys <= 4u64 { STYLE_CIVIC } else { STYLE_GRID }
+                    let house = storeys <= 2u64
+                    let hh = if height > 0.0 { clamp(height, 3.0, 90.0) } else { clamp(storeys_f * 3.1, 3.0, 90.0) }
+                    let c = ring_centroid(ring.view_of())
+                    all.push(V08SiteRing { id: id, ring: ring, cx: c.x, cz: c.z, hh: hh, style: style, house: house })
+                }
+            }
+        }
+        let mut_cam_i = 0u64
+        let mut_cam_cnt = 0u64
+        let i0 = 0u64
+        while i0 < all.len() {
+            let mut_cnt = 0u64
+            let j0 = 0u64
+            while j0 < all.len() {
+                let dx = all[j0].cx - all[i0].cx
+                let dz = all[j0].cz - all[i0].cz
+                if dx * dx + dz * dz <= 6400.0 { mut_cnt += 1u64 }
+                j0 += 1u64
+            }
+            if mut_cnt > mut_cam_cnt || (mut_cnt == mut_cam_cnt && all[i0].id < all[mut_cam_i].id) {
+                mut_cam_cnt = mut_cnt
+                mut_cam_i = i0
+            }
+            i0 += 1u64
+        }
+        let cam_x = all[mut_cam_i].cx
+        let cam_z = all[mut_cam_i].cz
+        let mut_cm = city_mesh_new()
+        let mut_near = 0u64
+        let mut_d = 0u64
+        let mut_sg = 0u64
+        let mut_co = 0u64
+        let mut_sh = 0u64
+        let mut_aw = 0u64
+        let mut_tris = 0u64
+        let i1 = 0u64
+        while i1 < all.len() {
+            let dx = all[i1].cx - cam_x
+            let dz = all[i1].cz - cam_z
+            if dx * dx + dz * dz <= 6400.0 {
+                let spec = BuildingSpec {
+                    x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: all[i1].hh, yaw: 0.0,
+                    style: all[i1].style, variant: all[i1].id % VARIANTS, seed: all[i1].id, pitched: false,
+                    balconies: false, awning: false, roof: ROOF_AUTO, lod: LOD_NEAR, house: all[i1].house
+                }
+                let rs = Vec.with_capacity<Vec<P2>>(1u64)
+                rs.push(all[i1].ring.clone())
+                let st = add_building_polygon_kit(mut mut_cm, rs.view_of(), spec, KitUnits.default())
+                mut_near += 1u64
+                mut_d += st.doors
+                mut_sg += st.signs
+                mut_co += st.cornices
+                mut_sh += st.shutters
+                mut_aw += st.awnings
+                mut_tris += st.tris
+            }
+            i1 += 1u64
+        }
+        out.push_str("${names[si]}\t${all.len()}\t${mut_near}\t${mut_d}\t${mut_sg}\t${mut_co}\t${mut_sh}\t${mut_aw}\t${mut_tris}\t${KIT_SITE_BUDGET_TRIS}\n")
+        si += 1u64
+    }
+    out.to_str() ?? ""
+}
+
 priv fn write_v08_pngs(sub: Substrate) -> (bool, str) needs { std.sys.Fs } {
     let mut_ok = true
     let out = std.bytes.Bytes.new()
@@ -1865,6 +2111,11 @@ priv fn write_all() -> bool needs { std.sys.Fs } {
     if !save_text("tests/fixtures/v08_sites.tsv", gen_v08_sites()) { mut_ok = false }
     let (png_ok, _ph) = write_v08_pngs(sub)
     if !png_ok { mut_ok = false }
+    // v0.9.0 (Wave 14 Phase 2): kit atlas units, placement, mask split
+    if !save_text("tests/fixtures/v09_units.tsv", gen_v09_units()) { mut_ok = false }
+    if !save_text("tests/fixtures/v09_placements.tsv", gen_v09_placements()) { mut_ok = false }
+    if !save_text("tests/fixtures/v09_masks.tsv", gen_v09_masks()) { mut_ok = false }
+    if !save_text("tests/fixtures/v09_sites.tsv", gen_v09_sites()) { mut_ok = false }
     mut_ok
 }
 

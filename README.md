@@ -15,12 +15,14 @@ saw-tooth, mansard roofs with closed overhangs), day-interior layering and
 LOD bands (near / mid / far) — without any model files or textures shipped
 with the app.
 
-Status: **v0.8.0** (Blood 0.0.19; Wave 13 Phase 2 — scanned CC0 substrate +
-roof tiles composited under the painted window/relief layers, `WindowRelief`
-geometric reveal + recessed painted window unit at 0.30 m on the 80 m near
-band, `window_openings_alpha` / `pane_openings_alpha` alpha contracts,
-`wear_for` geometry wear masks, extras density rule, 995/995 roofline checker
-kept; 109 tests). Pure library:
+Status: **v0.9.0** (Blood 0.0.19; Wave 14 Phase 2 — 0Q kit atlas fixtures +
+`element_for` style/seed rule, recessed kit unit meshes (`door_unit_mesh`,
+`sign_unit_mesh`, `cornice_unit`, `shutter_unit`, `awning_unit`) with typology
+placement (`add_building_polygon_kit`, `kit_rule_units`, ≤ +8k tris/site near
+band), mask split contract (`orm_pane` = ORM alpha pane mask for `pane_sheen`,
+`orm_open` = ORM alpha outer opening mask via `orm_open_png` /
+`orm_open_sub_png` for `alpha_test` / shadow caster), 995/995 roofline checker
+kept; 115 tests). Pure library:
 no services (`grep -n "needs\s*{" src/` is empty), deterministic, no
 rendering/GPU types, no sky or app vocabulary. Depends on `geom` (`Vec3`) and
 `png` (`png.encode` / `png.Image` for PNG helpers and fixtures). gpu3d v0.13
@@ -794,6 +796,178 @@ PNGs with `png.decode`, packing a `Substrate`, and calling
 near-band walls with `alpha_test`, relief/units with `cast_shadow=false`, and
 never enables alpha_test on mid/far wall draws.
 
+### v0.9.0 kit atlas, recessed kit units, mask split (Wave 14 Phase 2 — spikes 0Q + 0G)
+
+**Kit atlas provenance (courtesy record only).** The 0Q element kit was
+generated with `qwen-image-3.0-pro` (9 cells: 3 doors, 3 sign boards, cornice
+ornament, shutter leaf, awning fabric) through the DashScope Model Studio
+route. Per Wave 14 Decision 8 the app is the owner's **personal Blood-language
+testbed**: no commercial or licence gate applies, and the provenance is a
+**courtesy record only** (`tests/fixtures/kit/SOURCES.md`, 9 element rows with
+model, raw sha256, bytes, cell rect + the four atlas PNG sha256s; no NOTICE
+line is required; re-check the account tier only if the kit is ever publicly
+distributed). The raw generated PNGs are not committed — the atlas PNGs plus
+`kit_atlas.json` are (`tests/fixtures/kit/`, byte-identical to
+`wave14-spike-Q/out/atlas/`), and the raw sha256s are pinned in
+`kit_source_sha256(kind)`.
+
+```blood
+// kits.blood — atlas ids, cells, roles, atlas metadata
+ATLAS_KIT_ALBEDO=0  ATLAS_KIT_NORMAL=1  ATLAS_KIT_ORM=2  ATLAS_KIT_EMISSIVE=3  ATLAS_KIT_COUNT=4
+KIT_ALBEDO_W=1024 KIT_ALBEDO_H=1024  KIT_NORMAL_W=1024 KIT_NORMAL_H=1024
+KIT_ORM_W=512 KIT_ORM_H=512  KIT_EMISSIVE_W=512 KIT_EMISSIVE_H=512
+KIT_ATLAS_RAW_BYTES=8912896      // 8.5 MiB raw (RGBA + RGB + RGB + RGB)
+KIT_ATLAS_DECODED_BYTES=10485760 // 10.0 MiB decoded RGBA8 base; 13.3 MiB with mips
+KIT_DOOR_PANEL6=0 KIT_DOOR_GLAZED=1 KIT_DOOR_DOUBLE=2 KIT_SIGN_BAKERY=3 KIT_SIGN_COFFEE=4 KIT_SIGN_BOOKS=5
+KIT_CORNICE_ORNAMENT=6 KIT_SHUTTER_LEAF=7 KIT_AWNING_FABRIC=8 KIT_KIND_COUNT=9
+KIT_ROLE_DOOR=0 KIT_ROLE_SIGN=1 KIT_ROLE_CORNICE_BAND=2 KIT_ROLE_SHUTTER=3 KIT_ROLE_AWNING=4 KIT_ROLE_COUNT=5
+@derive(Copy, Eq) struct KitRect { kind, role, u0, v0, u1, v1, x, y, w, h, aspect }
+@derive(Copy, Eq) struct KitAtlasInfo { albedo_w, albedo_h, normal_w, normal_h, orm_w, orm_h, emissive_w, emissive_h, cells, roles, raw_bytes, decoded_bytes }
+kit_atlas_info() -> KitAtlasInfo
+kit_atlas_dims(source) -> (u64, u64);  kit_atlas_file(source) -> str;  kit_atlas_sha256(source) -> str
+kit_kind_name(kind) -> str;  kit_role_name(role) -> str;  kit_kind_role(kind) -> u64;  kit_source_sha256(kind) -> str
+kit_rect(kind) -> KitRect                              // kind 0..8; out-of-range clamps to kind 0
+element_for(style, role, seed) -> Option<KitRect>      // STYLE_GLASS / unknown role -> .None
+element_kind_for(style, role, seed) -> Option<u64>
+KIT_CLASS_RESIDENTIAL=0  KIT_CLASS_COMMERCIAL=1  KIT_CLASS_NONE=2
+kit_style_class(style) -> u64                          // brick/render/siding | grid/civic/warehouse | glass
+```
+
+`element_for` rule: residential (brick/render/siding) → panel6 base door,
+render/civic → double base, grid/warehouse → glazed base; `seed % 3` rotates
+through the three door cells; signs rotate over the 3 sign cells (render /
+warehouse base 1, grid base 2, else 0); `cornice_band` / `shutter` / `awning`
+are single-cell roles. Styles map to atlas rects exactly as in
+`tests/fixtures/kit/cells.tsv` and `kit_atlas.json` (unit cells carry
+`aspect = w/h`; the awning cell's albedo alpha carries the scallop cutout).
+Provenance and atlas limits: `docs/known-issues.md` KI-51 / KI-52.
+
+**Recessed kit unit meshes (`units.blood`).** Every unit is real geometry
+sampling the kit atlas through its UV rect, with depth towards/away from the
+wall plane and a documented triangle count (never a flat quad):
+
+```blood
+UNIT_REVEAL_M=0.30  UNIT_PROUD_M=0.02  DOOR_CASING_W_M=0.08  DOOR_TRANSOM_H_M=0.42
+DOOR_TRANSOM_RAIL_H_M=0.06  DOOR_STEP_H_M=0.12  DOOR_STEP_OUT_M=0.16
+DOOR_DEFAULT_W_M=1.05  DOOR_DOUBLE_W_M=1.85  DOOR_DEFAULT_H_M=2.15
+SIGN_STANDOFF_M=0.08  SIGN_DEPTH_M=0.10  SIGN_BRACKET_W_M=0.06  SIGN_BRACKET_H_M=0.12  SIGN_DEFAULT_W_M=2.00
+CORNICE_DEFAULT_H_M=0.42  CORNICE_DEFAULT_OUT_M=0.18  CORNICE_MAX_TILES=24
+SHUTTER_HEAD_H_M=0.28  SHUTTER_RAIL_W_M=0.07  SHUTTER_DEFAULT_W_M=1.60  SHUTTER_DEFAULT_H_M=1.95
+AWNING_OUT_M=0.95  AWNING_DROP_M=0.42  AWNING_VALANCE_M=0.20  AWNING_DEFAULT_W_M=2.60
+KIT_SITE_BUDGET_TRIS=8000  KIT_MIN_EDGE_M=4.0  KIT_CORNICE_MIN_H_M=4.5
+DOOR_UNIT_TRIS=32  SIGN_UNIT_TRIS=20  CORNICE_UNIT_TRIS_BASE=8  SHUTTER_UNIT_TRIS=20  AWNING_UNIT_TRIS=12
+
+@derive(Copy, Eq) struct DoorUnit { kind, w, h, reveal_m, transom, leaf_kind, frame_slot, step_count }
+door_unit_for(style, bay, variant, seed) -> Option<DoorUnit>   // STYLE_GLASS -> .None
+door_unit_tris(unit) -> u64
+door_unit_mesh(mut m: MeshBuf, f: EdgeFrame, s, y0, unit) -> u64   // 32 + 6 transom + 8/step
+sign_unit_mesh(mut m: MeshBuf, f: EdgeFrame, s, y0, kind, w, h) -> u64        // 20 tris
+cornice_unit(mut m: MeshBuf, f: EdgeFrame, s0, s1, y, h, out_m) -> u64         // 8 tris per tile (cap 24)
+shutter_unit(mut m: MeshBuf, f: EdgeFrame, s, y0, w, h, reveal_m) -> u64       // 20 tris
+awning_unit(mut m: MeshBuf, f: EdgeFrame, s, y_top, w, out_m, drop_m) -> u64   // 12 tris
+```
+
+- `door_unit_mesh`: casing ring proud of the wall (0.02 m clearance, leaf at
+  +0.02 m), **0.30 m reveal** back to a recessed leaf, threshold steps
+  (0.12 m × 0.16 m per step, `step_count` clamped 0..2), optional transom
+  rail; leaf UVs sample the door cell (`door_panel6` 32 tris, `door_glazed`
+  38 with transom, `door_double` 46 with transom + 2 steps).
+- `sign_unit_mesh`: board box (0.08 m standoff + 0.10 m depth) + two mounting
+  brackets (0.06 × 0.12 m); sign cells carry the emissive lightbox mask
+  (`ATLAS_KIT_EMISSIVE` is non-zero only inside the three sign cells at 512²).
+- `cornice_unit`: ornament band 0.18 m deep around the edge, tiled along the
+  edge (tile cap 24; longer edges stretch evenly), front + underside/top +
+  end caps; 8 tris/tile.
+- `shutter_unit`: roller leaf at +0.02 m, head box at 0.30 m reveal (0.28 m
+  tall), two guide rails.
+- `awning_unit`: sloped sheet (0.95 m out, 0.42 m drop), 0.20 m valance, side
+  triangles, two support arms; 12 tris.
+- **Draw contract:** `cast_shadow = false` on every kit mesh (same as v0.8
+  relief/units); UVs stay inside the cell rects (test `v09_units.tsv` bounds);
+  `CityMesh` carries five separate kit buffers (`kit_door`, `kit_sign`,
+  `kit_cornice`, `kit_shutter`, `kit_awning`) so the consumer binds
+  `ATLAS_KIT_EMISSIVE` on `kit_sign` only (emissive lightbox flag, KI-56);
+  `kit_door` etc. draw with the kit albedo/normal/ORM. The awning cell's
+  albedo alpha is the scallop cutout — draw `kit_awning` with alpha_test (or
+  alpha_to_coverage) and keep the other kit draws opaque.
+
+**Typology placement (`add_building_polygon_kit`, `kit_rule_units`).**
+
+```blood
+@derive(Copy, Eq) struct KitUnits { enabled, reveal_m, cornice_h_m, cornice_out_m, sign_w_m, awning_out_m, awning_drop_m }
+KitUnits.default() -> KitUnits        // enabled; 0.30 reveal, cornice 0.42×0.18, sign 2.0, awning 0.95×0.42
+@derive(Copy, Eq) struct KitStats { doors, signs, cornices, shutters, awnings, tris, applied }
+add_building_polygon_kit(mut cm: CityMesh, rings: [Vec<P2>], spec: BuildingSpec, ku: KitUnits) -> KitStats
+kit_stats_units(k: KitStats) -> u64
+kit_rule_units(style, height_m, bays) -> (doors, signs, cornices, shutters, awnings)
+```
+
+Rule (pure, no road data; tests `v09_placements.tsv`): the longest cleaned
+ring edge is the frontage (ties: lowest index, ≥ `KIT_MIN_EDGE_M` 4 m).
+
+| Class | Styles | Ground floor | Cornice (`h ≥ 4.5 m`) |
+| --- | --- | --- | --- |
+| residential | brick, render, siding | door on `door_bay(style)` + one shutter on the next bay (needs ≥ 2 bays) | 1 band at `y = h − 0.52` |
+| commercial / civic | grid, warehouse, civic | door + fascia sign centred over the door (bottom `door_top + 0.22`, width `sign_w_m`, height from the cell aspect) + awning (top `door_top + 0.10`) | 1 band |
+| none | glass (curtain wall) | — | — |
+
+Gates: `LOD_NEAR` only (`LOD_MID` / `LOD_FAR` add 0 tris); `ku.enabled = false`
+adds 0; edges < 4 m add 0; door needs 0.35 m clearance to each frontage end,
+shutter ≥ 0.80 m wide, sign/awning ≥ 0.30 m clearance, cornice requires
+`y > 2.8` and a band ≥ 1 m; `spec.house` works (low house h 3.2 → door +
+shutter only, no cornice). `add_building_polygon_kit` never writes
+`upper`/`front`/`roofs`/`pitched`/`gables`/`relief`/`units`/`extras` — it only
+appends to the five kit buffers and the kit counters (`kit_tris`,
+`kit_*_units`), so a mesh built with `add_building_polygon` + kit keeps its
+roofline checker result (995/995).
+
+**Near-band kit budget (≤ +8k tris / site, `v09_sites.tsv`).** Same 80 m dense
+cluster camera as `v08_sites.tsv` over `rings_995.txt`:
+
+| Site | rings | near rings | doors | signs | cornices | shutters | awnings | kit tris | budget |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| chicago_res | 527 | 57 | 56 | 7 | 37 | 41 | 7 | **4,418** | 8,000 |
+| chicago_ind | 26 | 8 | 5 | 4 | 4 | 0 | 4 | **458** | 8,000 |
+| golden | 239 | 42 | 41 | 2 | 27 | 32 | 2 | **2,930** | 8,000 |
+| loop | 203 | 20 | 18 | 11 | 11 | 4 | 11 | **1,718** | 8,000 |
+
+**Mask split contract (0G findings; `relief.blood`, `facade.blood`).** Two
+512² wall ORM uploads share the same RGB and differ only in alpha:
+
+- `orm` (`orm_png` / `orm_sub_png`) — **ORM alpha = pane mask** (0 inside the
+  glass sub-panes, 255 on casing / frame / mullions / sill / wall). Upload for
+  gpu3d `MeshOpts.pane_sheen` (Fresnel sheen where alpha < 0.5) and the
+  `alpha_from_orm` pane discard. `PANE_SHEEN_CUTOFF = 128`,
+  `pane_sheen_mask(orm_alpha)` mirrors the shader rule; `orm_pane_texture(orm,
+  style, variant)` and `pane_openings_alpha` produce the same bytes.
+- `orm_open` (`orm_open_png(style, variant)` / `orm_open_sub_png(style,
+  variant, sub)`) — **ORM alpha = outer opening mask** (0 inside each
+  window's outer assembly = casing + panes, 255 on the wall). Upload for the
+  near-band wall `alpha_test` cut and as the shadow caster's mask with
+  `alpha_from_orm` (the consumer forces albedo alpha 255 so straight-alpha
+  presentation never composites wall/unit fragments transparent — KI-44).
+  Costs +1 MiB per 512² style set when both are uploaded (KI-57).
+
+```blood
+PANE_SHEEN_CUTOFF: u8 = 128
+pane_sheen_mask(orm_alpha: u8) -> bool
+@derive struct WallMasks { orm_pane: TexRgba, orm_open: TexRgba, orm_w, orm_h, pane_zero_px, open_zero_px }
+wall_mask_split(orm: TexRgba, style, variant) -> WallMasks     // both masks in one pass
+orm_pane_texture(orm, style, variant) -> TexRgba               // alpha = pane mask
+orm_open_texture(orm, style, variant) -> TexRgba               // alpha = opening mask
+orm_open_png(style, variant) -> Vec<u8>;  orm_open_sub_png(style, variant, sub) -> Vec<u8>
+```
+
+RGB is preserved byte-for-byte from the source ORM in both outputs; the wall
+albedo alpha stays the outer opening mask (v0.8 contract). `v09_masks.tsv`
+pins per style (variant 0): pane-mask zeros (e.g. brick 59,520), opening-mask
+zeros (92,400), casing pixels (pane 255 & open 0 = 32,880) and RGBA hashes of
+`orm_pane` / `orm_open` / base `orm`; the substrate path
+(`facade_texture_set_sub` + `orm_open_sub_png`) is covered by the same test.
+Consumer recipe: upload `orm` (pane mask) where gpu3d `pane_sheen` /
+`alpha_from_orm` reads the pane mask, and upload `orm_open` for the
+shadow-casting near-band wall draw; see KI-57 and `v09_masks.tsv`.
+
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
 Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
@@ -1146,6 +1320,23 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   the painted glazing gradient is ×0.56 darker; consumers that baked glass
   wall tile bytes must re-run their bake (`wall_glass.png` / all glass
   variants) and refresh any pinned material tables.
+- v0.9.0 kit atlas (0Q, `tests/fixtures/kit/`): 1024² albedo + 1024² normal +
+  512² ORM + 512² emissive = **8.5 MiB raw / 10.0 MiB decoded RGBA8 base /
+  13.3 MiB with mips**; the mask split adds ~1 MiB per 512² style set for
+  `orm_open` when both ORM uploads are bound (KI-57). Provenance is a
+  **courtesy record only** (personal Blood-language testbed, Wave 14 D8;
+  KI-51) — `tests/fixtures/kit/SOURCES.md` carries 9 element rows plus the
+  four atlas PNG sha256s. Kit units are near-band (`LOD_NEAR`) geometry only,
+  `LOD_MID`/`LOD_FAR` and `STYLE_GLASS` add nothing; every kit draw sets
+  `cast_shadow = false`; the near-band kit budget is ≤ **8,000 tris/site**
+  (`v09_sites.tsv`: 4,418 / 458 / 2,930 / 1,718).
+- v0.9.0 kit geometry sits **in front of** the painted wall: the wall albedo
+  alpha has no door-opening cutout, so the casing/head box stands `0.02 + 0.30
+  m` proud of the wall plane and the 0.30 m reveal is measured from that front
+  face (max offset 0.32 m for door/shutter, 0.18 m sign/cornice, 0.95 m
+  awning; `v09_units.tsv`; KI-53). The awning cell is the only cell whose
+  albedo alpha is a cutout (scalloped edge); sign boards are lit by the kit
+  emissive map bound on the separate `kit_sign` buffer (KI-56).
 
 ## Non-goals
 
@@ -1165,6 +1356,13 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   (spike 0F rooms NO-GO 5.7–7.2 % parallax vs 30 % gate; bay-grid +25 % tris
   no read gain). Wear masks and substrate tiles are bake-time only — no new
   runtime texture upload (148.75 MiB stays neutral).
+- Kit elements are **not flat overlay quads**: 0Q's flat-quad prototype read
+  pasted-on (2 m 2/5 vs baseline 2/5), so v0.9.0 ships recessed/recess-like
+  unit meshes instead (casing + reveal, standoff boards, layered cornice
+  band, shutter head box, sloped awning) and no billboarded element cards.
+  No door/window opening is cut into the painted wall for doors (KI-53); no
+  kit units on glass curtain walls; no road/frontage data in the library —
+  the longest ring edge is the frontage (KI-55).
 
 ## Named second consumers
 
@@ -1215,15 +1413,39 @@ wrapped sRGB textures; emissive maps multiply by the renderer's window
 emissive strength (bloom threshold ~0.85 luma: hot windows reach it, dim/normal
 tiers stay below).
 
+Kit units (v0.9.0, near band only):
+
+```blood
+// near-band wall draw: upload both ORM masks when the consumer splits them
+let orm_pane_png = facade.orm_png(s, v)          // alpha = pane mask (sheen / alpha_from_orm)
+let orm_open_png = facade.orm_open_png(s, v)     // alpha = outer opening mask (alpha_test / shadow caster)
+// build near-band wall first, then append kit units on the same mesh
+let kit_st = facade.add_building_polygon_kit(mut cm, rings, spec, facade.KitUnits.default())
+// kit_st.doors/signs/cornices/shutters/awnings/tris
+// draw cm.kit_door / kit_cornice / kit_shutter / kit_awning with kit albedo+normal+ORM (cast_shadow=false);
+// bind ATLAS_KIT_EMISSIVE on cm.kit_sign only; alpha_test on cm.kit_awning (scallop cutout)
+let split = facade.wall_mask_split(facade.orm_texture(s, v), s, v)   // orm_pane + orm_open together
+```
+
 ## Testing
 
 ```
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-109 tests: 103 in `tests/facade_tests.blood` (v0.7.0) + 6 new v0.8.0 tests in
-`tests/facade_v08_tests.blood` (substrate fixtures, tiles + alpha contracts,
-WindowRelief geometry, wear rules + masks, extras/relief builder, site
+115 tests: 109 pre-v0.9.0 (103 in `tests/facade_tests.blood` + 6 v0.8.0
+tests in `tests/facade_v08_tests.blood`) + 6 new v0.9.0 tests in
+`tests/facade_v09_tests.blood` (kit atlas fixtures: 4 map dims/sha256, 9
+cells JSON/TSV, emissive sign cells, SOURCES; kit rect table +
+`element_for`/`element_kind_for`/`kit_rule_units`; recessed unit meshes tri
+counts, 0.30 m reveal, real depth, atlas UV rects, valid mesh; mask split
+contract: ORM alpha = pane mask, `orm_open` alpha = opening mask, RGB
+preserved; typology placement rules incl. LOD/disabled/width/height/house
+gates; near-band kit budget ≤ +8k/site over `rings_995.txt` and roofline
+checker 995/995 kept). v0.8.0 additions (the 109 pre-v0.9.0 set): 103 in
+`tests/facade_tests.blood` + 6 v0.8.0 tests in `tests/facade_v08_tests.blood`
+(substrate fixtures, tiles + alpha contracts, WindowRelief geometry, wear
+rules + masks, extras/relief builder, site
 budgets + roofline 995/995). v0.8.0 additions: scanned CC0 substrate fixtures
 (15 PNGs, sha-pinned manifest + SOURCES.md; albedo luma calibration, normal
 unit length / mean z, ORM AO/rough/metal/alpha ranges, PNG decode

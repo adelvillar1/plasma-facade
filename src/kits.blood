@@ -1,0 +1,279 @@
+/// Wave 14 facade element kit (v0.9.0): the 0Q Qwen-generated kit atlas and
+/// its pure lookup/placement rules.
+///
+/// Four maps share one 9-cell MaxRects layout (6 px gutter):
+/// - `ATLAS_KIT_ALBEDO` 1024² RGBA sRGB (4.00 MiB raw) — 9 cells, alpha only
+///   carries the awning scallop cutout;
+/// - `ATLAS_KIT_NORMAL` 1024² RGB linear (3.00 MiB) — same rects as albedo;
+/// - `ATLAS_KIT_ORM` 512² RGB linear (0.75 MiB) — half-res ORM (R AO,
+///   G roughness, B metal 0; glazed door pane 0.12);
+/// - `ATLAS_KIT_EMISSIVE` 512² RGB sRGB (0.75 MiB) — warm lightbox mask on
+///   the three sign cells only.
+///
+/// Total raw **8.5 MiB** (8,912,896 B); decoded RGBA8 upload 10.0 MiB
+/// (10,485,760 B base, 13.3 MiB with mips). The atlas PNGs + JSON live in
+/// `tests/fixtures/kit/` with `SOURCES.md` provenance (courtesy record only:
+/// personal Blood-language testbed, Wave 14 Decision 8 — no commercial or
+/// licence gate; the model does not return seeds, raw image sha256 pinned).
+///
+/// Cells (kinds 0..8): door_panel6, door_glazed, door_double, sign_bakery,
+/// sign_coffee, sign_books, cornice_ornament, shutter_leaf, awning_fabric.
+/// Roles (0..4): door, sign, cornice_band, shutter, awning.
+namespace facade
+
+// ---------------------------------------------------------------- atlas ids
+
+/// Kit atlas map ids (index into `kit_atlas_info` dimensions / sha helpers).
+pub const ATLAS_KIT_ALBEDO: u64 = 0
+pub const ATLAS_KIT_NORMAL: u64 = 1
+pub const ATLAS_KIT_ORM: u64 = 2
+pub const ATLAS_KIT_EMISSIVE: u64 = 3
+pub const ATLAS_KIT_COUNT: u64 = 4
+
+pub const KIT_ALBEDO_W: u64 = 1024
+pub const KIT_ALBEDO_H: u64 = 1024
+pub const KIT_NORMAL_W: u64 = 1024
+pub const KIT_NORMAL_H: u64 = 1024
+pub const KIT_ORM_W: u64 = 512
+pub const KIT_ORM_H: u64 = 512
+pub const KIT_EMISSIVE_W: u64 = 512
+pub const KIT_EMISSIVE_H: u64 = 512
+
+/// Raw authored byte count of the four atlas maps (albedo RGBA + normal RGB
+/// + ORM RGB + emissive RGB = 8,912,896 B = 8.5 MiB).
+pub const KIT_ATLAS_RAW_BYTES: u64 = (KIT_ALBEDO_W * KIT_ALBEDO_H * 4u64)
+    + (KIT_NORMAL_W * KIT_NORMAL_H * 3u64)
+    + (KIT_ORM_W * KIT_ORM_H * 3u64)
+    + (KIT_EMISSIVE_W * KIT_EMISSIVE_H * 3u64)
+/// Decoded RGBA8 upload bytes of the four atlas maps at base level
+/// (4 + 4 + 1 + 1 MiB = 10,485,760 B; mips ×4/3 → 13.3 MiB).
+pub const KIT_ATLAS_DECODED_BYTES: u64 = (KIT_ALBEDO_W * KIT_ALBEDO_H * 4u64)
+    + (KIT_NORMAL_W * KIT_NORMAL_H * 4u64)
+    + (KIT_ORM_W * KIT_ORM_H * 4u64)
+    + (KIT_EMISSIVE_W * KIT_EMISSIVE_H * 4u64)
+
+// ---------------------------------------------------------------- cell kinds
+
+pub const KIT_DOOR_PANEL6: u64 = 0
+pub const KIT_DOOR_GLAZED: u64 = 1
+pub const KIT_DOOR_DOUBLE: u64 = 2
+pub const KIT_SIGN_BAKERY: u64 = 3
+pub const KIT_SIGN_COFFEE: u64 = 4
+pub const KIT_SIGN_BOOKS: u64 = 5
+pub const KIT_CORNICE_ORNAMENT: u64 = 6
+pub const KIT_SHUTTER_LEAF: u64 = 7
+pub const KIT_AWNING_FABRIC: u64 = 8
+pub const KIT_KIND_COUNT: u64 = 9
+
+// ---------------------------------------------------------------- roles
+
+pub const KIT_ROLE_DOOR: u64 = 0
+pub const KIT_ROLE_SIGN: u64 = 1
+pub const KIT_ROLE_CORNICE_BAND: u64 = 2
+pub const KIT_ROLE_SHUTTER: u64 = 3
+pub const KIT_ROLE_AWNING: u64 = 4
+pub const KIT_ROLE_COUNT: u64 = 5
+
+/// One kit atlas cell: UV rect (v grows downward, top-left origin), pixel
+/// rect in the 1024² albedo/normal maps, aspect `w/h` of the packed cell.
+@derive(Copy, Eq)
+pub struct KitRect {
+    pub kind: u64
+    pub role: u64
+    pub u0: f64
+    pub v0: f64
+    pub u1: f64
+    pub v1: f64
+    pub x: u64
+    pub y: u64
+    pub w: u64
+    pub h: u64
+    pub aspect: f64
+}
+
+/// Atlas summary returned by `kit_atlas_info`.
+@derive(Copy, Eq)
+pub struct KitAtlasInfo {
+    pub albedo_w: u64
+    pub albedo_h: u64
+    pub normal_w: u64
+    pub normal_h: u64
+    pub orm_w: u64
+    pub orm_h: u64
+    pub emissive_w: u64
+    pub emissive_h: u64
+    pub cells: u64
+    pub roles: u64
+    pub raw_bytes: u64
+    pub decoded_bytes: u64
+}
+
+/// Atlas dimensions, cell count and memory totals (4 maps, 9 cells).
+pub fn kit_atlas_info() -> KitAtlasInfo {
+    KitAtlasInfo {
+        albedo_w: KIT_ALBEDO_W
+        albedo_h: KIT_ALBEDO_H
+        normal_w: KIT_NORMAL_W
+        normal_h: KIT_NORMAL_H
+        orm_w: KIT_ORM_W
+        orm_h: KIT_ORM_H
+        emissive_w: KIT_EMISSIVE_W
+        emissive_h: KIT_EMISSIVE_H
+        cells: KIT_KIND_COUNT
+        roles: KIT_ROLE_COUNT
+        raw_bytes: KIT_ATLAS_RAW_BYTES
+        decoded_bytes: KIT_ATLAS_DECODED_BYTES
+    }
+}
+
+/// Dimensions `(w, h)` of one atlas map (`ATLAS_KIT_*`).
+pub fn kit_atlas_dims(source: u64) -> (u64, u64) {
+    if source == ATLAS_KIT_ALBEDO { (KIT_ALBEDO_W, KIT_ALBEDO_H) }
+    else if source == ATLAS_KIT_NORMAL { (KIT_NORMAL_W, KIT_NORMAL_H) }
+    else if source == ATLAS_KIT_ORM { (KIT_ORM_W, KIT_ORM_H) }
+    else if source == ATLAS_KIT_EMISSIVE { (KIT_EMISSIVE_W, KIT_EMISSIVE_H) }
+    else { (0u64, 0u64) }
+}
+
+/// Fixture file name of one atlas map (`kit_albedo.png`, ...).
+pub fn kit_atlas_file(source: u64) -> str {
+    if source == ATLAS_KIT_ALBEDO { "kit_albedo.png" }
+    else if source == ATLAS_KIT_NORMAL { "kit_normal.png" }
+    else if source == ATLAS_KIT_ORM { "kit_orm.png" }
+    else if source == ATLAS_KIT_EMISSIVE { "kit_emissive.png" }
+    else { "" }
+}
+
+/// SHA-256 of the committed atlas PNG bytes (pins the 0Q bake).
+pub fn kit_atlas_sha256(source: u64) -> str {
+    if source == ATLAS_KIT_ALBEDO { "c5843fa9e289df6850ff08b997d15e23ebc0b22dceb2a874ebfdf61c892a9903" }
+    else if source == ATLAS_KIT_NORMAL { "ed21ae49d7a427cee2a56dd0cf64f0ed9cf1f1e30f52a77f7cc8be591a8c64dd" }
+    else if source == ATLAS_KIT_ORM { "80c8b131fc2ba800f2f0812e1faa763f3504bc714e1546592e207c6b056ed576" }
+    else if source == ATLAS_KIT_EMISSIVE { "f66bd44bdf877178e28f1052d1a3c962459ef82a03701f34916a53661f7e779a" }
+    else { "" }
+}
+
+/// Canonical cell name (`door_panel6`, ...); out-of-range clamps to kind 0.
+pub fn kit_kind_name(kind: u64) -> str {
+    if kind == KIT_DOOR_GLAZED { "door_glazed" }
+    else if kind == KIT_DOOR_DOUBLE { "door_double" }
+    else if kind == KIT_SIGN_BAKERY { "sign_bakery" }
+    else if kind == KIT_SIGN_COFFEE { "sign_coffee" }
+    else if kind == KIT_SIGN_BOOKS { "sign_books" }
+    else if kind == KIT_CORNICE_ORNAMENT { "cornice_ornament" }
+    else if kind == KIT_SHUTTER_LEAF { "shutter_leaf" }
+    else if kind == KIT_AWNING_FABRIC { "awning_fabric" }
+    else { "door_panel6" }
+}
+
+/// Canonical role name (`door`, `sign`, `cornice_band`, `shutter`,
+/// `awning`); out-of-range clamps to `door`.
+pub fn kit_role_name(role: u64) -> str {
+    if role == KIT_ROLE_SIGN { "sign" }
+    else if role == KIT_ROLE_CORNICE_BAND { "cornice_band" }
+    else if role == KIT_ROLE_SHUTTER { "shutter" }
+    else if role == KIT_ROLE_AWNING { "awning" }
+    else { "door" }
+}
+
+/// Role id of a cell kind.
+pub fn kit_kind_role(kind: u64) -> u64 {
+    if kind <= KIT_DOOR_DOUBLE { KIT_ROLE_DOOR }
+    else if kind <= KIT_SIGN_BOOKS { KIT_ROLE_SIGN }
+    else if kind == KIT_CORNICE_ORNAMENT { KIT_ROLE_CORNICE_BAND }
+    else if kind == KIT_SHUTTER_LEAF { KIT_ROLE_SHUTTER }
+    else { KIT_ROLE_AWNING }
+}
+
+/// Raw source-image SHA-256 of a cell (provenance courtesy record; the
+/// generated raw PNG is not committed, only the atlas + this digest).
+pub fn kit_source_sha256(kind: u64) -> str {
+    if kind == KIT_DOOR_GLAZED { "aefa08bf6e3e41a577e170bbf7194b87b1991d7a405d9b3014417a6aa1d0285c" }
+    else if kind == KIT_DOOR_DOUBLE { "35cce5dcdd15cd13929a990c42353d8c6626c4577ddcfb0daec3af65aa23a5f3" }
+    else if kind == KIT_SIGN_BAKERY { "e662f174ce27c72cc4e2bf9d60959333e264a499ec29d680b58937dd266675f5" }
+    else if kind == KIT_SIGN_COFFEE { "58b209bba3556a666e87f22c94126cbdb032cfc1d948d4ebc7c96515cbc212ca" }
+    else if kind == KIT_SIGN_BOOKS { "ec7eb1be4676146f2909b68e243e9df79ae8f6eabd74e85089cdb71ae4aec322" }
+    else if kind == KIT_CORNICE_ORNAMENT { "128c03440e6404643cf90290a6ad3e34c627bd08c72442f6271351dda4c7eb02" }
+    else if kind == KIT_SHUTTER_LEAF { "a138a70fa6b937b3d587a0dd53ce9f6dd56dbd29ef19a3bfc6dc3dfb1313db93" }
+    else if kind == KIT_AWNING_FABRIC { "700b4ef07161716f9ab3b1c40e42548f67543eabaf342d3acfb0cfb10d4e530f" }
+    else { "9ef66b6b2a52aa442c54adb4091b6086bc41d8cbc378a0394efdd125bf96d66d" }
+}
+
+/// UV/pixel rect of one kit cell (kind 0..8; out-of-range clamps to kind 0).
+/// Values mirror `tests/fixtures/kit/kit_atlas.json` (0Q atlas bake).
+pub fn kit_rect(kind: u64) -> KitRect {
+    if kind == KIT_DOOR_GLAZED {
+        KitRect { kind: KIT_DOOR_GLAZED, role: KIT_ROLE_DOOR, u0: 0.73535, v0: 0.0, u1: 0.93359, v1: 0.36914, x: 753, y: 0, w: 203, h: 378, aspect: 0.537 }
+    } else if kind == KIT_DOOR_DOUBLE {
+        KitRect { kind: KIT_DOOR_DOUBLE, role: KIT_ROLE_DOOR, u0: 0.0, v0: 0.0, u1: 0.30469, v1: 0.3457, x: 0, y: 0, w: 312, h: 354, aspect: 0.881 }
+    } else if kind == KIT_SIGN_BAKERY {
+        KitRect { kind: KIT_SIGN_BAKERY, role: KIT_ROLE_SIGN, u0: 0.31055, v0: 0.23926, u1: 0.71973, v1: 0.44141, x: 318, y: 245, w: 419, h: 207, aspect: 2.024 }
+    } else if kind == KIT_SIGN_COFFEE {
+        KitRect { kind: KIT_SIGN_COFFEE, role: KIT_ROLE_SIGN, u0: 0.27734, v0: 0.44727, u1: 0.68066, v1: 0.5957, x: 284, y: 458, w: 413, h: 152, aspect: 2.717 }
+    } else if kind == KIT_SIGN_BOOKS {
+        KitRect { kind: KIT_SIGN_BOOKS, role: KIT_ROLE_SIGN, u0: 0.31055, v0: 0.0, u1: 0.72949, v1: 0.2334, x: 318, y: 0, w: 429, h: 239, aspect: 1.795 }
+    } else if kind == KIT_CORNICE_ORNAMENT {
+        KitRect { kind: KIT_CORNICE_ORNAMENT, role: KIT_ROLE_CORNICE_BAND, u0: 0.19434, v0: 0.61328, u1: 0.61426, v1: 0.76562, x: 199, y: 628, w: 430, h: 156, aspect: 2.756 }
+    } else if kind == KIT_SHUTTER_LEAF {
+        KitRect { kind: KIT_SHUTTER_LEAF, role: KIT_ROLE_SHUTTER, u0: 0.72559, v0: 0.375, u1: 0.97656, v1: 0.62891, x: 743, y: 384, w: 257, h: 260, aspect: 0.988 }
+    } else if kind == KIT_AWNING_FABRIC {
+        KitRect { kind: KIT_AWNING_FABRIC, role: KIT_ROLE_AWNING, u0: 0.0, v0: 0.35156, u1: 0.27148, v1: 0.60742, x: 0, y: 360, w: 278, h: 262, aspect: 1.061 }
+    } else {
+        KitRect { kind: KIT_DOOR_PANEL6, role: KIT_ROLE_DOOR, u0: 0.0, v0: 0.61328, u1: 0.18848, v1: 0.97461, x: 0, y: 628, w: 193, h: 370, aspect: 0.522 }
+    }
+}
+
+// ---------------------------------------------------------------- placement rule
+
+/// Pure placement rule: pick a kit cell for `(style, role, seed)`. Style
+/// picks the base cell (residential brick/siding -> panel6 door, render ->
+/// double, civic -> double, grid/warehouse -> glazed); `seed` rotates through
+/// the role's cells (3 doors, 3 signs); cornice_band / shutter / awning are
+/// single-cell roles. `STYLE_GLASS` (curtain wall) and unknown roles return
+/// `.None` (see KI-51/KI-52).
+pub fn element_for(style: u64, role: u64, seed: u64) -> Option<KitRect> {
+    let s = style % STYLE_COUNT
+    if s == STYLE_GLASS { return .None }
+    if role == KIT_ROLE_DOOR {
+        let base = if s == STYLE_RENDER || s == STYLE_CIVIC { 2u64 }
+            else if s == STYLE_GRID || s == STYLE_WAREHOUSE { 1u64 }
+            else { 0u64 }
+        let kind = (base + seed % 3u64) % 3u64
+        return .Some(kit_rect(kind))
+    }
+    if role == KIT_ROLE_SIGN {
+        let base = if s == STYLE_RENDER || s == STYLE_WAREHOUSE { 1u64 }
+            else if s == STYLE_GRID { 2u64 }
+            else { 0u64 }
+        let kind = KIT_SIGN_BAKERY + (base + seed % 3u64) % 3u64
+        return .Some(kit_rect(kind))
+    }
+    if role == KIT_ROLE_CORNICE_BAND { return .Some(kit_rect(KIT_CORNICE_ORNAMENT)) }
+    if role == KIT_ROLE_SHUTTER { return .Some(kit_rect(KIT_SHUTTER_LEAF)) }
+    if role == KIT_ROLE_AWNING { return .Some(kit_rect(KIT_AWNING_FABRIC)) }
+    .None
+}
+
+/// Like `element_for` returning the cell kind id (None for glass/unknown).
+pub fn element_kind_for(style: u64, role: u64, seed: u64) -> Option<u64> {
+    let r = element_for(style, role, seed)
+    if r is .Some(c) { .Some(c.kind) } else { .None }
+}
+
+// ---------------------------------------------------------------- typology rule
+
+/// Typology class of a style for ground-floor kit placement: residential
+/// (brick, render, siding), commercial (grid, civic, warehouse) or none
+/// (glass curtain wall).
+pub const KIT_CLASS_RESIDENTIAL: u64 = 0
+pub const KIT_CLASS_COMMERCIAL: u64 = 1
+pub const KIT_CLASS_NONE: u64 = 2
+
+/// Residential -> door + shutter; commercial -> door + sign + awning; glass ->
+/// none. (F1/F2 wave 14 model-fit rule table.)
+pub fn kit_style_class(style: u64) -> u64 {
+    let s = style % STYLE_COUNT
+    if s == STYLE_GLASS { KIT_CLASS_NONE }
+    else if s == STYLE_BRICK || s == STYLE_RENDER || s == STYLE_SIDING { KIT_CLASS_RESIDENTIAL }
+    else { KIT_CLASS_COMMERCIAL }
+}

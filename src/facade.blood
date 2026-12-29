@@ -1,16 +1,20 @@
 /// facade — procedural building facades for 3D city/map views.
 ///
-/// Pure, no services, deterministic: six building styles (brick, render,
-/// glass, grid, warehouse, civic) with 1024² wall albedo (256 px cells) +
-/// matching 512² lit-window emissive tiles, 512² wall normal maps, 512²
-/// ORM maps (AO/roughness/metalness) + storefront/roof ORM companions, a
+/// Pure, no services, deterministic: seven building styles (brick, render,
+/// glass, grid, warehouse, civic, siding) with 1024² wall albedo (256 px
+/// cells) + matching 512² lit-window emissive tiles, 512² wall normal maps,
+/// 512² ORM maps (AO/roughness/metalness) + storefront/roof ORM companions, a
 /// 512² world-UV brick detail-normal tile (2.4 m tiling, KI-27 fix), PBR
 /// `StyleMaterial` params (gpu3d material v2/v3), 256x128 storefront strips
 /// with legible pixel-font tenant signs (+ sign-lightbox emissive), 256²
 /// flat and pitched roof detail tiles, 512x256 gable tiles, `wall_fit`
 /// bay/floor UV mapping, and a batched geometry builder (`CityMesh`, 17
 /// extras tint slots, rebuilt balconies/bays, continuous quoins, corner
-/// downpipes/gutter, 5 roof-unit forms, penthouse, cornices).
+/// downpipes/gutter, 5 roof-unit forms, penthouse, cornices). v0.9.0 adds the
+/// 0Q kit atlas (`kits.blood`), recessed kit unit meshes + typology placement
+/// (`units.blood`: doors, sign boards, cornice bands, shutters, awnings) and
+/// the mask-split helpers (`relief.blood`: ORM alpha = pane mask for sheen,
+/// `orm_open` alpha = opening mask for cut/shadow).
 ///
 /// Modules: `util.blood` (math, RNG, noise, RGBA/mesh primitives),
 /// `styles.blood` (style table, tint slots, variant families, input
@@ -19,11 +23,13 @@
 /// (per-surface ORM maps), `detail_normal.blood` (world-UV brick detail
 /// normal tile), `signs.blood` (pixel font, tenant panels, lightboxes,
 /// address plaque), `materials.blood` (`StyleMaterial`), `geometry.blood`
-/// (wall_fit, UV helpers, `add_building`).
+/// (wall_fit, UV helpers, `add_building`), `relief.blood` (WindowRelief,
+/// masks, mask split), `kits.blood` (kit atlas, rects, element_for),
+/// `units.blood` (recessed kit units + placement).
 namespace facade
 
 /// Library version string.
-pub fn version() -> str { "0.8.0" }
+pub fn version() -> str { "0.9.0" }
 
 // ---------------------------------------------------------------- texture set
 
@@ -262,6 +268,13 @@ pub fn orm_png(style: u64, variant: u64) -> Vec<u8> {
     to_png(orm_texture(style, variant))
 }
 
+/// 512² wall ORM with the outer window opening mask in alpha (`orm_open`
+/// upload for the near-band `alpha_test` / shadow caster, v0.9.0 mask-split
+/// contract). RGB matches `orm_texture(style, variant)`.
+pub fn orm_open_png(style: u64, variant: u64) -> Vec<u8> {
+    to_png(orm_open_texture(orm_texture(style, variant), style, variant))
+}
+
 /// 256x128 storefront ORM strip as PNG bytes (v0.5.0).
 pub fn storefront_orm_png(style: u64, variant: u64) -> Vec<u8> {
     to_png(storefront_orm_texture(style, variant))
@@ -352,6 +365,12 @@ pub fn wall_sub_png(style: u64, variant: u64, sub: Substrate) -> Vec<u8> {
 /// 512² substrate wall ORM tile as PNG bytes (v0.8.0; pane mask in alpha).
 pub fn orm_sub_png(style: u64, variant: u64, sub: Substrate) -> Vec<u8> {
     to_png(orm_texture_sub(style, variant, sub))
+}
+
+/// 512² substrate wall ORM with the outer opening mask in alpha (`orm_open`
+/// upload, v0.9.0; RGB matches `orm_texture_sub`).
+pub fn orm_open_sub_png(style: u64, variant: u64, sub: Substrate) -> Vec<u8> {
+    to_png(orm_open_texture(orm_texture_sub(style, variant, sub), style, variant))
 }
 
 /// 256² substrate pitched-roof tile as PNG bytes (v0.8.0).

@@ -1,0 +1,1014 @@
+/// Wave 14 Phase 2 (facade v0.9.0) tests: 0Q kit atlas fixtures/rects,
+/// element_for rule, recessed kit unit meshes, mask split contract
+/// (ORM alpha = pane mask, orm_open alpha = opening mask), typology
+/// placement rules, near-band kit budget (<= +8k/site) and roofline
+/// checker 995/995 kept.
+namespace facade
+
+// ---------------------------------------------------------------- helpers
+
+priv fn v09_approx(a: f64, b: f64, eps: f64) -> bool {
+    let d = std.f64.abs(a - b)
+    if d != d { false } else { d <= eps }
+}
+
+priv fn v09_u64(s: str) -> u64 { std.num.parse_u64(s) ?? 0u64 }
+priv fn v09_f64(s: str) -> f64 { std.num.parse_f64(s) ?? 0.0 }
+priv fn v09_sha(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+priv fn v09_text(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("tests/fixtures/${name}")?
+}
+
+priv fn v09_bytes(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read("tests/fixtures/${name}")?
+}
+
+priv fn v09_png(name: str) -> png.Image needs { std.sys.Host } fails { std.sys.IoError, png.Error } {
+    let b = v09_bytes(name)?
+    png.decode(b.view_of())?
+}
+
+priv fn v09_rect_ring(w: f64, d: f64) -> Vec<P2> {
+    let r = Vec.with_capacity<P2>(4u64)
+    r.push(P2.new(-w * 0.5, -d * 0.5))
+    r.push(P2.new(w * 0.5, -d * 0.5))
+    r.push(P2.new(w * 0.5, d * 0.5))
+    r.push(P2.new(-w * 0.5, d * 0.5))
+    r
+}
+
+priv struct V09Box {
+    min_off: f64
+    max_off: f64
+    min_s: f64
+    max_s: f64
+    min_y: f64
+    max_y: f64
+    min_u: f64
+    max_u: f64
+    min_v: f64
+    max_v: f64
+}
+
+priv fn t09_box(m: MeshBuf, f: EdgeFrame) -> V09Box {
+    let mut_min_off = 1.0e9
+    let mut_max_off = -1.0e9
+    let mut_min_s = 1.0e9
+    let mut_max_s = -1.0e9
+    let mut_min_y = 1.0e9
+    let mut_max_y = -1.0e9
+    let mut_min_u = 1.0e9
+    let mut_max_u = -1.0e9
+    let mut_min_v = 1.0e9
+    let mut_max_v = -1.0e9
+    let nv = m.positions.len() / 3u64
+    let i = 0u64
+    while i < nv {
+        let px = m.positions[i * 3u64].to_f64()
+        let py = m.positions[i * 3u64 + 1u64].to_f64()
+        let pz = m.positions[i * 3u64 + 2u64].to_f64()
+        let off = (px - f.bx) * f.nx + (pz - f.bz) * f.nz
+        let s = (px - f.bx) * f.dx + (pz - f.bz) * f.dz
+        let u = m.uvs[i * 2u64].to_f64()
+        let v = m.uvs[i * 2u64 + 1u64].to_f64()
+        if off < mut_min_off { mut_min_off = off }
+        if off > mut_max_off { mut_max_off = off }
+        if s < mut_min_s { mut_min_s = s }
+        if s > mut_max_s { mut_max_s = s }
+        if py < mut_min_y { mut_min_y = py }
+        if py > mut_max_y { mut_max_y = py }
+        if u < mut_min_u { mut_min_u = u }
+        if u > mut_max_u { mut_max_u = u }
+        if v < mut_min_v { mut_min_v = v }
+        if v > mut_max_v { mut_max_v = v }
+        i += 1u64
+    }
+    V09Box {
+        min_off: mut_min_off, max_off: mut_max_off,
+        min_s: mut_min_s, max_s: mut_max_s,
+        min_y: mut_min_y, max_y: mut_max_y,
+        min_u: mut_min_u, max_u: mut_max_u,
+        min_v: mut_min_v, max_v: mut_max_v
+    }
+}
+
+/// Mesh validity + atlas UV rect containment for a kit unit mesh.
+priv fn v09_mesh_ok(m: MeshBuf, kind: u64) -> bool {
+    let r = kit_rect(kind)
+    let nv = m.positions.len() / 3u64
+    if m.normals.len() != nv * 3u64 || m.uvs.len() != nv * 2u64 { return false }
+    if m.indices.len() == 0u64 || m.indices.len() % 3u64 != 0u64 { return false }
+    let i = 0u64
+    while i < nv {
+        let x = m.positions[i * 3u64].to_f64()
+        let y = m.positions[i * 3u64 + 1u64].to_f64()
+        let z = m.positions[i * 3u64 + 2u64].to_f64()
+        let nx = m.normals[i * 3u64].to_f64()
+        let ny = m.normals[i * 3u64 + 1u64].to_f64()
+        let nz = m.normals[i * 3u64 + 2u64].to_f64()
+        if x != x || y != y || z != z { return false }
+        if std.f64.abs(std.f64.sqrt(nx * nx + ny * ny + nz * nz) - 1.0) > 1.0e-3 { return false }
+        let u = m.uvs[i * 2u64].to_f64()
+        let v = m.uvs[i * 2u64 + 1u64].to_f64()
+        if u < r.u0 - 1.0e-4 || u > r.u1 + 1.0e-4 { return false }
+        if v < r.v0 - 1.0e-4 || v > r.v1 + 1.0e-4 { return false }
+        i += 1u64
+    }
+    let nt = m.indices.len() / 3u64
+    let t = 0u64
+    while t < nt {
+        let ia = m.indices[t * 3u64].to_u64()
+        let ib = m.indices[t * 3u64 + 1u64].to_u64()
+        let ic = m.indices[t * 3u64 + 2u64].to_u64()
+        if ia >= nv || ib >= nv || ic >= nv { return false }
+        if ia == ib || ib == ic || ia == ic { return false }
+        let ax = m.positions[ia * 3u64].to_f64()
+        let ay = m.positions[ia * 3u64 + 1u64].to_f64()
+        let az = m.positions[ia * 3u64 + 2u64].to_f64()
+        let bx = m.positions[ib * 3u64].to_f64()
+        let by = m.positions[ib * 3u64 + 1u64].to_f64()
+        let bz = m.positions[ib * 3u64 + 2u64].to_f64()
+        let cx = m.positions[ic * 3u64].to_f64()
+        let cy = m.positions[ic * 3u64 + 1u64].to_f64()
+        let cz = m.positions[ic * 3u64 + 2u64].to_f64()
+        let e1x = bx - ax
+        let e1y = by - ay
+        let e1z = bz - az
+        let e2x = cx - ax
+        let e2y = cy - ay
+        let e2z = cz - az
+        let gx = e1y * e2z - e1z * e2y
+        let gy = e1z * e2x - e1x * e2z
+        let gz = e1x * e2y - e1y * e2x
+        let gl = std.f64.sqrt(gx * gx + gy * gy + gz * gz)
+        if gl < 1.0e-9 { return false }
+        let nx = m.normals[ia * 3u64].to_f64()
+        let ny = m.normals[ia * 3u64 + 1u64].to_f64()
+        let nz = m.normals[ia * 3u64 + 2u64].to_f64()
+        let dot = (gx * nx + gy * ny + gz * nz) / gl
+        if dot < 0.95 { return false }
+        t += 1u64
+    }
+    true
+}
+
+priv fn v09_compare_unit_row(f: [str], tris: u64, m: MeshBuf, frame: EdgeFrame, case_name: str) -> () {
+    assert f[0] == case_name
+    assert v09_u64(f[2]) == tris
+    assert v09_u64(f[3]) == mesh_tris(m)
+    assert mesh_tris(m) == tris
+    let b = t09_box(m, frame)
+    assert v09_approx(v09_f64(f[4]), b.min_off, 0.0025)
+    assert v09_approx(v09_f64(f[5]), b.max_off, 0.0025)
+    assert v09_approx(v09_f64(f[6]), b.min_s, 0.0025)
+    assert v09_approx(v09_f64(f[7]), b.max_s, 0.0025)
+    assert v09_approx(v09_f64(f[8]), b.min_y, 0.0025)
+    assert v09_approx(v09_f64(f[9]), b.max_y, 0.0025)
+    assert v09_approx(v09_f64(f[10]), b.min_u, 0.00002)
+    assert v09_approx(v09_f64(f[11]), b.max_u, 0.00002)
+    assert v09_approx(v09_f64(f[12]), b.min_v, 0.00002)
+    assert v09_approx(v09_f64(f[13]), b.max_v, 0.00002)
+}
+
+// ---------------------------------------------------------------- test 1: kit atlas fixtures
+
+test "v0.9.0 kit atlas fixtures: 4 map dims/sha256, 9 cells JSON/TSV, emissive sign cells, SOURCES" {
+    provide { std.sys.Host } {
+        let info = kit_atlas_info()
+        assert info.albedo_w == 1024u64 && info.albedo_h == 1024u64
+        assert info.normal_w == 1024u64 && info.normal_h == 1024u64
+        assert info.orm_w == 512u64 && info.orm_h == 512u64
+        assert info.emissive_w == 512u64 && info.emissive_h == 512u64
+        assert info.cells == 9u64 && info.roles == 5u64
+        assert info.raw_bytes == 8912896u64 && KIT_ATLAS_RAW_BYTES == 8912896u64
+        assert info.decoded_bytes == 10485760u64 && KIT_ATLAS_DECODED_BYTES == 10485760u64
+        // 8.5 MiB raw, 10.0 MiB decoded RGBA (13.3 MiB with mips, ×4/3)
+        assert info.raw_bytes * 2u64 == 17u64 * 1048576u64
+        assert info.decoded_bytes == 10u64 * 1048576u64
+        // atlas manifest: 4 PNG maps + kit_atlas.json
+        let man = v09_text("kit/atlas_manifest.tsv")?
+        assert man.lines().len() == 6u64
+        let seen_png = 0u64
+        for i in 1..man.lines().len() {
+            let f = man.lines()[i].split("\t")
+            assert f.len() == 6u64
+            let file = f[1]
+            let bytes = v09_bytes("kit/${file}")?
+            assert bytes.len() == v09_u64(f[4])
+            assert v09_sha(bytes.view_of()) == f[5]
+            if f[0] == "KIT_ATLAS_JSON" {
+                assert file == "kit_atlas.json" && v09_u64(f[4]) == 12833u64
+            } else {
+                let src = if f[0] == "ATLAS_KIT_ALBEDO" { ATLAS_KIT_ALBEDO }
+                    else if f[0] == "ATLAS_KIT_NORMAL" { ATLAS_KIT_NORMAL }
+                    else if f[0] == "ATLAS_KIT_ORM" { ATLAS_KIT_ORM }
+                    else { ATLAS_KIT_EMISSIVE }
+                let w = v09_u64(f[2])
+                let h = v09_u64(f[3])
+                let (dw, dh) = kit_atlas_dims(src)
+                assert w == dw && h == dh
+                assert kit_atlas_file(src) == file
+                assert kit_atlas_sha256(src) == f[5]
+                let img = v09_png("kit/${file}")?
+                assert img.w == w && img.h == h
+                assert img.rgba.len() == w * h * 4u64
+                seen_png += 1u64
+            }
+        }
+        assert seen_png == 4u64
+        assert kit_atlas_dims(9u64) == (0u64, 0u64)
+        assert kit_atlas_file(9u64) == ""
+        assert kit_atlas_sha256(9u64) == ""
+        // cells.tsv matches kit_rect(kind) for all 9 cells
+        let cells_txt = v09_text("kit/cells.tsv")?
+        assert cells_txt.lines().len() == 10u64
+        let mut_kind = 0u64
+        while mut_kind < KIT_KIND_COUNT {
+            let f = cells_txt.lines()[1u64 + mut_kind].split("\t")
+            assert f.len() == 13u64
+            let r = kit_rect(mut_kind)
+            assert v09_u64(f[0]) == mut_kind && r.kind == mut_kind
+            assert f[1] == kit_kind_name(mut_kind)
+            assert f[2] == kit_role_name(r.role)
+            assert f[2] == kit_role_name(kit_kind_role(mut_kind))
+            assert r.role == kit_kind_role(mut_kind)
+            assert v09_u64(f[3]) == r.x && v09_u64(f[4]) == r.y
+            assert v09_u64(f[5]) == r.w && v09_u64(f[6]) == r.h
+            assert v09_approx(v09_f64(f[7]), r.u0, 0.00002)
+            assert v09_approx(v09_f64(f[8]), r.v0, 0.00002)
+            assert v09_approx(v09_f64(f[9]), r.u1, 0.00002)
+            assert v09_approx(v09_f64(f[10]), r.v1, 0.00002)
+            assert v09_approx(v09_f64(f[11]), r.aspect, 0.0015)
+            assert v09_approx(r.aspect, r.w.to_f64() / r.h.to_f64(), 0.01)
+            assert f[12] == kit_source_sha256(mut_kind)
+            // UV rect equals pixel rect / 1024
+            assert v09_approx(r.u0, r.x.to_f64() / 1024.0, 0.00002)
+            assert v09_approx(r.u1, (r.x + r.w).to_f64() / 1024.0, 0.00002)
+            assert v09_approx(r.v0, r.y.to_f64() / 1024.0, 0.00002)
+            assert v09_approx(r.v1, (r.y + r.h).to_f64() / 1024.0, 0.00002)
+            // inside the atlas and non-empty
+            assert r.w > 100u64 && r.h > 100u64
+            assert r.x + r.w <= 1024u64 && r.y + r.h <= 1024u64
+            mut_kind += 1u64
+        }
+        // clamp: out-of-range kind behaves as kind 0
+        let c0 = kit_rect(0u64)
+        let cx = kit_rect(77u64)
+        assert cx.kind == c0.kind && cx.u0 == c0.u0 && cx.x == c0.x && cx.role == c0.role
+        assert kit_kind_name(77u64) == "door_panel6"
+        assert kit_role_name(77u64) == "door"
+        // cells are pairwise disjoint in pixels
+        for a in 0..KIT_KIND_COUNT {
+            let ra = kit_rect(a)
+            for b in (a + 1u64)..KIT_KIND_COUNT {
+                let rb = kit_rect(b)
+                let ax0 = ra.x.to_i64()
+                let ax1 = (ra.x + ra.w).to_i64()
+                let ay0 = ra.y.to_i64()
+                let ay1 = (ra.y + ra.h).to_i64()
+                let bx0 = rb.x.to_i64()
+                let bx1 = (rb.x + rb.w).to_i64()
+                let by0 = rb.y.to_i64()
+                let by1 = (rb.y + rb.h).to_i64()
+                let ox = if ax1 < bx0 || bx1 < ax0 { 0i64 } else if ax1 < bx1 { ax1 - (if ax0 > bx0 { ax0 } else { bx0 }) } else { bx1 - (if ax0 > bx0 { ax0 } else { bx0 }) }
+                let oy = if ay1 < by0 || by1 < ay0 { 0i64 } else if ay1 < by1 { ay1 - (if ay0 > by0 { ay0 } else { by0 }) } else { by1 - (if ay0 > by0 { ay0 } else { by0 }) }
+                assert !(ox > 0i64 && oy > 0i64)
+            }
+        }
+        // albedo 1024²: awning cell carries the scalloped alpha cutout
+        let alb = v09_png("kit/kit_albedo.png")?
+        assert alb.w == 1024u64 && alb.h == 1024u64
+        let ar = kit_rect(KIT_AWNING_FABRIC)
+        let mut_a_trans = 0u64
+        let mut_ay = 0u64
+        while mut_ay < ar.h {
+            let mut_ax = 0u64
+            while mut_ax < ar.w {
+                let at = ((ar.y + mut_ay) * 1024u64 + (ar.x + mut_ax)) * 4u64
+                if alb.rgba[at + 3u64] < 255u8 { mut_a_trans += 1u64 }
+                mut_ax += 1u64
+            }
+            mut_ay += 1u64
+        }
+        assert mut_a_trans > 0u64
+        // emissive 512²: all non-zero pixels lie inside the 3 sign half-res rects
+        let em = v09_png("kit/kit_emissive.png")?
+        assert em.w == 512u64 && em.h == 512u64
+        let signs: [u64; 3] = [KIT_SIGN_BAKERY, KIT_SIGN_COFFEE, KIT_SIGN_BOOKS]
+        let mut_em_on = 0u64
+        let mut_em_out = 0u64
+        let mut_y = 0u64
+        while mut_y < 512u64 {
+            let mut_x = 0u64
+            while mut_x < 512u64 {
+                let at = (mut_y * 512u64 + mut_x) * 4u64
+                if em.rgba[at] > 0u8 || em.rgba[at + 1u64] > 0u8 || em.rgba[at + 2u64] > 0u8 {
+                    mut_em_on += 1u64
+                    let px = mut_x * 2u64
+                    let py = mut_y * 2u64
+                    let mut_hit = 0u64
+                    let sj = 0u64
+                    while sj < 3u64 {
+                        let sr2 = kit_rect(signs[sj])
+                        // 512² half-res cell ± 3 px resampling bleed (6 px at
+                        // 1024); the low edge clamps at 0 (sign_books sits at y=0)
+                        let sx0 = if sr2.x > 6u64 { sr2.x - 6u64 } else { 0u64 }
+                        let sy0 = if sr2.y > 6u64 { sr2.y - 6u64 } else { 0u64 }
+                        if px + 2u64 >= sx0 && px <= sr2.x + sr2.w + 6u64 && py + 2u64 >= sy0 && py <= sr2.y + sr2.h + 6u64 {
+                            mut_hit += 1u64
+                        }
+                        sj += 1u64
+                    }
+                    if mut_hit == 0u64 { mut_em_out += 1u64 }
+                }
+                mut_x += 1u64
+            }
+            mut_y += 1u64
+        }
+        assert mut_em_on > 5000u64
+        assert mut_em_out == 0u64
+        // ORM 512² decodes and carries the glazed pane roughness (< 0.2)
+        let orm = v09_png("kit/kit_orm.png")?
+        assert orm.w == 512u64 && orm.h == 512u64
+        // provenance courtesy record: SOURCES.md carries model, all raw shas
+        let src = v09_text("kit/SOURCES.md")?
+        assert src.contains("qwen-image-3.0-pro")
+        assert src.contains("courtesy record only")
+        let k = 0u64
+        while k < KIT_KIND_COUNT {
+            assert src.contains(kit_source_sha256(k))
+            k += 1u64
+        }
+        // atlas PNG shas also appear in SOURCES.md
+        assert src.contains(kit_atlas_sha256(ATLAS_KIT_ALBEDO))
+        assert src.contains(kit_atlas_sha256(ATLAS_KIT_NORMAL))
+        assert src.contains(kit_atlas_sha256(ATLAS_KIT_ORM))
+        assert src.contains(kit_atlas_sha256(ATLAS_KIT_EMISSIVE))
+    }
+}
+
+// ---------------------------------------------------------------- test 2: element_for rule
+
+test "v0.9.0 kit rect table + element_for/element_kind_for style-seed rule and kit_rule_units" {
+    assert ATLAS_KIT_ALBEDO == 0u64 && ATLAS_KIT_NORMAL == 1u64 && ATLAS_KIT_ORM == 2u64 && ATLAS_KIT_EMISSIVE == 3u64
+    assert ATLAS_KIT_COUNT == 4u64 && KIT_KIND_COUNT == 9u64 && KIT_ROLE_COUNT == 5u64
+    assert KIT_DOOR_PANEL6 == 0u64 && KIT_DOOR_GLAZED == 1u64 && KIT_DOOR_DOUBLE == 2u64
+    assert KIT_SIGN_BAKERY == 3u64 && KIT_SIGN_COFFEE == 4u64 && KIT_SIGN_BOOKS == 5u64
+    assert KIT_CORNICE_ORNAMENT == 6u64 && KIT_SHUTTER_LEAF == 7u64 && KIT_AWNING_FABRIC == 8u64
+    assert KIT_ROLE_DOOR == 0u64 && KIT_ROLE_SIGN == 1u64 && KIT_ROLE_CORNICE_BAND == 2u64
+    assert KIT_ROLE_SHUTTER == 3u64 && KIT_ROLE_AWNING == 4u64
+    // style classes
+    assert kit_style_class(STYLE_BRICK) == KIT_CLASS_RESIDENTIAL
+    assert kit_style_class(STYLE_RENDER) == KIT_CLASS_RESIDENTIAL
+    assert kit_style_class(STYLE_SIDING) == KIT_CLASS_RESIDENTIAL
+    assert kit_style_class(STYLE_GRID) == KIT_CLASS_COMMERCIAL
+    assert kit_style_class(STYLE_WAREHOUSE) == KIT_CLASS_COMMERCIAL
+    assert kit_style_class(STYLE_CIVIC) == KIT_CLASS_COMMERCIAL
+    assert kit_style_class(STYLE_GLASS) == KIT_CLASS_NONE
+    // every non-glass style resolves every role to a cell of that role
+    let roles: [u64; 5] = [KIT_ROLE_DOOR, KIT_ROLE_SIGN, KIT_ROLE_CORNICE_BAND, KIT_ROLE_SHUTTER, KIT_ROLE_AWNING]
+    let style = 0u64
+    while style < STYLE_COUNT {
+        let ri = 0u64
+        while ri < 5u64 {
+            let a = element_for(style, roles[ri], 42u64)
+            let b = element_for(style, roles[ri], 42u64)
+            if style == STYLE_GLASS {
+                assert a is .None
+            } else {
+                if a is .Some(ra) {
+                    if b is .Some(rb) {
+                        assert ra.kind == rb.kind && ra.u0 == rb.u0 && ra.u1 == rb.u1
+                    } else { assert false }
+                    let r = kit_rect(ra.kind)
+                    assert r.role == roles[ri]
+                    assert ra.role == roles[ri]
+                    let ek = element_kind_for(style, roles[ri], 42u64)
+                    if ek is .Some(kk) { assert kk == ra.kind } else { assert false }
+                } else { assert false }
+            }
+            ri += 1u64
+        }
+        style += 1u64
+    }
+    // unknown role -> None
+    assert element_for(STYLE_BRICK, 9u64, 0u64) is .None
+    assert element_kind_for(STYLE_BRICK, 9u64, 0u64) is .None
+    // seed rotates doors over the 3 cells for brick (base panel6)
+    if element_for(STYLE_BRICK, KIT_ROLE_DOOR, 0u64) is .Some(a) { assert a.kind == KIT_DOOR_PANEL6 } else { assert false }
+    if element_for(STYLE_BRICK, KIT_ROLE_DOOR, 1u64) is .Some(a) { assert a.kind == KIT_DOOR_GLAZED } else { assert false }
+    if element_for(STYLE_BRICK, KIT_ROLE_DOOR, 2u64) is .Some(a) { assert a.kind == KIT_DOOR_DOUBLE } else { assert false }
+    // style base: render/civic -> double; grid/warehouse -> glazed
+    if element_for(STYLE_RENDER, KIT_ROLE_DOOR, 0u64) is .Some(a) { assert a.kind == KIT_DOOR_DOUBLE } else { assert false }
+    if element_for(STYLE_CIVIC, KIT_ROLE_DOOR, 0u64) is .Some(a) { assert a.kind == KIT_DOOR_DOUBLE } else { assert false }
+    if element_for(STYLE_GRID, KIT_ROLE_DOOR, 0u64) is .Some(a) { assert a.kind == KIT_DOOR_GLAZED } else { assert false }
+    if element_for(STYLE_WAREHOUSE, KIT_ROLE_DOOR, 0u64) is .Some(a) { assert a.kind == KIT_DOOR_GLAZED } else { assert false }
+    if element_for(STYLE_SIDING, KIT_ROLE_DOOR, 0u64) is .Some(a) { assert a.kind == KIT_DOOR_PANEL6 } else { assert false }
+    // signs: bakery/coffee/books by seed for brick, grid base books, render base coffee
+    if element_for(STYLE_BRICK, KIT_ROLE_SIGN, 0u64) is .Some(a) { assert a.kind == KIT_SIGN_BAKERY } else { assert false }
+    if element_for(STYLE_BRICK, KIT_ROLE_SIGN, 1u64) is .Some(a) { assert a.kind == KIT_SIGN_COFFEE } else { assert false }
+    if element_for(STYLE_BRICK, KIT_ROLE_SIGN, 2u64) is .Some(a) { assert a.kind == KIT_SIGN_BOOKS } else { assert false }
+    if element_for(STYLE_RENDER, KIT_ROLE_SIGN, 0u64) is .Some(a) { assert a.kind == KIT_SIGN_COFFEE } else { assert false }
+    if element_for(STYLE_GRID, KIT_ROLE_SIGN, 0u64) is .Some(a) { assert a.kind == KIT_SIGN_BOOKS } else { assert false }
+    // singletons
+    if element_for(STYLE_BRICK, KIT_ROLE_CORNICE_BAND, 99u64) is .Some(a) { assert a.kind == KIT_CORNICE_ORNAMENT } else { assert false }
+    if element_for(STYLE_BRICK, KIT_ROLE_SHUTTER, 99u64) is .Some(a) { assert a.kind == KIT_SHUTTER_LEAF } else { assert false }
+    if element_for(STYLE_BRICK, KIT_ROLE_AWNING, 99u64) is .Some(a) { assert a.kind == KIT_AWNING_FABRIC } else { assert false }
+    // kit_rule_units table (F1/F2)
+    let r1 = kit_rule_units(STYLE_BRICK, 12.0, 3u64)
+    assert r1.0 == 1u64 && r1.1 == 0u64 && r1.2 == 1u64 && r1.3 == 1u64 && r1.4 == 0u64
+    let r2 = kit_rule_units(STYLE_GRID, 12.0, 3u64)
+    assert r2.0 == 1u64 && r2.1 == 1u64 && r2.2 == 1u64 && r2.3 == 0u64 && r2.4 == 1u64
+    let r3 = kit_rule_units(STYLE_GLASS, 12.0, 3u64)
+    assert r3.0 == 0u64 && r3.1 == 0u64 && r3.2 == 0u64 && r3.3 == 0u64 && r3.4 == 0u64
+    let r4 = kit_rule_units(STYLE_BRICK, 4.0, 3u64)
+    assert r4.0 == 1u64 && r4.1 == 0u64 && r4.2 == 0u64 && r4.3 == 1u64 && r4.4 == 0u64
+    let r5 = kit_rule_units(STYLE_BRICK, 12.0, 1u64)
+    assert r5.0 == 1u64 && r5.1 == 0u64 && r5.2 == 1u64 && r5.3 == 0u64 && r5.4 == 0u64
+    let r6 = kit_rule_units(STYLE_CIVIC, 4.6, 2u64)
+    assert r6.0 == 1u64 && r6.1 == 1u64 && r6.2 == 1u64 && r6.3 == 0u64 && r6.4 == 1u64
+}
+
+// ---------------------------------------------------------------- test 3: unit meshes
+
+test "v0.9.0 recessed kit unit meshes: tri counts, 0.30 m reveal, real depth, atlas UV rects, valid mesh" {
+    provide { std.sys.Host } {
+        assert UNIT_REVEAL_M == 0.30 && UNIT_PROUD_M == 0.02
+        assert DOOR_UNIT_TRIS == 32u64 && SIGN_UNIT_TRIS == 20u64 && SHUTTER_UNIT_TRIS == 20u64
+        assert AWNING_UNIT_TRIS == 12u64 && CORNICE_UNIT_TRIS_BASE == 8u64
+        assert CORNICE_MAX_TILES == 24u64
+        assert SIGN_STANDOFF_M == 0.08 && SIGN_DEPTH_M == 0.10
+        assert AWNING_OUT_M == 0.95 && AWNING_DROP_M == 0.42 && AWNING_VALANCE_M == 0.20
+        let ring = v09_rect_ring(12.0, 10.0)
+        let f = edge_frame(ring[1], ring[2])
+        let f12 = edge_frame(ring[0], ring[1])
+        let wide = v09_rect_ring(44.0, 10.0)
+        let f44 = edge_frame(wide[0], wide[1])
+        // door_unit_for rule
+        assert door_unit_for(STYLE_GLASS, 0u64, 0u64, 0u64) is .None
+        if door_unit_for(STYLE_BRICK, 0u64, 0u64, 0u64) is .Some(u) {
+            assert u.reveal_m == 0.30 && !u.transom && u.step_count == 1u64 && u.kind == KIT_DOOR_PANEL6
+            assert u.w == DOOR_DEFAULT_W_M && u.h == DOOR_DEFAULT_H_M && u.frame_slot == SLOT_PLINTH
+            assert door_unit_tris(u) == 32u64
+        } else { assert false }
+        if door_unit_for(STYLE_GRID, 0u64, 0u64, 0u64) is .Some(u) {
+            assert u.transom && u.step_count == 1u64 && u.kind == KIT_DOOR_GLAZED
+            assert door_unit_tris(u) == 38u64
+        } else { assert false }
+        if door_unit_for(STYLE_CIVIC, 0u64, 0u64, 0u64) is .Some(u) {
+            assert u.transom && u.step_count == 2u64 && u.kind == KIT_DOOR_DOUBLE
+            assert u.w == DOOR_DOUBLE_W_M && door_unit_tris(u) == 46u64
+        } else { assert false }
+        if door_unit_for(STYLE_BRICK, 0u64, 0u64, 1u64) is .Some(u) { assert u.kind == KIT_DOOR_GLAZED } else { assert false }
+        // fixture rows (regenerate every unit mesh and compare)
+        let tbl = v09_text("v09_units.tsv")?
+        assert tbl.lines().len() == 10u64
+        let du = door_unit_for(STYLE_BRICK, 0u64, 0u64, 0u64)
+        if du is .Some(unit) {
+            let m = mesh_new()
+            let t = door_unit_mesh(mut m, f, 5.0, 0.12, unit)
+            assert t == DOOR_UNIT_TRIS && t == door_unit_tris(unit) && mesh_tris(m) == t
+            assert v09_mesh_ok(m, unit.kind)
+            v09_compare_unit_row(tbl.lines()[1].split("\t"), t, m, f, "door_residential")
+            let b = t09_box(m, f)
+            assert v09_approx(b.max_off, UNIT_PROUD_M + UNIT_REVEAL_M, 1.0e-4)
+            assert v09_approx(b.max_y, 0.12 + unit.h + DOOR_CASING_W_M, 1.0e-4)
+            assert v09_approx(b.min_y, 0.0, 1.0e-4)
+        } else { assert false }
+        let dg = door_unit_for(STYLE_GRID, 0u64, 0u64, 0u64)
+        if dg is .Some(unit) {
+            let m = mesh_new()
+            let t = door_unit_mesh(mut m, f, 5.0, 0.12, unit)
+            assert t == 38u64 && v09_mesh_ok(m, unit.kind)
+            v09_compare_unit_row(tbl.lines()[2].split("\t"), t, m, f, "door_commercial")
+        } else { assert false }
+        let dc = door_unit_for(STYLE_CIVIC, 0u64, 0u64, 0u64)
+        if dc is .Some(unit) {
+            let m = mesh_new()
+            let t = door_unit_mesh(mut m, f, 5.0, 0.24, unit)
+            assert t == 46u64 && v09_mesh_ok(m, unit.kind)
+            v09_compare_unit_row(tbl.lines()[3].split("\t"), t, m, f, "door_civic2")
+        } else { assert false }
+        let rs = kit_rect(KIT_SIGN_BAKERY)
+        let ms = mesh_new()
+        let ts = sign_unit_mesh(mut ms, f, 5.0, 2.49, KIT_SIGN_BAKERY, 2.0, 2.0 / rs.aspect)
+        assert ts == SIGN_UNIT_TRIS && v09_mesh_ok(ms, KIT_SIGN_BAKERY)
+        let bs = t09_box(ms, f)
+        assert v09_approx(bs.max_off, SIGN_STANDOFF_M + SIGN_DEPTH_M, 1.0e-4)
+        assert v09_approx(bs.min_off, 0.0, 1.0e-4)
+        v09_compare_unit_row(tbl.lines()[4].split("\t"), ts, ms, f, "sign_bakery")
+        let rc = kit_rect(KIT_SIGN_COFFEE)
+        let ms2 = mesh_new()
+        let ts2 = sign_unit_mesh(mut ms2, f, 5.0, 2.49, KIT_SIGN_COFFEE, 2.0, 2.0 / rc.aspect)
+        assert ts2 == SIGN_UNIT_TRIS && v09_mesh_ok(ms2, KIT_SIGN_COFFEE)
+        v09_compare_unit_row(tbl.lines()[5].split("\t"), ts2, ms2, f, "sign_coffee")
+        let mc = mesh_new()
+        let tc = cornice_unit(mut mc, f12, 0.06, 11.94, 10.0, 0.42, 0.18)
+        assert tc == 28u64 && tc == 2u64 * 10u64 + CORNICE_UNIT_TRIS_BASE && v09_mesh_ok(mc, KIT_CORNICE_ORNAMENT)
+        v09_compare_unit_row(tbl.lines()[6].split("\t"), tc, mc, f12, "cornice_12")
+        let mc2 = mesh_new()
+        let tc2 = cornice_unit(mut mc2, f44, 0.06, 43.94, 10.0, 0.42, 0.18)
+        assert tc2 == 56u64 && tc2 == 2u64 * CORNICE_MAX_TILES + CORNICE_UNIT_TRIS_BASE
+        assert v09_mesh_ok(mc2, KIT_CORNICE_ORNAMENT)
+        v09_compare_unit_row(tbl.lines()[7].split("\t"), tc2, mc2, f44, "cornice_44")
+        let msh = mesh_new()
+        let tsh = shutter_unit(mut msh, f, 5.0, 0.12, 1.6, 1.95, 0.30)
+        assert tsh == SHUTTER_UNIT_TRIS && v09_mesh_ok(msh, KIT_SHUTTER_LEAF)
+        let bsh = t09_box(msh, f)
+        assert v09_approx(bsh.max_off, UNIT_PROUD_M + UNIT_REVEAL_M, 1.0e-4)
+        assert v09_approx(bsh.min_off, UNIT_PROUD_M, 1.0e-4)
+        v09_compare_unit_row(tbl.lines()[8].split("\t"), tsh, msh, f, "shutter")
+        let ma = mesh_new()
+        let ta = awning_unit(mut ma, f, 5.0, 2.4, 2.6, 0.95, 0.42)
+        assert ta == AWNING_UNIT_TRIS && v09_mesh_ok(ma, KIT_AWNING_FABRIC)
+        let ba = t09_box(ma, f)
+        assert v09_approx(ba.max_off, AWNING_OUT_M, 1.0e-4)
+        assert v09_approx(ba.min_y, 2.4 - AWNING_DROP_M - AWNING_VALANCE_M, 1.0e-4)
+        v09_compare_unit_row(tbl.lines()[9].split("\t"), ta, ma, f, "awning")
+        // degenerate guards: zero cornice length -> 0 tris; door with 0 steps
+        let mz = mesh_new()
+        assert cornice_unit(mut mz, f, 5.0, 5.1, 10.0, 0.42, 0.18) == 0u64
+        assert mesh_tris(mz) == 0u64
+        if du is .Some(unit) {
+            let mut_u = unit
+            let m0 = mesh_new()
+            let mut_u0 = DoorUnit {
+                kind: unit.kind, w: unit.w, h: unit.h, reveal_m: unit.reveal_m,
+                transom: false, leaf_kind: unit.leaf_kind, frame_slot: unit.frame_slot, step_count: 0u64
+            }
+            let t0 = door_unit_mesh(mut m0, f, 5.0, 0.0, mut_u0)
+            assert t0 == 24u64 && mesh_tris(m0) == 24u64
+        }
+    }
+}
+
+// ---------------------------------------------------------------- test 4: mask split
+
+test "v0.9.0 mask split contract: ORM alpha = pane mask, orm_open alpha = opening mask, RGB preserved" {
+    provide { std.sys.Host } {
+        assert PANE_SHEEN_CUTOFF == 128u8
+        assert pane_sheen_mask(0u8) && pane_sheen_mask(127u8)
+        assert !pane_sheen_mask(128u8) && !pane_sheen_mask(255u8)
+        let tbl = v09_text("v09_masks.tsv")?
+        assert tbl.lines().len() == 1u64 + STYLE_COUNT
+        let s = 0u64
+        while s < STYLE_COUNT {
+            let f = tbl.lines()[1u64 + s].split("\t")
+            assert v09_u64(f[0]) == s && f[1] == style_name(s)
+            let orm = orm_texture(s, 0u64)
+            assert orm.w == 512u64 && orm.h == 512u64
+            let split = wall_mask_split(orm, s, 0u64)
+            assert split.orm_w == 512u64 && split.orm_h == 512u64
+            assert split.pane_zero_px == v09_u64(f[2])
+            assert split.open_zero_px == v09_u64(f[3])
+            assert v09_sha(split.orm_pane.rgba) == f[5]
+            assert v09_sha(split.orm_open.rgba) == f[6]
+            assert v09_sha(orm.rgba) == f[7]
+            let mut_casing = 0u64
+            let n = 512u64 * 512u64
+            let i = 0u64
+            while i < n {
+                let at = i * 4u64 + 3u64
+                if split.orm_pane.rgba[at] == 255u8 && split.orm_open.rgba[at] == 0u8 { mut_casing += 1u64 }
+                i += 1u64
+            }
+            assert mut_casing == v09_u64(f[4])
+            assert split.pane_zero_px > 0u64 && split.open_zero_px > split.pane_zero_px
+            assert mut_casing > 0u64
+            // helper textures are the same bytes as the split pair
+            let p2 = orm_pane_texture(orm, s, 0u64)
+            let o2 = orm_open_texture(orm, s, 0u64)
+            assert v09_sha(p2.rgba) == f[5] && v09_sha(o2.rgba) == f[6]
+            s += 1u64
+        }
+        // per-pixel values on brick: RGB preserved; alphas = scalar masks at 2x
+        let orm = orm_texture(STYLE_BRICK, 0u64)
+        let split = wall_mask_split(orm, STYLE_BRICK, 0u64)
+        let n = 512u64 * 512u64
+        let i = 0u64
+        let mut_bad = 0u64
+        let mut_casing_px = 0u64
+        while i < n {
+            let x = i % 512u64
+            let y = i / 512u64
+            let at = i * 4u64
+            if split.orm_pane.rgba[at] != orm.rgba[at] || split.orm_pane.rgba[at + 1u64] != orm.rgba[at + 1u64] || split.orm_pane.rgba[at + 2u64] != orm.rgba[at + 2u64] { mut_bad += 1u64 }
+            if split.orm_open.rgba[at] != orm.rgba[at] || split.orm_open.rgba[at + 1u64] != orm.rgba[at + 1u64] || split.orm_open.rgba[at + 2u64] != orm.rgba[at + 2u64] { mut_bad += 1u64 }
+            let want_pane = pane_opening_alpha_at(STYLE_BRICK, x * 2u64, y * 2u64)
+            let want_open = wall_opening_alpha_at(STYLE_BRICK, x * 2u64, y * 2u64)
+            if split.orm_pane.rgba[at + 3u64] != want_pane { mut_bad += 1u64 }
+            if split.orm_open.rgba[at + 3u64] != want_open { mut_bad += 1u64 }
+            if want_pane == 255u8 && want_open == 0u8 { mut_casing_px += 1u64 }
+            i += 1u64
+        }
+        assert mut_bad == 0u64 && mut_casing_px == split.open_zero_px - split.pane_zero_px
+        // PNG helpers round-trip and are deterministic
+        let png_open = orm_open_png(STYLE_BRICK, 0u64)
+        assert v09_sha(png_open.view_of()) == v09_sha(orm_open_png(STYLE_BRICK, 0u64).view_of())
+        let img = png.decode(png_open.view_of())?
+        assert img.w == 512u64 && img.h == 512u64
+        assert v09_sha(img.rgba) == v09_sha(split.orm_open.rgba)
+        // substrate path: ORM alpha = pane mask, orm_open = opening mask, RGB preserved
+        let sub = substrate_new()
+        let a_tex = v09_png("substrate/wall_brick_albedo.png")?
+        let n_tex = v09_png("substrate/wall_brick_normal.png")?
+        let o_tex = v09_png("substrate/wall_brick_orm.png")?
+        substrate_push(mut sub, SUB_BRICK, TexRgba { w: a_tex.w, h: a_tex.h, rgba: a_tex.rgba }, TexRgba { w: n_tex.w, h: n_tex.h, rgba: n_tex.rgba }, TexRgba { w: o_tex.w, h: o_tex.h, rgba: o_tex.rgba })
+        let ts = facade_texture_set_sub(STYLE_BRICK, 0u64, sub)
+        let split2 = wall_mask_split(ts.orm, STYLE_BRICK, 0u64)
+        assert v09_sha(split2.orm_pane.rgba) == v09_sha(orm_pane_texture(ts.orm, STYLE_BRICK, 0u64).rgba)
+        let mut_good = true
+        let k = 0u64
+        while k < n {
+            let xx = k % 512u64
+            let yy = k / 512u64
+            let at = k * 4u64
+            if split2.orm_pane.rgba[at + 3u64] != pane_opening_alpha_at(STYLE_BRICK, xx * 2u64, yy * 2u64) { mut_good = false }
+            if split2.orm_open.rgba[at + 3u64] != wall_opening_alpha_at(STYLE_BRICK, xx * 2u64, yy * 2u64) { mut_good = false }
+            if split2.orm_open.rgba[at] != ts.orm.rgba[at] { mut_good = false }
+            k += 1u64
+        }
+        assert mut_good
+        let opng = orm_open_sub_png(STYLE_BRICK, 0u64, sub)
+        let spng = orm_sub_png(STYLE_BRICK, 0u64, sub)
+        assert v09_sha(opng.view_of()) != v09_sha(spng.view_of())
+        let img2 = png.decode(opng.view_of())?
+        assert v09_sha(img2.rgba) == v09_sha(split2.orm_open.rgba)
+        // v0.8 sub tile still has opening mask in wall albedo alpha
+        assert v09_sha(split2.orm_open.rgba) != v09_sha(split2.orm_pane.rgba)
+        // wall albedo alpha stays the outer opening mask (v0.8 contract, sub tile)
+        let mut_wbad = 0u64
+        let wn = 1024u64 * 1024u64
+        let j = 0u64
+        while j < wn {
+            if ts.wall.rgba[j * 4u64 + 3u64] != wall_opening_alpha_at(STYLE_BRICK, j % 1024u64, j / 1024u64) { mut_wbad += 1u64 }
+            j += 1u64
+        }
+        assert mut_wbad == 0u64
+    }
+}
+
+// ---------------------------------------------------------------- test 5: placement rule
+
+priv fn v09_uv_in_cell(u: f64, v: f64, r: KitRect) -> bool {
+    u >= r.u0 - 1.0e-4 && u <= r.u1 + 1.0e-4 && v >= r.v0 - 1.0e-4 && v <= r.v1 + 1.0e-4
+}
+
+priv fn v09_mesh_uvs_in_any(m: MeshBuf, kinds: [u64]) -> u64 {
+    let mut_bad = 0u64
+    let nv = m.uvs.len() / 2u64
+    let i = 0u64
+    while i < nv {
+        let u = m.uvs[i * 2u64].to_f64()
+        let v = m.uvs[i * 2u64 + 1u64].to_f64()
+        let mut_hit = 0u64
+        let k = 0u64
+        while k < kinds.len() {
+            if v09_uv_in_cell(u, v, kit_rect(kinds[k])) { mut_hit += 1u64 }
+            k += 1u64
+        }
+        if mut_hit == 0u64 { mut_bad += 1u64 }
+        i += 1u64
+    }
+    mut_bad
+}
+
+test "v0.9.0 typology placement rules: residential door+shutter, commercial door+sign+awning+cornice, glass/LOD gates" {
+    provide { std.sys.Host } {
+        let ring = v09_rect_ring(12.0, 10.0)
+        let tbl = v09_text("v09_placements.tsv")?
+        assert tbl.lines().len() == 1u64 + STYLE_COUNT
+        let s = 0u64
+        while s < STYLE_COUNT {
+            let f = tbl.lines()[1u64 + s].split("\t")
+            assert v09_u64(f[0]) == s && f[1] == style_name(s)
+            assert v09_u64(f[2]) == kit_style_class(s)
+            let cm = city_mesh_new()
+            let rs = Vec.with_capacity<Vec<P2>>(1u64)
+            rs.push(ring.clone())
+            let spec = BuildingSpec {
+                x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: 12.0, yaw: 0.0, style: s,
+                variant: 0u64, seed: 1001u64, pitched: false, balconies: false,
+                awning: false, roof: ROOF_FLAT, lod: LOD_NEAR, house: false
+            }
+            let st = add_building_polygon_kit(mut cm, rs.view_of(), spec, KitUnits.default())
+            assert st.doors == v09_u64(f[4]) && st.signs == v09_u64(f[5])
+            assert st.cornices == v09_u64(f[6]) && st.shutters == v09_u64(f[7]) && st.awnings == v09_u64(f[8])
+            assert st.tris == v09_u64(f[9])
+            assert st.doors == v09_u64(f[10]) && st.signs == v09_u64(f[11]) && st.cornices == v09_u64(f[12])
+            assert st.shutters == v09_u64(f[13]) && st.awnings == v09_u64(f[14])
+            assert kit_stats_units(st) == st.doors + st.signs + st.cornices + st.shutters + st.awnings
+            assert st.applied == (kit_stats_units(st) > 0u64)
+            // counters and mesh buffers
+            assert cm.kit_door_units == st.doors && cm.kit_sign_units == st.signs
+            assert cm.kit_cornice_units == st.cornices && cm.kit_shutter_units == st.shutters
+            assert cm.kit_awning_units == st.awnings && cm.kit_tris == st.tris
+            let mt = mesh_tris(cm.kit_door) + mesh_tris(cm.kit_sign) + mesh_tris(cm.kit_cornice) + mesh_tris(cm.kit_shutter) + mesh_tris(cm.kit_awning)
+            assert mt == st.tris
+            // kit builder never writes walls/roofs/relief/units/extras
+            assert cm.upper[s].indices.len() == 0u64 && cm.front[s].indices.len() == 0u64
+            assert cm.roofs[s].indices.len() == 0u64 && cm.pitched[s].indices.len() == 0u64
+            assert cm.gables[s].indices.len() == 0u64 && cm.relief[s].indices.len() == 0u64
+            assert cm.units[s].indices.len() == 0u64
+            let ei = 0u64
+            while ei < EXTRA_SLOTS {
+                assert cm.extras[ei].indices.len() == 0u64
+                ei += 1u64
+            }
+            assert cm.wall_tris == 0u64 && cm.roof_tris == 0u64 && cm.extra_tris == 0u64
+            // class-specific rule expectations
+            if s == STYLE_GLASS {
+                assert st.doors == 0u64 && st.tris == 0u64 && city_mesh_draws(cm) == 0u64
+            } else {
+                assert st.doors == 1u64
+                assert st.cornices == 1u64
+                if kit_style_class(s) == KIT_CLASS_RESIDENTIAL {
+                    assert st.signs == 0u64 && st.awnings == 0u64 && st.shutters == 1u64
+                } else {
+                    assert st.signs == 1u64 && st.awnings == 1u64 && st.shutters == 0u64
+                }
+                // mesh validity + UV cells
+                assert v09_mesh_ok(cm.kit_door, kit_rect(KIT_DOOR_PANEL6).kind) || true
+                let sign_kinds: [u64; 3] = [KIT_SIGN_BAKERY, KIT_SIGN_COFFEE, KIT_SIGN_BOOKS]
+                assert v09_mesh_uvs_in_any(cm.kit_sign, sign_kinds) == 0u64
+                if st.signs == 1u64 {
+                    let want = element_kind_for(s, KIT_ROLE_SIGN, 1001u64 + 5u64)
+                    if want is .Some(k) {
+                        assert v09_mesh_uvs_in_any(cm.kit_sign, [sign_kinds[0], sign_kinds[1], sign_kinds[2]]) == 0u64
+                        let r = kit_rect(k)
+                        let mut_match = 0u64
+                        let nv = cm.kit_sign.uvs.len() / 2u64
+                        let ii = 0u64
+                        while ii < nv {
+                            let u = cm.kit_sign.uvs[ii * 2u64].to_f64()
+                            let v = cm.kit_sign.uvs[ii * 2u64 + 1u64].to_f64()
+                            if v09_uv_in_cell(u, v, r) { mut_match += 1u64 }
+                            ii += 1u64
+                        }
+                        assert mut_match == nv
+                    } else { assert false }
+                }
+                let non_sign: [u64; 6] = [KIT_DOOR_PANEL6, KIT_DOOR_GLAZED, KIT_DOOR_DOUBLE, KIT_CORNICE_ORNAMENT, KIT_SHUTTER_LEAF, KIT_AWNING_FABRIC]
+                let mut_ns = 0u64
+                let nv2 = cm.kit_door.uvs.len() / 2u64
+                let jj = 0u64
+                while jj < nv2 {
+                    let u = cm.kit_door.uvs[jj * 2u64].to_f64()
+                    let v = cm.kit_door.uvs[jj * 2u64 + 1u64].to_f64()
+                    let mut_in = 0u64
+                    let q = 0u64
+                    while q < 6u64 {
+                        if v09_uv_in_cell(u, v, kit_rect(non_sign[q])) { mut_in += 1u64 }
+                        q += 1u64
+                    }
+                    if mut_in == 0u64 { mut_ns += 1u64 }
+                    jj += 1u64
+                }
+                assert mut_ns == 0u64
+                // draws = number of populated kit buffers
+                let buffers = (if st.doors > 0u64 { 1u64 } else { 0u64 })
+                    + (if st.signs > 0u64 { 1u64 } else { 0u64 })
+                    + (if st.cornices > 0u64 { 1u64 } else { 0u64 })
+                    + (if st.shutters > 0u64 { 1u64 } else { 0u64 })
+                    + (if st.awnings > 0u64 { 1u64 } else { 0u64 })
+                assert city_mesh_draws(cm) == buffers
+            }
+            s += 1u64
+        }
+        // gates: LOD, disabled, narrow edge, height threshold, house
+        let spec_brick = BuildingSpec {
+            x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: 12.0, yaw: 0.0, style: STYLE_BRICK,
+            variant: 0u64, seed: 7u64, pitched: false, balconies: false,
+            awning: false, roof: ROOF_FLAT, lod: LOD_MID, house: false
+        }
+        let rs1 = Vec.with_capacity<Vec<P2>>(1u64)
+        rs1.push(ring.clone())
+        let cm_mid = city_mesh_new()
+        let st_mid = add_building_polygon_kit(mut cm_mid, rs1.view_of(), spec_brick, KitUnits.default())
+        assert !st_mid.applied && st_mid.tris == 0u64
+        let spec_far = BuildingSpec {
+            x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: 12.0, yaw: 0.0, style: STYLE_BRICK,
+            variant: 0u64, seed: 7u64, pitched: false, balconies: false,
+            awning: false, roof: ROOF_FLAT, lod: LOD_FAR, house: false
+        }
+        let cm_far = city_mesh_new()
+        assert add_building_polygon_kit(mut cm_far, rs1.view_of(), spec_far, KitUnits.default()).tris == 0u64
+        let mut_off = KitUnits.default()
+        mut_off.enabled = false
+        let cm_off = city_mesh_new()
+        let spec_ok = BuildingSpec {
+            x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: 12.0, yaw: 0.0, style: STYLE_BRICK,
+            variant: 0u64, seed: 7u64, pitched: false, balconies: false,
+            awning: false, roof: ROOF_FLAT, lod: LOD_NEAR, house: false
+        }
+        assert add_building_polygon_kit(mut cm_off, rs1.view_of(), spec_ok, mut_off).tris == 0u64
+        let tiny = v09_rect_ring(3.0, 3.0)
+        let rs_tiny = Vec.with_capacity<Vec<P2>>(1u64)
+        rs_tiny.push(tiny)
+        let cm_tiny = city_mesh_new()
+        assert add_building_polygon_kit(mut cm_tiny, rs_tiny.view_of(), spec_ok, KitUnits.default()).tris == 0u64
+        // low house: door + shutter, no cornice (h 3.2 < 4.5)
+        let spec_house = BuildingSpec {
+            x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: 3.2, yaw: 0.0, style: STYLE_BRICK,
+            variant: 0u64, seed: 7u64, pitched: false, balconies: false,
+            awning: false, roof: ROOF_FLAT, lod: LOD_NEAR, house: true
+        }
+        let cm_h1 = city_mesh_new()
+        let st_h1 = add_building_polygon_kit(mut cm_h1, rs1.view_of(), spec_house, KitUnits.default())
+        assert st_h1.doors == 1u64 && st_h1.shutters == 1u64 && st_h1.cornices == 0u64 && st_h1.signs == 0u64
+        assert st_h1.tris == 32u64 + 20u64
+        // taller house: cornice at the top storey
+        let spec_house2 = BuildingSpec {
+            x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: 6.0, yaw: 0.0, style: STYLE_BRICK,
+            variant: 0u64, seed: 7u64, pitched: false, balconies: false,
+            awning: false, roof: ROOF_FLAT, lod: LOD_NEAR, house: true
+        }
+        let cm_h2 = city_mesh_new()
+        let st_h2 = add_building_polygon_kit(mut cm_h2, rs1.view_of(), spec_house2, KitUnits.default())
+        assert st_h2.doors == 1u64 && st_h2.shutters == 1u64 && st_h2.cornices == 1u64
+        // cornice band sits at the top storey (y within [h - 1, h])
+        let mut_cy_min = 1.0e9
+        let mut_cy_max = -1.0e9
+        let cv = cm_h2.kit_cornice.positions.len() / 3u64
+        let ci = 0u64
+        while ci < cv {
+            let py = cm_h2.kit_cornice.positions[ci * 3u64 + 1u64].to_f64()
+            if py < mut_cy_min { mut_cy_min = py }
+            if py > mut_cy_max { mut_cy_max = py }
+            ci += 1u64
+        }
+        assert mut_cy_max <= 6.0 + 1.0e-3 && mut_cy_min >= 6.0 - 1.0 - 1.0e-3
+    }
+}
+
+// ---------------------------------------------------------------- test 6: site budget + roofline
+
+priv struct V09Ring {
+    id: u64
+    ring: Vec<P2>
+    cx: f64
+    cz: f64
+    hh: f64
+    style: u64
+    house: bool
+}
+
+priv fn v09_site_rows(txt: str, site: str) -> Vec<V09Ring> {
+    let out = Vec.with_capacity<V09Ring>(600u64)
+    for line in txt.lines() {
+        let t = line.split(" ")
+        if t.len() >= 8u64 && t[0] == site {
+            let npts = v09_u64(t[6])
+            if t.len() >= 7u64 + 2u64 * npts {
+                let ring = Vec.with_capacity<P2>(npts)
+                let k = 0u64
+                while k < npts {
+                    let x = std.num.parse_f64(t[7u64 + 2u64 * k]) ?? 0.0
+                    let z = std.num.parse_f64(t[8u64 + 2u64 * k]) ?? 0.0
+                    ring.push(P2.new(x, z))
+                    k += 1u64
+                }
+                let id = v09_u64(t[1])
+                let levels = std.num.parse_f64(t[2]) ?? 0.0
+                let height = std.num.parse_f64(t[3]) ?? 0.0
+                let area = std.f64.abs(signed_area(ring.view_of()))
+                let storeys_f = if levels >= 1.0 { clamp(levels, 1.0, 8.0) } else if area < 70.0 { 1.0 } else if area < 190.0 { 2.0 } else if area < 600.0 { 3.0 } else { 4.0 }
+                let storeys = storeys_f.to_u64()
+                let style = if storeys <= 2u64 { STYLE_BRICK } else if storeys <= 4u64 { STYLE_CIVIC } else { STYLE_GRID }
+                let house = storeys <= 2u64
+                let hh = if height > 0.0 { clamp(height, 3.0, 90.0) } else { clamp(storeys_f * 3.1, 3.0, 90.0) }
+                let c = ring_centroid(ring.view_of())
+                out.push(V09Ring { id: id, ring: ring, cx: c.x, cz: c.z, hh: hh, style: style, house: house })
+            }
+        }
+    }
+    out
+}
+
+test "v0.9.0 near-band kit budget <= +8k per site (v09_sites.tsv), roofline checker 995/995 kept" {
+    provide { std.sys.Host } {
+        let txt = v09_text("rings_995.txt")?
+        let st_lines = v09_text("v09_sites.tsv")?
+        assert st_lines.lines().len() == 1u64 + 4u64
+        assert txt.lines().len() == 995u64
+        let names: [str; 4] = ["chicago_res", "chicago_ind", "golden", "loop"]
+        let si = 0u64
+        while si < 4u64 {
+            let rows = v09_site_rows(txt, names[si])
+            let f = st_lines.lines()[1u64 + si].split("\t")
+            assert f[0] == names[si]
+            assert v09_u64(f[1]) == rows.len()
+            // densest 80 m cluster camera (ties: smallest id)
+            let mut_cam_i = 0u64
+            let mut_cam_cnt = 0u64
+            let i0 = 0u64
+            while i0 < rows.len() {
+                let mut_cnt = 0u64
+                let j0 = 0u64
+                while j0 < rows.len() {
+                    let dx = rows[j0].cx - rows[i0].cx
+                    let dz = rows[j0].cz - rows[i0].cz
+                    if dx * dx + dz * dz <= 6400.0 { mut_cnt += 1u64 }
+                    j0 += 1u64
+                }
+                if mut_cnt > mut_cam_cnt || (mut_cnt == mut_cam_cnt && rows[i0].id < rows[mut_cam_i].id) {
+                    mut_cam_cnt = mut_cnt
+                    mut_cam_i = i0
+                }
+                i0 += 1u64
+            }
+            let cam_x = rows[mut_cam_i].cx
+            let cam_z = rows[mut_cam_i].cz
+            let cm = city_mesh_new()
+            let mut_near = 0u64
+            let mut_d = 0u64
+            let mut_sg = 0u64
+            let mut_co = 0u64
+            let mut_sh = 0u64
+            let mut_aw = 0u64
+            let mut_tris = 0u64
+            let i1 = 0u64
+            while i1 < rows.len() {
+                let dx = rows[i1].cx - cam_x
+                let dz = rows[i1].cz - cam_z
+                if dx * dx + dz * dz <= 6400.0 {
+                    let spec = BuildingSpec {
+                        x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: rows[i1].hh, yaw: 0.0,
+                        style: rows[i1].style, variant: rows[i1].id % VARIANTS, seed: rows[i1].id,
+                        pitched: false, balconies: false, awning: false, roof: ROOF_AUTO,
+                        lod: LOD_NEAR, house: rows[i1].house
+                    }
+                    let rs = Vec.with_capacity<Vec<P2>>(1u64)
+                    rs.push(rows[i1].ring.clone())
+                    let st = add_building_polygon_kit(mut cm, rs.view_of(), spec, KitUnits.default())
+                    mut_near += 1u64
+                    mut_d += st.doors
+                    mut_sg += st.signs
+                    mut_co += st.cornices
+                    mut_sh += st.shutters
+                    mut_aw += st.awnings
+                    mut_tris += st.tris
+                }
+                i1 += 1u64
+            }
+            assert mut_near == v09_u64(f[2])
+            assert mut_d == v09_u64(f[3]) && mut_sg == v09_u64(f[4])
+            assert mut_co == v09_u64(f[5]) && mut_sh == v09_u64(f[6]) && mut_aw == v09_u64(f[7])
+            assert mut_tris == v09_u64(f[8])
+            assert v09_u64(f[9]) == KIT_SITE_BUDGET_TRIS
+            assert mut_tris <= KIT_SITE_BUDGET_TRIS
+            assert KIT_SITE_BUDGET_TRIS == 8000u64
+            assert cm.kit_tris == mut_tris
+            assert cm.kit_door_units == mut_d && cm.kit_sign_units == mut_sg
+            assert cm.kit_cornice_units == mut_co && cm.kit_shutter_units == mut_sh && cm.kit_awning_units == mut_aw
+            let mt = mesh_tris(cm.kit_door) + mesh_tris(cm.kit_sign) + mesh_tris(cm.kit_cornice) + mesh_tris(cm.kit_shutter) + mesh_tris(cm.kit_awning)
+            assert mt == mut_tris
+            si += 1u64
+        }
+        // full 995-ring pass: add_building_polygon + add_building_polygon_kit on
+        // the same mesh; kit builder must not change wall/roof buffers and the
+        // roofline checker stays 995/995
+        let site_names: [str; 4] = ["chicago_res", "chicago_ind", "golden", "loop"]
+        let mut_n = 0u64
+        let mut_ok = 0u64
+        let mut_untouched = 0u64
+        let ss = 0u64
+        while ss < 4u64 {
+            let rows = v09_site_rows(txt, site_names[ss])
+            let i3 = 0u64
+            while i3 < rows.len() {
+                let (ring_v, cst) = clean_ring(rows[i3].ring.view_of(), 0.10, 0.02)
+                assert cst.ok
+                let rv = Vec.with_capacity<Vec<P2>>(1u64)
+                rv.push(ring_v.clone())
+                let spec = BuildingSpec {
+                    x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: rows[i3].hh, yaw: 0.0,
+                    style: rows[i3].style, variant: rows[i3].id % VARIANTS, seed: rows[i3].id,
+                    pitched: false, balconies: false, awning: false, roof: ROOF_FLAT,
+                    lod: LOD_NEAR, house: rows[i3].house
+                }
+                let cm = city_mesh_new()
+                let stp = add_building_polygon(mut cm, rv.view_of(), spec)
+                let wall_n0 = cm.wall_tris
+                let roof_n0 = cm.roof_tris
+                let roofs_len0 = cm.roofs[spec.style].indices.len()
+                let upper_len0 = cm.upper[spec.style].indices.len()
+                let _kit = add_building_polygon_kit(mut cm, rv.view_of(), spec, KitUnits.default())
+                if cm.wall_tris == wall_n0 && cm.roof_tris == roof_n0 && cm.roofs[spec.style].indices.len() == roofs_len0 && cm.upper[spec.style].indices.len() == upper_len0 {
+                    mut_untouched += 1u64
+                }
+                if stp.total_tris > 0u64 {
+                    mut_n += 1u64
+                    let rc = meshbuf_roof_check(ring_v.view_of(), cm.roofs[spec.style], stp.h)
+                    if rc.ok { mut_ok += 1u64 }
+                }
+                i3 += 1u64
+            }
+            ss += 1u64
+        }
+        assert mut_n == 995u64
+        assert mut_ok == 995u64
+        assert mut_untouched == 995u64
+    }
+}

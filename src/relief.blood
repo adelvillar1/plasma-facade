@@ -237,6 +237,121 @@ pub fn pane_openings_alpha(albedo: TexRgba, style: u64, variant: u64) -> TexRgba
     t
 }
 
+// ---------------------------------------------------------------- mask split (v0.9.0)
+
+/// Sheen pane cutoff on the 0..255 ORM alpha (`pane_sheen_mask` true = 0..127).
+/// gpu3d v0.17 `MeshOpts.pane_sheen` samples ORM alpha with a 0.34..0.66
+/// smoothstep centred on 0.5 (byte 128); this helper exposes the same rule
+/// outside the renderer.
+pub const PANE_SHEEN_CUTOFF: u8 = 128u8
+
+/// True when an ORM-alpha byte marks a glass pane for pane sheen (0..127;
+/// gpu3d pane mask = 0 inside panes, 255 on casing / frames / mullions).
+pub fn pane_sheen_mask(orm_alpha: u8) -> bool { orm_alpha < PANE_SHEEN_CUTOFF }
+
+/// The two mask uploads the near-band wall contract needs (v0.9.0, spike 0G
+/// mask finding): `orm_pane` = ORM RGB with **pane mask** in alpha (0 panes,
+/// 255 casing/mullions/wall) — the `orm` upload for gpu3d `pane_sheen`;
+/// `orm_open` = ORM RGB with **outer opening mask** in alpha (0 inside each
+/// window's outer assembly, 255 wall) — the `orm_open` upload for
+/// `alpha_test` / shadow caster (`MeshOpts.alpha_from_orm`). Zero counts are
+/// the number of bytes equal to 0 in each alpha plane.
+pub struct WallMasks {
+    pub orm_pane: TexRgba
+    pub orm_open: TexRgba
+    pub orm_w: u64
+    pub orm_h: u64
+    pub pane_zero_px: u64
+    pub open_zero_px: u64
+}
+
+fn mask_sample_1024(x: u64, y: u64, w: u64, h: u64) -> (u64, u64) {
+    let ox = if w > 0u64 { (x * TILE_W) / w } else { 0u64 }
+    let oy = if h > 0u64 { (y * TILE_H) / h } else { 0u64 }
+    if ox >= TILE_W { ox % TILE_W } else { ox }
+    let oy2 = if oy >= TILE_H { oy % TILE_H } else { oy }
+    (ox, oy2)
+}
+
+/// Copy `orm` RGB with the pane mask in alpha (512² ORM grid sampled at its
+/// matching 1024² wall-cell coordinates). Equivalent to the ORM-side of
+/// `pane_openings_alpha`; the `orm` upload consumed by `pane_sheen` and the
+/// `alpha_from_orm` pane discard.
+pub fn orm_pane_texture(orm: TexRgba, style: u64, variant: u64) -> TexRgba {
+    let _ = variant
+    let t = TexRgba { w: orm.w, h: orm.h, rgba: orm.rgba.clone() }
+    let y = 0u64
+    while y < t.h {
+        let x = 0u64
+        while x < t.w {
+            let (ox, oy) = mask_sample_1024(x, y, t.w, t.h)
+            let at = (y * t.w + x) * 4u64
+            t.rgba[at + 3u64] = pane_mask_alpha_at(style, ox, oy)
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+/// Copy `orm` RGB with the outer window-assembly opening mask in alpha (0
+/// inside the outer opening rect, 255 on the wall) — the `orm_open` upload
+/// used by the near-band wall `alpha_test` / shadow caster. Matches
+/// `window_openings_alpha` on the ORM RGB channels; +1 MiB per 512² style set
+/// (KI-57).
+pub fn orm_open_texture(orm: TexRgba, style: u64, variant: u64) -> TexRgba {
+    let _ = variant
+    let t = TexRgba { w: orm.w, h: orm.h, rgba: orm.rgba.clone() }
+    let y = 0u64
+    while y < t.h {
+        let x = 0u64
+        while x < t.w {
+            let (ox, oy) = mask_sample_1024(x, y, t.w, t.h)
+            let at = (y * t.w + x) * 4u64
+            t.rgba[at + 3u64] = wall_mask_alpha_at(style, ox, oy)
+            x += 1u64
+        }
+        y += 1u64
+    }
+    t
+}
+
+/// Builds both mask uploads in one pass from a wall ORM texture:
+/// `orm_pane` (alpha = pane mask, sheen input) and `orm_open` (alpha =
+/// opening mask, `alpha_test` / shadow-caster input). RGB is preserved from
+/// `orm` in both. This is the v0.9.0 mask-split contract helper.
+pub fn wall_mask_split(orm: TexRgba, style: u64, variant: u64) -> WallMasks {
+    let _ = variant
+    let pane = TexRgba { w: orm.w, h: orm.h, rgba: orm.rgba.clone() }
+    let open = TexRgba { w: orm.w, h: orm.h, rgba: orm.rgba.clone() }
+    let mut_pz = 0u64
+    let mut_oz = 0u64
+    let y = 0u64
+    while y < orm.h {
+        let x = 0u64
+        while x < orm.w {
+            let (ox, oy) = mask_sample_1024(x, y, orm.w, orm.h)
+            let at = (y * orm.w + x) * 4u64
+            let pa = pane_mask_alpha_at(style, ox, oy)
+            let oa = wall_mask_alpha_at(style, ox, oy)
+            pane.rgba[at + 3u64] = pa
+            open.rgba[at + 3u64] = oa
+            if pa == 0u8 { mut_pz += 1u64 }
+            if oa == 0u8 { mut_oz += 1u64 }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    WallMasks {
+        orm_pane: pane
+        orm_open: open
+        orm_w: orm.w
+        orm_h: orm.h
+        pane_zero_px: mut_pz
+        open_zero_px: mut_oz
+    }
+}
+
 // ---------------------------------------------------------------- edge frame
 
 /// Wall-edge local frame: `b` is the edge start (s = 0), `d` the unit
