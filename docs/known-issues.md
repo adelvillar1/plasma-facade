@@ -1,8 +1,8 @@
 # Known issues
 
-## Burn-down status (2026-12-29, facade v0.10.0)
+## Burn-down status (2026-12-29 rev 2, facade v0.10.1)
 
-63 KI rows (KI-1..KI-63) — 6 fixed in v0.3.0, 2 fixed in v0.3.1, 1 fixed in
+64 KI rows (KI-1..KI-64) — 6 fixed in v0.3.0, 2 fixed in v0.3.1, 1 fixed in
 v0.4.0 (KI-2 signage), 4 new v0.4.0 rows documented (KI-21 fixed in v0.4.0
 realism pass; KI-22..KI-24 accepted/deferred), **2 fixed in v0.4.1**
 (KI-25 signage/geometry/glass/roof fix round, KI-26 lettered hanging sign),
@@ -37,7 +37,11 @@ longest ring edge + LOD_NEAR + ≤ 8k tris/site budget, KI-56 kit draw contract
 mask, **fixed v0.9.0**). KI-11 and KI-4 are
 superseded by v0.6.0 (LOD bands + 1024² detail tile memory 88.38 MiB
 one-variant / 131.5 MiB app 12-set estimate vs 500 MiB ceiling).
-0 open at **facade v0.10.0** (Blood 0.0.19; 123 tests pass in a fresh
+**1 new v0.10.1 row (Wave 16 Phase 0 KL-f): KI-64 sign-cell ink bounds —
+fixed in v0.10.1** (3/3 sign cells now keep ≥ 8 px between ink and the cell
+edge the sign quad UVs samples; the sign atlas re-bakes with a 12 px keyed
+border; the four kit maps stay byte-identical).
+0 open at **facade v0.10.1** (Blood 0.0.19; 127 tests pass in a fresh
 workspace copy with `BLOOD_NO_VERDICT_CACHE=1` and `--release`, including the
 995 real ring suite (`tests/fixtures/rings_995.txt`): 0 extras > 2.6 m
 outside, `roof_check.ok` 995/995, structural fields clean; fixtures
@@ -668,6 +672,24 @@ None.
   (zenith/horizon/ground), not hemisphere/sun colours (using sun_color as
   horizon gave a warm white wash).
 
+### Fixed in v0.10.1 (Wave 16 Phase 0 KL-f)
+
+- **KI-64 — sign cell ink bounds (fixed).** The v0.10.0 sign cells were packed
+  tight to each board's ink bounds, so the art touched the cell rect the sign
+  quad UVs sample on all four sides (0 px margin) — the fragility behind the
+  app-side KI-W15-11 BAKERY → "BAKER" read (the Y ink at atlas x 1758–1806 is
+  inside the sampled rect, but ~91 px from the right edge is the only slack a
+  consumer footprint had). v0.10.1 bakes a 12 px keyed border into every sign
+  cell (edge-replicated RGB under alpha 0, emissive-dark), asserts the
+  invariant at bake time, and exposes it: `SIGN_CELL_INK_MARGIN_PX` 8,
+  `sign_cell_ink_bounds`, `sign_cell_ink_margins`, `sign_content_rect`,
+  `sign_cell_ink_ok`, `sign_cells_valid`, plus the glyph probes
+  (`sign_cell_face_luma`, `sign_cell_glyph_bounds`, `sign_cell_glyph_pixels`).
+  Measured margins 12/12/12/12 on bakery/coffee/books; the BAKERY word probe
+  finds six glyph ink bands (ink 994..1925 × 12..470) with the Y inside the
+  content rect; the three sign maps re-bake (`da799768…` / `cf6f695f…` /
+  `0e7cac4f…`) while the four kit maps stay byte-identical.
+
 ### Accepted / documented in v0.10.0 (Wave 15 Phase C.1)
 
 - **KI-58 — surface recess contract (accepted).** 0.20 m outward reveal,
@@ -752,3 +774,4 @@ None.
 | KI-61 | 2026-12-29 | Low | R-DOOR `bay` rejections only fire for out-of-range bays because the builder chooses the painted door bay; `margin` fires only when the door cannot keep 0.6 m to both wall ends (rare: the door is centred in a bay). Faces with no valid bay keep the painted door — 0 kit doors rejected over the near clusters | `src/units.blood` `kit_door_check`, `kit_rule_units`, `v10_sites.tsv` | Accepted v0.10.0 (reasons + counts in `KitStats`; synthetic rejection cases pinned in `facade_v10_tests.blood`) |
 | KI-62 | 2026-12-29 | Low | Sign spill decals are geometry-only and opt-in (`KitUnits.spill_on = false` default, byte identity); UVs sample the storefront lights tile top band (`SPILL_POOL_*` 0.02/0.02/0.98/0.22); no local-light list (plan D10) | `src/units.blood` `sign_spill_quads`, `CityMesh.kit_spill` | Accepted v0.10.0 (4 quads / 8 tris per sign; night-gated consumer blend) |
 | KI-63 | 2026-12-29 | Low | Shutter aspect lock shrinks the leaf height to `w / cell aspect` (1.95 → ~1.62 m at w 1.6); awning u span clamped to the cell (`w / (sheet_len·aspect)`); cornice tiles by the cell aspect | `src/units.blood` `shutter_unit`, `awning_unit`, `cornice_unit` | Accepted v0.10.0 (R-SIGN/aspect lock; no new art) |
+| KI-64 | 2026-12-29 | Medium | Sign cells were packed tight to the board ink (0 px margin to the cell rect the sign quad UVs sample); a consumer footprint/inset at the cell edge could reach the board border or a glyph — the app-side KI-W15-11 BAKERY → "BAKER" read landed here (Y ink inside the rect, only ~84–91 px of slack) | `src/kits.blood` (`sign_cell_ink_bounds` / `sign_cells_valid` / `SIGN_CELL_INK_MARGIN_PX`), `scripts/gen_kit_atlas.py`, `tests/fixtures/kit/{sign_albedo,sign_normal,sign_emissive,sign_ink}.tsv` | **Fixed v0.10.1 (KL-f):** 12 px keyed cell border, 12/12/12/12 margins on 3/3 cells, bake-time assert + 4 tests (ink bounds, BAKERY word probe, sha pins, keyed rim); kit maps byte-identical |

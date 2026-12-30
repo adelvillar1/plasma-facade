@@ -3134,8 +3134,8 @@ test "plinth slab uses concrete SLOT_PLINTH, not the bright trim tint (v0.3.1)" 
     }
 }
 
-test "default_variant_wear ships one baked variant/wear per style; version 0.10.0" {
-    assert version() == "0.10.0"
+test "default_variant_wear ships one baked variant/wear per style; version 0.10.1" {
+    assert version() == "0.10.1"
     assert default_variant_wear(STYLE_BRICK) == (0u64, WEAR_CLEAN)
     assert default_variant_wear(STYLE_RENDER) == (1u64, WEAR_WEATHERED)
     assert default_variant_wear(STYLE_GLASS) == (0u64, WEAR_CLEAN)

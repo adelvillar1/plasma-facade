@@ -15,7 +15,12 @@ saw-tooth, mansard roofs with closed overhangs), day-interior layering and
 LOD bands (near / mid / far) — without any model files or textures shipped
 with the app.
 
-Status: **v0.10.0** (Blood 0.0.19; Wave 15 Phase C.1 — native kit atlas
+Status: **v0.10.1** (Blood 0.0.19; Wave 16 Phase 0 KL-f — sign-cell **ink
+bounds** contract `SIGN_CELL_INK_MARGIN_PX 8` (`sign_cell_ink_bounds` /
+`sign_cell_ink_ok` / `sign_cells_valid`, 3/3 cells), regenerated sign atlas
+with a 12 px keyed cell border so the BAKERY board's lettering (the Y) sits
+inside the content rect the sign quad UVs sample (KI-W15-11 / KI-64);
+unchanged v0.10.0 surface: native kit atlas
 (2048² albedo + 2048² normal + 1024² ORM + 1024² emissive) and a dedicated
 2048×1024 sign atlas (albedo + board-gradient emissive + 1024×512 normal,
 `KIT_SIGN_COUNT 3`), recessed door openings (`DoorUnit` reveal 0.20 m,
@@ -23,7 +28,7 @@ interior 0.40 m, jambs/lintel/threshold, dark interior recess plane,
 `cast_shadow = true`), the R-DOOR frontage invariant in `kit_rule_units` /
 `add_building_polygon_kit` with `KitStats.doors_rejected` reasons, sign spill
 decal quads (`KitUnits.spill_on`, default false), aspect-locked cornice /
-shutter / awning / sign (`SignFit.LockAspect`), 995/995 roofline kept; 123
+shutter / awning / sign (`SignFit.LockAspect`), 995/995 roofline kept; 127
 tests). Pure library:
 no services (`grep -n "needs\s*{" src/` is empty), deterministic, no
 rendering/GPU types, no sky or app vocabulary. Depends on `geom` (`Vec3`) and
@@ -1042,6 +1047,46 @@ aspect, `shutter_unit` locks the leaf height to `w / aspect`,
 reveal is checked against `UNIT_REVEAL_MIN_M` 0.15 / `UNIT_REVEAL_MAX_M` 0.25.
 No new art.
 
+### v0.10.1 sign-cell ink bounds + keyed cell border (Wave 16 Phase 0 KL-f)
+
+**The contract.** Every sign cell's ink (alpha ≥ 128 = the board art) sits at
+least `SIGN_CELL_INK_MARGIN_PX` **8 px** inside the cell rect the sign quad
+UVs sample (`sign_content_rect(cell, margin)`), so no consumer bilinear/mip
+footprint, half-texel inset or aspect-fit UV trim at the cell edge can reach a
+glyph or the board border. The v0.10.0 bake packed each sign cell tight to its
+ink bounds (0 px margin on all four sides); the v0.10.1 bake carries a 12 px
+keyed border (edge-replicated RGB under alpha 0, emissive-dark) and asserts the
+invariant at bake time (`scripts/gen_kit_atlas.py` raises otherwise).
+
+```
+SIGN_CELL_INK_MARGIN_PX 8
+sign_cell_ink_bounds(img: png.Image, cell: KitRect) -> SignInkBounds {x0,y0,x1,y1,pixels}
+sign_cell_ink_margins(img, cell) -> (left, right, top, bottom)
+sign_cell_ink_ok(img, cell) -> bool            // ink inside the content rect, >= 8 px
+sign_cells_valid(img) -> bool                  // 3/3 sign cells
+sign_content_rect(cell, margin_px) -> SignContentRect {x0,y0,x1,y1}
+sign_cell_face_luma(img, cell) -> f64          // board median (10 % x / 12 % y inset)
+sign_cell_glyph_bounds(img, cell) -> SignInkBounds   // lettering ink (|luma - face| > 0.16)
+sign_cell_glyph_pixels(img, cell, x0, x1) -> u64     // glyph ink in a column window
+```
+
+Regenerated sign cells (atlas px; ink margins 12/12/12/12 on every cell):
+
+```
+sign_bakery  x 982 y   0 956x483   ink 994..1925 x 12..470
+sign_coffee  x 982 y 487 941x361   ink 994..1910 x 499..835
+sign_books   x   0 y   0 978x555   ink  12..965  x 12..542
+```
+
+The four kit maps are **byte-identical** to v0.10.0 (same shas); only the three
+sign maps re-bake (`sign_albedo` 1,893,793 B `da799768…`, `sign_normal`
+379,069 B `cf6f695f…`, `sign_emissive` 268,743 B `0e7cac4f…`; same raw bytes,
+same 2048×1024 / 1024×512 dims). Consumers that pinned the sign atlas bytes
+must re-copy the three maps (the app's `data/assets/facade_kits/`), and boards
+built with `SignFit.LockAspect` are ~2.6 % taller for the same width because
+the cell aspect now includes the border (bakery 2.031 → 1.979, coffee 2.721 →
+2.607, books 1.797 → 1.762) — see KI-64.
+
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
 Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
@@ -1394,6 +1439,15 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   the painted glazing gradient is ×0.56 darker; consumers that baked glass
   wall tile bytes must re-run their bake (`wall_glass.png` / all glass
   variants) and refresh any pinned material tables.
+- v0.10.1 sign atlas re-bake (KL-f, KI-64): the three sign maps changed bytes
+  (albedo 1,893,793 B, normal 379,069 B, emissive 268,743 B; the four kit maps
+  are byte-identical to v0.10.0). Every sign cell now carries a 12 px keyed
+  border (edge-replicated RGB under alpha 0, emissive-dark) and satisfies
+  `SIGN_CELL_INK_MARGIN_PX` 8; the v0.10.0 bake packed cells tight to the ink
+  (0 px). `SignFit.LockAspect` heights grow ~2.6 % for the same board width
+  (the cell aspect includes the border), and a sign board's outer 12/956 of
+  the cell is a transparent rim — consumers that blend sign alpha see a
+  hairline board edge, consumers that ignore it see the edge-bled board colour.
 - v0.10.0 kit + sign atlases (0Q raws committed, `tests/fixtures/kit/`):
   kit **35.65 MB raw / 41.94 MB decoded RGBA8 base** (53.4 MiB with mips) +
   sign **16.25 MB raw / 18.87 MB base** (24.0 MiB with mips) — 60.8 MB base /
@@ -1509,7 +1563,7 @@ let split = facade.wall_mask_split(facade.orm_texture(s, v), s, v)   // orm_pane
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-123 tests: 109 pre-v0.9.0 (103 in `tests/facade_tests.blood` + 6 v0.8.0
+127 tests: 109 pre-v0.9.0 (103 in `tests/facade_tests.blood` + 6 v0.8.0
 tests in `tests/facade_v08_tests.blood`) + 6 v0.9.0 tests in
 `tests/facade_v09_tests.blood` (kit atlas fixtures: 4 map dims/sha256, 9
 cells JSON/TSV, emissive sign cells, SOURCES; kit rect table +
@@ -1524,7 +1578,15 @@ sign atlas; sign board-gradient emissive face p99/letters/frame; recessed door
 reveal/interior/cast_shadow/tri pins; R-DOOR invariant 0 invalid doors over
 the 995-ring fixture + rule table; near-band site budgets `v10_sites.tsv` +
 spill default off; spill quads/UV pool/opt-in; cornice/shutter/awning aspect +
-reveal + `SignFit` lock). v0.8.0 additions (the 109 pre-v0.9.0 set): 103 in
+reveal + `SignFit` lock) + 4 v0.10.1 tests in
+`tests/facade_v10x_tests.blood` (sign-cell ink bounds 3/3 inside the content
+rect with ≥ 8 px margin, 12 px baked, `sign_ink.tsv` agreement + the v0.10.0
+ink-tight crop refused as a negative control; BAKERY word completeness — six
+glyph ink bands and the Y inside the content rect; sign atlas sha pins with the
+four kit maps byte-identical to v0.10.0 + `cells.tsv` agreement; keyed cell
+border — alpha-0 rim, edge-bled RGB, emissive-dark rim). The v0.9.0/v0.10.0
+fixture rows for the two sign cells (`v09_units.tsv` max_y, `v10_units.tsv`
+sign heights) moved with the re-baked cell aspect. v0.8.0 additions (the 109 pre-v0.9.0 set): 103 in
 `tests/facade_tests.blood` + 6 v0.8.0 tests in `tests/facade_v08_tests.blood`
 (substrate fixtures, tiles + alpha contracts, WindowRelief geometry, wear
 rules + masks, extras/relief builder, site

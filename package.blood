@@ -1,6 +1,6 @@
 Package {
     name: "facade"
-    version: "0.10.0"
+    version: "0.10.1"
     entry: "facade.main"
     deps: [
         Dep { name: "geom" },

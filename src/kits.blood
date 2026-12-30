@@ -206,15 +206,17 @@ pub fn kit_atlas_file(source: u64) -> str {
     else { "" }
 }
 
-/// SHA-256 of the committed atlas PNG bytes (pins the v0.10.0 bake).
+/// SHA-256 of the committed atlas PNG bytes (pins the v0.10.1 bake; the four
+/// kit maps are byte-identical to v0.10.0, the three sign maps carry the
+/// 12 px keyed cell border, KI-64).
 pub fn kit_atlas_sha256(source: u64) -> str {
     if source == ATLAS_KIT_ALBEDO { "27eeae758f518e1dc836ea70a32b7d8367f98eb732a14c0c32c1401fcd64694c" }
     else if source == ATLAS_KIT_NORMAL { "3b1377de07c23c46bfe1ddcfbe90c5cc7d57118a5b3ea4b1454974ff5fbe239a" }
     else if source == ATLAS_KIT_ORM { "831dbf3a6f6181d72e26775a0693ae465203bbf200bab9c37588d5658b035feb" }
     else if source == ATLAS_KIT_EMISSIVE { "d69112264db6c2c1b6f6bc930b7d7cf38c27a4fead1b5000259265c5405c66ef" }
-    else if source == ATLAS_SIGN_ALBEDO { "62c242159c0d99f92bafb39e0135509e92d03077aa737a05d2344b115e4af844" }
-    else if source == ATLAS_SIGN_NORMAL { "986d7e4bbd9b0f6737a5cf0c4f30355f7f236edca19cabe24fbf773fd9e1c30f" }
-    else if source == ATLAS_SIGN_EMISSIVE { "a96e460fed013c40c83553249b90d4871118ba5fe3d6bca4ca58e1a2f29e17f7" }
+    else if source == ATLAS_SIGN_ALBEDO { "da799768d8735e5c4cc27128861c8e01f4c623789ebab5c6d36769bd283283a1" }
+    else if source == ATLAS_SIGN_NORMAL { "cf6f695f042454b70aa0c21c56bab950fe4dd0a734326e58614710fd145e9cb5" }
+    else if source == ATLAS_SIGN_EMISSIVE { "0e7cac4fb14b5eb571dbaac1e0815c819284eb6707c8088c85a653877fc64a4d" }
     else { "" }
 }
 
@@ -273,11 +275,11 @@ pub fn kit_rect(kind: u64) -> KitRect {
     } else if kind == KIT_DOOR_DOUBLE {
         KitRect { kind: KIT_DOOR_DOUBLE, role: KIT_ROLE_DOOR, atlas: ATLAS_KIT_ALBEDO, u0: 0.46777, v0: 0.0, u1: 0.83301, v1: 0.41406, x: 958, y: 0, w: 748, h: 848, aspect: 748.0 / 848.0 }
     } else if kind == KIT_SIGN_BAKERY {
-        KitRect { kind: KIT_SIGN_BAKERY, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.46777, v0: 0.0, u1: 0.92285, v1: 0.44824, x: 958, y: 0, w: 932, h: 459, aspect: 932.0 / 459.0 }
+        KitRect { kind: KIT_SIGN_BAKERY, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.47949, v0: 0.0, u1: 0.94629, v1: 0.47168, x: 982, y: 0, w: 956, h: 483, aspect: 956.0 / 483.0 }
     } else if kind == KIT_SIGN_COFFEE {
-        KitRect { kind: KIT_SIGN_COFFEE, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.46777, v0: 0.45215, u1: 0.91553, v1: 0.78125, x: 958, y: 463, w: 917, h: 337, aspect: 917.0 / 337.0 }
+        KitRect { kind: KIT_SIGN_COFFEE, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.47949, v0: 0.47559, u1: 0.93896, v1: 0.82812, x: 982, y: 487, w: 941, h: 361, aspect: 941.0 / 361.0 }
     } else if kind == KIT_SIGN_BOOKS {
-        KitRect { kind: KIT_SIGN_BOOKS, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.0, v0: 0.0, u1: 0.46582, v1: 0.51855, x: 0, y: 0, w: 954, h: 531, aspect: 954.0 / 531.0 }
+        KitRect { kind: KIT_SIGN_BOOKS, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.0, v0: 0.0, u1: 0.47754, v1: 0.54199, x: 0, y: 0, w: 978, h: 555, aspect: 978.0 / 555.0 }
     } else if kind == KIT_CORNICE_ORNAMENT {
         KitRect { kind: KIT_CORNICE_ORNAMENT, role: KIT_ROLE_CORNICE_BAND, atlas: ATLAS_KIT_ALBEDO, u0: 0.41406, v0: 0.83105, u1: 0.86865, v1: 0.99658, x: 848, y: 1702, w: 931, h: 339, aspect: 931.0 / 339.0 }
     } else if kind == KIT_SHUTTER_LEAF {
@@ -293,6 +295,220 @@ pub fn kit_rect(kind: u64) -> KitRect {
 /// `ATLAS_SIGN_ALBEDO`).
 pub fn kit_rect_atlas(kind: u64) -> u64 {
     kit_rect(kind).atlas
+}
+
+// ---------------------------------------------------------------- sign cell ink
+
+/// Minimum ink margin (px) every sign cell keeps between its ink (alpha >= 128)
+/// and the cell edge the sign quad UVs sample (v0.10.1, KI-64). A sign cell's
+/// ink is its board art; the v0.10.0 bake cropped every cell to its ink bounds,
+/// so the art touched the sampled rect on all four sides (0 px margin) and any
+/// consumer footprint/inset at the cell edge could clip board or glyph. The
+/// v0.10.1 bake carries a 12 px keyed border and must satisfy this contract on
+/// all three cells (`sign_cells_valid`).
+pub const SIGN_CELL_INK_MARGIN_PX: u64 = 8
+
+/// Inclusive ink pixel bounds of one cell in **atlas** pixel space (`pixels` is
+/// the ink texel count; 0 when the cell has no ink, in which case all four
+/// coordinates are 0).
+@derive(Copy, Eq)
+pub struct SignInkBounds {
+    pub x0: u64
+    pub y0: u64
+    pub x1: u64
+    pub y1: u64
+    pub pixels: u64
+}
+
+/// Inclusive **atlas** pixel rect a cell's quad may sample without touching ink
+/// or the cell edge: the cell rect inset by `margin_px` on every side.
+@derive(Copy, Eq)
+pub struct SignContentRect {
+    pub x0: u64
+    pub y0: u64
+    pub x1: u64
+    pub y1: u64
+}
+
+/// Content rect of `cell` inset by `margin_px`; degenerate (`0,0,0,0`) when the
+/// margin does not fit the cell.
+pub fn sign_content_rect(cell: KitRect, margin_px: u64) -> SignContentRect {
+    if margin_px * 2u64 + 1u64 >= cell.w || margin_px * 2u64 + 1u64 >= cell.h {
+        return SignContentRect { x0: 0u64, y0: 0u64, x1: 0u64, y1: 0u64 }
+    }
+    SignContentRect {
+        x0: cell.x + margin_px, y0: cell.y + margin_px,
+        x1: cell.x + cell.w - 1u64 - margin_px, y1: cell.y + cell.h - 1u64 - margin_px,
+    }
+}
+
+/// Ink bounds (alpha >= 128) of `cell` inside the decoded sign albedo `img`.
+pub fn sign_cell_ink_bounds(img: png.Image, cell: KitRect) -> SignInkBounds {
+    let mut_x0 = 0u64
+    let mut_y0 = 0u64
+    let mut_x1 = 0u64
+    let mut_y1 = 0u64
+    let mut_n = 0u64
+    let mut_found = false
+    let yy = 0u64
+    while yy < cell.h {
+        let xx = 0u64
+        while xx < cell.w {
+            let px = cell.x + xx
+            let py = cell.y + yy
+            if px < img.w && py < img.h {
+                let at = (py * img.w + px) * 4u64 + 3u64
+                if img.rgba[at] >= 128u8 {
+                    if !mut_found {
+                        mut_x0 = px
+                        mut_y0 = py
+                        mut_x1 = px
+                        mut_y1 = py
+                        mut_found = true
+                    }
+                    if px < mut_x0 { mut_x0 = px }
+                    if py < mut_y0 { mut_y0 = py }
+                    if px > mut_x1 { mut_x1 = px }
+                    if py > mut_y1 { mut_y1 = py }
+                    mut_n += 1u64
+                }
+            }
+            xx += 1u64
+        }
+        yy += 1u64
+    }
+    SignInkBounds { x0: mut_x0, y0: mut_y0, x1: mut_x1, y1: mut_y1, pixels: mut_n }
+}
+
+/// `(left, right, top, bottom)` ink margins of `cell` in px (`0,0,0,0` when the
+/// cell has no ink).
+pub fn sign_cell_ink_margins(img: png.Image, cell: KitRect) -> (u64, u64, u64, u64) {
+    let b = sign_cell_ink_bounds(img, cell)
+    if b.pixels == 0u64 { return (0u64, 0u64, 0u64, 0u64) }
+    (b.x0 - cell.x, cell.x + cell.w - 1u64 - b.x1,
+     b.y0 - cell.y, cell.y + cell.h - 1u64 - b.y1)
+}
+
+/// True when `cell`'s ink sits inside its content rect with at least
+/// `SIGN_CELL_INK_MARGIN_PX` on every side (and the cell has ink at all).
+pub fn sign_cell_ink_ok(img: png.Image, cell: KitRect) -> bool {
+    let b = sign_cell_ink_bounds(img, cell)
+    if b.pixels == 0u64 { return false }
+    let r = sign_content_rect(cell, SIGN_CELL_INK_MARGIN_PX)
+    if r.x0 == 0u64 && r.x1 == 0u64 { return false }
+    b.x0 >= r.x0 && b.y0 >= r.y0 && b.x1 <= r.x1 && b.y1 <= r.y1
+}
+
+/// True when every sign cell (3/3) satisfies `sign_cell_ink_ok`.
+pub fn sign_cells_valid(img: png.Image) -> bool {
+    return sign_cell_ink_ok(img, kit_rect(KIT_SIGN_BAKERY))
+        && sign_cell_ink_ok(img, kit_rect(KIT_SIGN_COFFEE))
+        && sign_cell_ink_ok(img, kit_rect(KIT_SIGN_BOOKS))
+}
+
+priv fn sign_iluma(img: png.Image, at: u64) -> f64 {
+    (0.2126 * img.rgba[at].to_f64() + 0.7152 * img.rgba[at + 1u64].to_f64()
+        + 0.0722 * img.rgba[at + 2u64].to_f64()) / 255.0
+}
+
+/// Board-face luma (median of the cell interior, 10 % x / 12 % y inset) via a
+/// 256-bin histogram. This is the reference the glyph mask measures against
+/// (`sign_emissive` uses the same rule).
+pub fn sign_cell_face_luma(img: png.Image, cell: KitRect) -> f64 {
+    let ix0 = cell.x + (cell.w.to_f64() * 0.10).to_u64()
+    let ix1 = cell.x + ((cell.w.to_f64() * 0.90).to_u64())
+    let iy0 = cell.y + (cell.h.to_f64() * 0.12).to_u64()
+    let iy1 = cell.y + ((cell.h.to_f64() * 0.88).to_u64())
+    let mut_hist = [0u64; 256]
+    let mut_total = 0u64
+    let yy = iy0
+    while yy < iy1 {
+        let xx = ix0
+        while xx < ix1 {
+            let at = (yy * img.w + xx) * 4u64
+            let l = sign_iluma(img, at)
+            mut_hist[(l * 255.0).to_u64() % 256u64] += 1u64
+            mut_total += 1u64
+            xx += 1u64
+        }
+        yy += 1u64
+    }
+    if mut_total == 0u64 { return 0.0 }
+    let mid = mut_total / 2u64
+    let mut_acc = 0u64
+    let mut_bin = 0u64
+    while mut_bin < 256u64 {
+        mut_acc += mut_hist[mut_bin]
+        if mut_acc >= mid { break }
+        mut_bin += 1u64
+    }
+    mut_bin.to_f64() / 255.0
+}
+
+priv fn sign_glyph_at(img: png.Image, cell: KitRect, face: f64, px: u64, py: u64) -> bool {
+    if px < cell.x || py < cell.y || px >= cell.x + cell.w || py >= cell.y + cell.h { return false }
+    let ix0 = cell.x + (cell.w.to_f64() * 0.10).to_u64()
+    let ix1 = cell.x + ((cell.w.to_f64() * 0.90).to_u64())
+    let iy0 = cell.y + (cell.h.to_f64() * 0.12).to_u64()
+    let iy1 = cell.y + ((cell.h.to_f64() * 0.88).to_u64())
+    if px < ix0 || px >= ix1 || py < iy0 || py >= iy1 { return false }
+    let at = (py * img.w + px) * 4u64
+    if img.rgba[at + 3u64] < 128u8 { return false }
+    std.f64.abs(sign_iluma(img, at) - face) > 0.16
+}
+
+/// Glyph (lettering) ink bounds of `cell`: pixels inside the cell interior whose
+/// luma differs from the board face by more than 0.16. Used by the word
+/// completeness probe (a board whose last glyph is clipped shrinks the
+/// rightmost ink columns).
+pub fn sign_cell_glyph_bounds(img: png.Image, cell: KitRect) -> SignInkBounds {
+    let face = sign_cell_face_luma(img, cell)
+    let mut_x0 = 0u64
+    let mut_y0 = 0u64
+    let mut_x1 = 0u64
+    let mut_y1 = 0u64
+    let mut_n = 0u64
+    let mut_found = false
+    let yy = cell.y
+    while yy < cell.y + cell.h {
+        let xx = cell.x
+        while xx < cell.x + cell.w {
+            if sign_glyph_at(img, cell, face, xx, yy) {
+                if !mut_found {
+                    mut_x0 = xx
+                    mut_y0 = yy
+                    mut_x1 = xx
+                    mut_y1 = yy
+                    mut_found = true
+                }
+                if xx < mut_x0 { mut_x0 = xx }
+                if yy < mut_y0 { mut_y0 = yy }
+                if xx > mut_x1 { mut_x1 = xx }
+                if yy > mut_y1 { mut_y1 = yy }
+                mut_n += 1u64
+            }
+            xx += 1u64
+        }
+        yy += 1u64
+    }
+    SignInkBounds { x0: mut_x0, y0: mut_y0, x1: mut_x1, y1: mut_y1, pixels: mut_n }
+}
+
+/// Glyph ink texel count of `cell` inside the atlas column window `[x0, x1)`
+/// (clamped to the cell interior) — the per-band count of a word probe.
+pub fn sign_cell_glyph_pixels(img: png.Image, cell: KitRect, x0: u64, x1: u64) -> u64 {
+    let face = sign_cell_face_luma(img, cell)
+    let mut_n = 0u64
+    let yy = cell.y
+    while yy < cell.y + cell.h {
+        let xx = x0
+        while xx < x1 {
+            if sign_glyph_at(img, cell, face, xx, yy) { mut_n += 1u64 }
+            xx += 1u64
+        }
+        yy += 1u64
+    }
+    mut_n
 }
 
 // ---------------------------------------------------------------- placement rule

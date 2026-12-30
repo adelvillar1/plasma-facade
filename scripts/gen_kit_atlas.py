@@ -12,6 +12,10 @@ native isolated (rectified, chroma-keyed, detail-transferred) resolution:
         shutter_leaf, awning_fabric; signs leave the kit atlas)
     -> sign atlas 2048x1024 albedo RGBA + 2048x1024 emissive RGB +
                   1024x512 normal RGB (3 cells: BAKERY / COFFEE / BOOKS)
+       every sign cell carries a SIGN_CELL_PAD 12 px keyed border so its ink
+       stays >= SIGN_CELL_INK_MARGIN_PX 8 px inside the cell rect the sign
+       quad UVs sample (v0.10.1 KL-f; asserted at bake time and written to
+       sign_ink.tsv); the keyed border stays emissive-dark;
        emissive = board-face gradient with edge falloff derived from the
        albedo board region (letters brighter than the face, frame mid).
 
@@ -66,6 +70,13 @@ GUTTER = 4
 # Largest uniform fit scale for the six kit cells inside 2048^2 (a 9 % fit
 # reduction from the native isolated crop; no upscale, no regeneration).
 KIT_SCALE = 0.91
+# v0.10.1 (KL-f): every sign cell keeps >= SIGN_CELL_INK_MARGIN_PX of keyed
+# margin between its ink and the cell edge the sign quad UVs sample, so no
+# consumer filter/footprint can reach a glyph or the board edge. SIGN_CELL_PAD
+# is the keyed border baked into each cell (12 px: the 8 px contract plus
+# filter headroom).
+SIGN_CELL_INK_MARGIN_PX = 8
+SIGN_CELL_PAD = 12
 
 
 def luma(a):
@@ -416,6 +427,38 @@ def write_png(path, arr, mode):
     Image.fromarray(arr, mode).save(path)
 
 
+def pad_rgba(img, pad):
+    """Keyed border: edge-replicated RGB under alpha 0 (no key colour survives
+    filtering; the cell keeps a >= `pad` px transparent margin around its ink
+    while the sign quad still samples the full cell)."""
+    h, w = img.shape[:2]
+    out = np.zeros((h + 2 * pad, w + 2 * pad, 4), np.uint8)
+    ys = np.clip(np.arange(-pad, h + pad), 0, h - 1)
+    xs = np.clip(np.arange(-pad, w + pad), 0, w - 1)
+    src = img[ys[:, None], xs[None, :]]
+    out[..., :3] = src[..., :3]
+    out[pad:pad + h, pad:pad + w] = img
+    return out
+
+
+def pad_rgb(img, pad):
+    """Edge-replicated RGB border (normal / emissive copies)."""
+    h, w = img.shape[:2]
+    out = np.zeros((h + 2 * pad, w + 2 * pad, 3), np.uint8)
+    ys = np.clip(np.arange(-pad, h + pad), 0, h - 1)
+    xs = np.clip(np.arange(-pad, w + pad), 0, w - 1)
+    out[...] = img[ys[:, None], xs[None, :]]
+    return out
+
+
+def ink_bounds(alpha):
+    """Inclusive (x0, y0, x1, y1) of alpha >= 128 ink, or None."""
+    ys, xs = np.where(alpha >= 128)
+    if xs.size == 0:
+        return None
+    return int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+
+
 def blit_padded(dst, arr, x, y, w, h, pad):
     """Copy `arr` into `dst` at (x, y) replicating its edge texels `pad` px
     into the gutter so bilinear/mip filtering never samples the empty atlas."""
@@ -436,7 +479,8 @@ def main():
     el = load_elements()
     kit_pos = pack([(n, max(8, int(round(el[n]["w"] * KIT_SCALE))),
                      max(8, int(round(el[n]["h"] * KIT_SCALE)))) for n in KIT_CELLS], 2048, 2048)
-    sign_pos = pack([(n, el[n]["w"], el[n]["h"]) for n in SIGN_CELLS], 2048, 1024)
+    sign_pos = pack([(n, el[n]["w"] + 2 * SIGN_CELL_PAD, el[n]["h"] + 2 * SIGN_CELL_PAD)
+                     for n in SIGN_CELLS], 2048, 1024)
 
     kit_alb = np.zeros((2048, 2048, 4), np.uint8)
     kit_nrm = np.zeros((2048, 2048, 3), np.uint8)
@@ -457,13 +501,34 @@ def main():
         oh, ow = h // 2, w // 2
         blit_padded(kit_orm, resize_rgb(orm, ow, oh), x // 2, y // 2, ow, oh, 1)
         # kit emissive is blank (signs left the kit atlas in v0.10.0)
+    sign_ink = {}
     for name in SIGN_CELLS:
         x, y, w, h = sign_pos[name]
-        blit_padded(sign_alb, el[name]["albedo"], x, y, w, h, 2)
-        em, face, letters, faceval = sign_emissive(el[name]["albedo"][..., :3])
+        art = el[name]["albedo"]
+        alb = pad_rgba(art, SIGN_CELL_PAD)
+        blit_padded(sign_alb, alb, x, y, w, h, 2)
+        em_art, face, letters, faceval = sign_emissive(art[..., :3])
+        # board-gradient emissive, then the keyed margin stays dark at night
+        em = pad_rgb(em_art, SIGN_CELL_PAD)
+        em[alb[..., 3] < 128] = 0
         blit_padded(sign_em, em, x, y, w, h, 2)
-        blit_padded(sign_nrm, resize_rgb(el[name]["normal"], w // 2, h // 2), x // 2, y // 2, w // 2, h // 2, 1)
-        em_l = luma(em.astype(np.float32)) / 255.0
+        nrm = pad_rgb(resize_rgb(el[name]["normal"], w // 2 - SIGN_CELL_PAD, h // 2 - SIGN_CELL_PAD),
+                      SIGN_CELL_PAD // 2)
+        blit_padded(sign_nrm, nrm, x // 2, y // 2, w // 2, h // 2, 1)
+        # KL-f invariant: ink inside the cell's content rect with >= 8 px on
+        # every side (the sign quad samples the whole cell).
+        b = ink_bounds(alb[..., 3])
+        if b is None:
+            raise RuntimeError("sign cell has no ink: " + name)
+        bx0, by0, bx1, by1 = b
+        ml, mt, mr, mb = bx0, by0, w - 1 - bx1, h - 1 - by1
+        if min(ml, mr, mt, mb) < SIGN_CELL_INK_MARGIN_PX:
+            raise RuntimeError("sign cell ink margin %s: L%d R%d T%d B%d < %d"
+                               % (name, ml, mr, mt, mb, SIGN_CELL_INK_MARGIN_PX))
+        sign_ink[name] = {"ink_x0": bx0, "ink_y0": by0, "ink_x1": bx1, "ink_y1": by1,
+                          "margin_left": ml, "margin_right": mr,
+                          "margin_top": mt, "margin_bottom": mb}
+        em_l = luma(em_art.astype(np.float32)) / 255.0
         metrics[name] = {
             "face_p99": float(np.percentile(em_l[face] * 255.0, 99)),
             "face_mean": float(em_l[face].mean() * 255.0),
@@ -503,6 +568,18 @@ def main():
         lines.append("{kind}\t{name}\t{role}\t{atlas}\t{x}\t{y}\t{w}\t{h}\t{u0:.5f}\t{v0:.5f}\t{u1:.5f}\t{v1:.5f}\t{aspect:.6f}\t{source_sha256}".format(**c))
     open(os.path.join(KIT_DIR, "cells.tsv"), "w").write("\n".join(lines) + "\n")
 
+    # sign cell ink bounds + margins (KL-f invariant, v0.10.1)
+    ik = ["kind\tname\tx\ty\tw\th\tink_x0\tink_y0\tink_x1\tink_y1\tmargin_left\tmargin_right\tmargin_top\tmargin_bottom\tmargin_px"]
+    for name in SIGN_CELLS:
+        x, y, w, h = sign_pos[name]
+        b = sign_ink[name]
+        ik.append("%d\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d" % (
+            KIND[name], name, x, y, w, h,
+            x + b["ink_x0"], y + b["ink_y0"], x + b["ink_x1"], y + b["ink_y1"],
+            b["margin_left"], b["margin_right"], b["margin_top"], b["margin_bottom"],
+            SIGN_CELL_INK_MARGIN_PX))
+    open(os.path.join(KIT_DIR, "sign_ink.tsv"), "w").write("\n".join(ik) + "\n")
+
     # atlas manifest
     rows = []
     for map_name, file, w, h in [
@@ -528,6 +605,9 @@ def main():
                        "orm": [1024, 1024], "emissive": [1024, 1024]},
         "cells": cells,
         "sign_atlas_size": {"albedo": [2048, 1024], "emissive": [2048, 1024], "normal": [1024, 512]},
+        "sign_cell_ink_margin_px": SIGN_CELL_INK_MARGIN_PX,
+        "sign_cell_pad_px": SIGN_CELL_PAD,
+        "sign_ink": sign_ink,
         "sign_emissive_metrics": metrics,
     }
     json.dump(manifest, open(os.path.join(KIT_DIR, "kit_atlas.json"), "w"), indent=1)
