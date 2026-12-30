@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""facade v0.10.0 kit + sign atlas bake (Wave 15 Phase C.1).
+"""facade v0.11.0 kit + sign atlas bake (Wave 16 facade v0.11.0).
 
 Derives the element atlases from the retained 0Q raw generations at their
 native isolated (rectified, chroma-keyed, detail-transferred) resolution:
@@ -10,14 +10,21 @@ native isolated (rectified, chroma-keyed, detail-transferred) resolution:
                   1024x1024 ORM RGB + 1024x1024 emissive RGB
        (6 cells: door_panel6, door_glazed, door_double, cornice_ornament,
         shutter_leaf, awning_fabric; signs leave the kit atlas)
-    -> sign atlas 2048x1024 albedo RGBA + 2048x1024 emissive RGB +
-                  1024x512 normal RGB (3 cells: BAKERY / COFFEE / BOOKS)
-       every sign cell carries a SIGN_CELL_PAD 12 px keyed border so its ink
-       stays >= SIGN_CELL_INK_MARGIN_PX 8 px inside the cell rect the sign
-       quad UVs sample (v0.10.1 KL-f; asserted at bake time and written to
-       sign_ink.tsv); the keyed border stays emissive-dark;
-       emissive = board-face gradient with edge falloff derived from the
-       albedo board region (letters brighter than the face, frame mid).
+
+  sign atlas v0.11.0 (Wave 16 Phase D.1, Decision 12): 15-word expansion
+    -> fixed 2-column x 8-row grid of 1024x512 cells in a 2048x4096 atlas
+       (aspect 2.0; slot 15 unused):
+       cells 0..2  = baked BAKERY / COFFEE / BOOKS (0Q raw art, aspect-fitted
+                     into the 1000x488 content box)
+       cells 3..14 = BRIDGEHOUSE BANK MONROE LASALLE WACKER COLLEGE GOLDEN
+                     WELLS UNIVERSITY MILLENNIUM EXCHANGE FRANKLIN, drawn by
+                     the library's own `sign_word_board` pixel-font generator
+                     (tests/fixtures/kit/words/<WORD>.png, 1000x488 opaque)
+    -> albedo 2048x4096 RGBA (32 MiB base), emissive 1024x2048 RGB (half res,
+       6 MiB raw), normal 1024x2048 RGB (half res, 6 MiB raw); every cell
+       carries a 12 px keyed border (>= SIGN_CELL_INK_MARGIN_PX 8 px),
+       asserted at bake time and written to sign_ink.tsv; the keyed border
+       stays emissive-dark.
 
 Cells are packed at native isolated resolution (no upscale, no regeneration)
 with a deterministic skyline packer and a 4 px gutter; every cell keeps its
@@ -27,7 +34,8 @@ atlas.
 
 Dev-only script (Pillow + numpy + OpenCV + scipy, network never); committed
 outputs (PNG atlases, cells.tsv, atlas_manifest.tsv, JSON manifests) are the
-runtime fixtures the Blood library and tests read. Run from the repo root:
+runtime fixtures the Blood library and tests read. Run from the repo root
+(after `blood run --release facade.main` wrote the word boards):
 
     python3 scripts/gen_kit_atlas.py
 """
@@ -49,6 +57,13 @@ SIGN_CELLS = ["sign_bakery", "sign_coffee", "sign_books"]
 KIND = {"door_panel6": 0, "door_glazed": 1, "door_double": 2,
         "sign_bakery": 3, "sign_coffee": 4, "sign_books": 5,
         "cornice_ornament": 6, "shutter_leaf": 7, "awning_fabric": 8}
+# v0.11.0 sign atlas: 15-word grid (2 cols x 8 rows of 1024x512 cells).
+SIGN_GRID_W, SIGN_GRID_H = 2048, 4096
+SIGN_CELL_W, SIGN_CELL_H = 1024, 512
+SIGN_CONTENT_W, SIGN_CONTENT_H = 1000, 488
+SIGN_WORDS_FILE = os.path.join("tests", "fixtures", "sign_words.txt")
+SIGN_WORDS_DIR = os.path.join(KIT_DIR, "words")
+WORD_KINDS = list(range(9, 21))  # cells 3..14 -> kinds 9..20
 ROLE = {"door_panel6": "door", "door_glazed": "door", "door_double": "door",
         "sign_bakery": "sign", "sign_coffee": "sign", "sign_books": "sign",
         "cornice_ornament": "cornice_band", "shutter_leaf": "shutter",
@@ -474,21 +489,80 @@ def blit_padded(dst, arr, x, y, w, h, pad):
     dst[y0:y1, x0:x1] = arr[iy[:, None], ix[None, :]]
 
 
+def fit_content(art, cw=SIGN_CONTENT_W, ch=SIGN_CONTENT_H):
+    """Aspect-fit a tight RGBA art crop into the cw x ch content box, centred;
+    outside the placed art the RGB edge-replicates under alpha 0 so no key
+    colour survives filtering and the cell keeps a keyed border."""
+    h, w = art.shape[:2]
+    scale = min(cw / float(w), ch / float(h))
+    nw = max(1, min(int(round(w * scale)), cw))
+    nh = max(1, min(int(round(h * scale)), ch))
+    res = resize_rgba(art, nw, nh)
+    x0 = (cw - nw) // 2
+    y0 = (ch - nh) // 2
+    iy = np.clip(np.arange(ch) - y0, 0, nh - 1)
+    ix = np.clip(np.arange(cw) - x0, 0, nw - 1)
+    out = res[iy[:, None], ix[None, :]].copy()
+    out[..., 3] = 0
+    out[y0:y0 + nh, x0:x0 + nw] = res
+    return out
+
+
+def normal_from_cell(cell):
+    """Tangent-space normal derived from the baked cell albedo luma (same
+    sobel/height rule as the kit detail_transfer), at cell resolution."""
+    rgb = cell[..., :3].astype(np.float32)
+    alpha = cell[..., 3]
+    l = luma(rgb)
+    a = alpha >= 128
+    if not a.any():
+        a = np.ones(alpha.shape, bool)
+    height = l / max(float(l[a].mean()), 1.0)
+    H, W = l.shape
+    dsig = max(1.1, min(2.0, 0.0025 * max(H, W)))
+    hs = blur(height, dsig)
+    gx = cv2.Sobel(hs, cv2.CV_32F, 1, 0, ksize=3) / 8.0
+    gy = cv2.Sobel(hs, cv2.CV_32F, 0, 1, ksize=3) / 8.0
+    nx = -gx * 7.0
+    ny = gy * 7.0
+    r2 = np.sqrt(nx * nx + ny * ny)
+    sc = np.where(r2 > 1.5, 1.5 / np.maximum(r2, 1e-6), 1.0)
+    nx, ny = nx * sc, ny * sc
+    nz = np.ones_like(nx)
+    ln = np.sqrt(nx * nx + ny * ny + nz * nz)
+    nx, ny, nz = nx / ln, ny / ln, nz / ln
+    return np.stack([(nx * 0.5 + 0.5) * 255, (ny * 0.5 + 0.5) * 255,
+                     (nz * 0.5 + 0.5) * 255], -1).astype(np.uint8)
+
+
+def renorm_rgb8(nrm):
+    """Renormalise an 8-bit tangent normal map after downsampling."""
+    v = nrm.astype(np.float32) / 255.0 * 2.0 - 1.0
+    ln = np.sqrt((v * v).sum(-1, keepdims=True))
+    v = v / np.maximum(ln, 1e-6)
+    return np.clip((v * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
+
+
 def main():
     os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     el = load_elements()
     kit_pos = pack([(n, max(8, int(round(el[n]["w"] * KIT_SCALE))),
                      max(8, int(round(el[n]["h"] * KIT_SCALE)))) for n in KIT_CELLS], 2048, 2048)
-    sign_pos = pack([(n, el[n]["w"] + 2 * SIGN_CELL_PAD, el[n]["h"] + 2 * SIGN_CELL_PAD)
-                     for n in SIGN_CELLS], 2048, 1024)
+
+    words = [l.strip() for l in open(SIGN_WORDS_FILE) if l.strip()]
+    if len(words) != 15:
+        raise RuntimeError("sign_words.txt: expected 15 words, got %d" % len(words))
+    if words[:3] != ["BAKERY", "COFFEE", "BOOKS"]:
+        raise RuntimeError("sign_words.txt cells 0..2 must be BAKERY/COFFEE/BOOKS")
+    cell_names = ["sign_bakery", "sign_coffee", "sign_books"] + [("sign_" + w.lower()) for w in words[3:]]
 
     kit_alb = np.zeros((2048, 2048, 4), np.uint8)
     kit_nrm = np.zeros((2048, 2048, 3), np.uint8)
     kit_orm = np.zeros((1024, 1024, 3), np.uint8)
     kit_em = np.zeros((1024, 1024, 3), np.uint8)
-    sign_alb = np.zeros((1024, 2048, 4), np.uint8)
-    sign_em = np.zeros((1024, 2048, 3), np.uint8)
-    sign_nrm = np.zeros((512, 1024, 3), np.uint8)
+    sign_alb = np.zeros((SIGN_GRID_H, SIGN_GRID_W, 4), np.uint8)
+    sign_em = np.zeros((SIGN_GRID_H // 2, SIGN_GRID_W // 2, 3), np.uint8)
+    sign_nrm = np.zeros((SIGN_GRID_H // 2, SIGN_GRID_W // 2, 3), np.uint8)
     metrics = {}
 
     for name in KIT_CELLS:
@@ -502,25 +576,47 @@ def main():
         blit_padded(kit_orm, resize_rgb(orm, ow, oh), x // 2, y // 2, ow, oh, 1)
         # kit emissive is blank (signs left the kit atlas in v0.10.0)
     sign_ink = {}
-    for name in SIGN_CELLS:
-        x, y, w, h = sign_pos[name]
-        art = el[name]["albedo"]
-        alb = pad_rgba(art, SIGN_CELL_PAD)
-        blit_padded(sign_alb, alb, x, y, w, h, 2)
-        em_art, face, letters, faceval = sign_emissive(art[..., :3])
-        # board-gradient emissive, then the keyed margin stays dark at night
-        em = pad_rgb(em_art, SIGN_CELL_PAD)
-        em[alb[..., 3] < 128] = 0
-        blit_padded(sign_em, em, x, y, w, h, 2)
-        nrm = pad_rgb(resize_rgb(el[name]["normal"], w // 2 - SIGN_CELL_PAD, h // 2 - SIGN_CELL_PAD),
-                      SIGN_CELL_PAD // 2)
-        blit_padded(sign_nrm, nrm, x // 2, y // 2, w // 2, h // 2, 1)
-        # KL-f invariant: ink inside the cell's content rect with >= 8 px on
-        # every side (the sign quad samples the whole cell).
-        b = ink_bounds(alb[..., 3])
+    sign_meta = {}
+    for i, name in enumerate(cell_names):
+        col = i % 2
+        row = i // 2
+        x = col * SIGN_CELL_W
+        y = row * SIGN_CELL_H
+        if i < 3:
+            content = fit_content(el[SIGN_CELLS[i]]["albedo"])
+            src_sha = el[SIGN_CELLS[i]]["source_sha256"]
+        else:
+            p = os.path.join(SIGN_WORDS_DIR, words[i] + ".png")
+            raw = open(p, "rb").read()
+            src_sha = hashlib.sha256(raw).hexdigest()
+            wm = np.asarray(Image.open(p).convert("RGBA"))
+            if wm.shape[:2] != (SIGN_CONTENT_H, SIGN_CONTENT_W):
+                raise RuntimeError("word board size mismatch: " + words[i])
+            if int(wm[..., 3].min()) != 255:
+                raise RuntimeError("word board not opaque: " + words[i])
+            content = wm
+        cell = pad_rgba(content, SIGN_CELL_PAD)
+        if cell.shape[:2] != (SIGN_CELL_H, SIGN_CELL_W):
+            raise RuntimeError("cell size: " + name)
+        sign_alb[y:y + SIGN_CELL_H, x:x + SIGN_CELL_W] = cell
+        # emissive (half res): board gradient on the cell, keyed border dark
+        em_art, face, letters, faceval = sign_emissive(cell[..., :3])
+        em_full = em_art.copy()
+        em_full[cell[..., 3] < 128] = 0
+        em_h = resize_rgb(em_full, SIGN_CELL_W // 2, SIGN_CELL_H // 2).copy()
+        am = cell[..., 3].reshape(SIGN_CELL_H // 2, 2, SIGN_CELL_W // 2, 2).min(axis=(1, 3))
+        em_h[am < 128] = 0
+        sign_em[y // 2:(y + SIGN_CELL_H) // 2, x // 2:(x + SIGN_CELL_W) // 2] = em_h
+        # normal (half res): sobel from the baked cell albedo
+        nr_full = normal_from_cell(cell)
+        nr_h = renorm_rgb8(resize_rgb(nr_full, SIGN_CELL_W // 2, SIGN_CELL_H // 2))
+        sign_nrm[y // 2:(y + SIGN_CELL_H) // 2, x // 2:(x + SIGN_CELL_W) // 2] = nr_h
+        # ink-bounds invariant: ink inside the cell with >= 8 px on every side
+        b = ink_bounds(cell[..., 3])
         if b is None:
             raise RuntimeError("sign cell has no ink: " + name)
         bx0, by0, bx1, by1 = b
+        w, h = SIGN_CELL_W, SIGN_CELL_H
         ml, mt, mr, mb = bx0, by0, w - 1 - bx1, h - 1 - by1
         if min(ml, mr, mt, mb) < SIGN_CELL_INK_MARGIN_PX:
             raise RuntimeError("sign cell ink margin %s: L%d R%d T%d B%d < %d"
@@ -528,15 +624,18 @@ def main():
         sign_ink[name] = {"ink_x0": bx0, "ink_y0": by0, "ink_x1": bx1, "ink_y1": by1,
                           "margin_left": ml, "margin_right": mr,
                           "margin_top": mt, "margin_bottom": mb}
-        em_l = luma(em_art.astype(np.float32)) / 255.0
+        em_l = luma(em_full.astype(np.float32)) / 255.0
         metrics[name] = {
             "face_p99": float(np.percentile(em_l[face] * 255.0, 99)),
             "face_mean": float(em_l[face].mean() * 255.0),
             "letters_mean": float(em_l[letters].mean() * 255.0),
             "frame_mean": float(em_l[~(face | letters)].mean() * 255.0),
             "face_luma_median": faceval,
-            "emissive_max": int(em.max()),
+            "emissive_max": int(em_full.max()),
         }
+        sign_meta[name] = {"cell": i, "kind": (3 + i) if i < 3 else (6 + i),
+                           "word": words[i], "source_sha256": src_sha,
+                           "x": x, "y": y, "w": SIGN_CELL_W, "h": SIGN_CELL_H}
 
     write_png(os.path.join(KIT_DIR, "kit_albedo.png"), kit_alb, "RGBA")
     write_png(os.path.join(KIT_DIR, "kit_normal.png"), kit_nrm, "RGB")
@@ -547,18 +646,26 @@ def main():
     write_png(os.path.join(KIT_DIR, "sign_normal.png"), sign_nrm, "RGB")
 
     cells = []
-    for name in KIT_CELLS + SIGN_CELLS:
-        sign = name.startswith("sign_")
-        den_w, den_h = (2048, 1024) if sign else (2048, 2048)
-        x, y, w, h = (sign_pos if sign else kit_pos)[name]
+    for name in KIT_CELLS:
+        x, y, w, h = kit_pos[name]
         cells.append({
-            "kind": KIND[name], "name": name, "role": ROLE[name],
-            "atlas": "SIGN" if sign else "KIT",
+            "kind": KIND[name], "name": name, "role": ROLE[name], "atlas": "KIT",
             "x": x, "y": y, "w": w, "h": h,
-            "u0": round(x / den_w, 5), "v0": round(y / den_h, 5),
-            "u1": round((x + w) / den_w, 5), "v1": round((y + h) / den_h, 5),
+            "u0": round(x / 2048, 5), "v0": round(y / 2048, 5),
+            "u1": round((x + w) / 2048, 5), "v1": round((y + h) / 2048, 5),
             "aspect": round(w / h, 6),
             "source_sha256": el[name]["source_sha256"],
+        })
+    for name in cell_names:
+        m = sign_meta[name]
+        x, y, w, h = m["x"], m["y"], m["w"], m["h"]
+        cells.append({
+            "kind": m["kind"], "name": name, "role": "sign", "atlas": "SIGN",
+            "x": x, "y": y, "w": w, "h": h,
+            "u0": round(x / SIGN_GRID_W, 5), "v0": round(y / SIGN_GRID_H, 5),
+            "u1": round((x + w) / SIGN_GRID_W, 5), "v1": round((y + h) / SIGN_GRID_H, 5),
+            "aspect": round(w / h, 6),
+            "source_sha256": m["source_sha256"],
         })
 
     # cells.tsv (kind order, one row per cell)
@@ -568,13 +675,14 @@ def main():
         lines.append("{kind}\t{name}\t{role}\t{atlas}\t{x}\t{y}\t{w}\t{h}\t{u0:.5f}\t{v0:.5f}\t{u1:.5f}\t{v1:.5f}\t{aspect:.6f}\t{source_sha256}".format(**c))
     open(os.path.join(KIT_DIR, "cells.tsv"), "w").write("\n".join(lines) + "\n")
 
-    # sign cell ink bounds + margins (KL-f invariant, v0.10.1)
+    # sign cell ink bounds + margins (KL-f invariant, kept for all 15 cells)
     ik = ["kind\tname\tx\ty\tw\th\tink_x0\tink_y0\tink_x1\tink_y1\tmargin_left\tmargin_right\tmargin_top\tmargin_bottom\tmargin_px"]
-    for name in SIGN_CELLS:
-        x, y, w, h = sign_pos[name]
+    for name in cell_names:
+        m = sign_meta[name]
+        x, y, w, h = m["x"], m["y"], m["w"], m["h"]
         b = sign_ink[name]
         ik.append("%d\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d" % (
-            KIND[name], name, x, y, w, h,
+            m["kind"], name, x, y, w, h,
             x + b["ink_x0"], y + b["ink_y0"], x + b["ink_x1"], y + b["ink_y1"],
             b["margin_left"], b["margin_right"], b["margin_top"], b["margin_bottom"],
             SIGN_CELL_INK_MARGIN_PX))
@@ -587,9 +695,9 @@ def main():
         ("ATLAS_KIT_NORMAL", "kit_normal.png", 2048, 2048),
         ("ATLAS_KIT_ORM", "kit_orm.png", 1024, 1024),
         ("ATLAS_KIT_EMISSIVE", "kit_emissive.png", 1024, 1024),
-        ("ATLAS_SIGN_ALBEDO", "sign_albedo.png", 2048, 1024),
-        ("ATLAS_SIGN_NORMAL", "sign_normal.png", 1024, 512),
-        ("ATLAS_SIGN_EMISSIVE", "sign_emissive.png", 2048, 1024),
+        ("ATLAS_SIGN_ALBEDO", "sign_albedo.png", SIGN_GRID_W, SIGN_GRID_H),
+        ("ATLAS_SIGN_NORMAL", "sign_normal.png", SIGN_GRID_W // 2, SIGN_GRID_H // 2),
+        ("ATLAS_SIGN_EMISSIVE", "sign_emissive.png", SIGN_GRID_W // 2, SIGN_GRID_H // 2),
     ]:
         b = open(os.path.join(KIT_DIR, file), "rb").read()
         rows.append((map_name, file, w, h, len(b), hashlib.sha256(b).hexdigest()))
@@ -599,21 +707,32 @@ def main():
     open(os.path.join(KIT_DIR, "atlas_manifest.tsv"), "w").write("\n".join(man) + "\n")
 
     manifest = {
-        "kit": "wave15 C.1 facade kit atlas (native isolated cells)",
+        "kit": "wave16 facade v0.11.0 kit atlas + 15-word sign atlas",
         "generated": "2026-12-29",
         "atlas_size": {"albedo": [2048, 2048], "normal": [2048, 2048],
                        "orm": [1024, 1024], "emissive": [1024, 1024]},
         "cells": cells,
-        "sign_atlas_size": {"albedo": [2048, 1024], "emissive": [2048, 1024], "normal": [1024, 512]},
+        "sign_atlas_size": {"albedo": [SIGN_GRID_W, SIGN_GRID_H],
+                            "emissive": [SIGN_GRID_W // 2, SIGN_GRID_H // 2],
+                            "normal": [SIGN_GRID_W // 2, SIGN_GRID_H // 2]},
+        "sign_atlas_grid": {"cols": 2, "rows": 8, "cell_w": SIGN_CELL_W, "cell_h": SIGN_CELL_H,
+                            "content_w": SIGN_CONTENT_W, "content_h": SIGN_CONTENT_H,
+                            "cells_used": 15, "cells_total": 16},
+        "sign_words": words,
         "sign_cell_ink_margin_px": SIGN_CELL_INK_MARGIN_PX,
         "sign_cell_pad_px": SIGN_CELL_PAD,
         "sign_ink": sign_ink,
         "sign_emissive_metrics": metrics,
     }
     json.dump(manifest, open(os.path.join(KIT_DIR, "kit_atlas.json"), "w"), indent=1)
-    print(json.dumps({"kit": kit_pos, "sign": sign_pos, "metrics": metrics}, indent=1))
-    print("cells.tsv:")
-    print("\n".join(lines))
+    print(json.dumps({"kit": kit_pos, "sign_words": words,
+                      "sign_sources": {n: sign_meta[n]["source_sha256"] for n in cell_names},
+                      "metrics": {n: {"face_p99": round(metrics[n]["face_p99"], 1),
+                                      "letters_mean": round(metrics[n]["letters_mean"], 1),
+                                      "frame_mean": round(metrics[n]["frame_mean"], 1),
+                                      "em_max": metrics[n]["emissive_max"]}
+                                  for n in cell_names}}, indent=1))
+    print("cells.tsv rows:", len(cells))
 
 
 if __name__ == "__main__":

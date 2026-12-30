@@ -15,21 +15,24 @@ saw-tooth, mansard roofs with closed overhangs), day-interior layering and
 LOD bands (near / mid / far) — without any model files or textures shipped
 with the app.
 
-Status: **v0.10.1** (Blood 0.0.19; Wave 16 Phase 0 KL-f — sign-cell **ink
-bounds** contract `SIGN_CELL_INK_MARGIN_PX 8` (`sign_cell_ink_bounds` /
-`sign_cell_ink_ok` / `sign_cells_valid`, 3/3 cells), regenerated sign atlas
-with a 12 px keyed cell border so the BAKERY board's lettering (the Y) sits
-inside the content rect the sign quad UVs sample (KI-W15-11 / KI-64);
-unchanged v0.10.0 surface: native kit atlas
-(2048² albedo + 2048² normal + 1024² ORM + 1024² emissive) and a dedicated
-2048×1024 sign atlas (albedo + board-gradient emissive + 1024×512 normal,
-`KIT_SIGN_COUNT 3`), recessed door openings (`DoorUnit` reveal 0.20 m,
-interior 0.40 m, jambs/lintel/threshold, dark interior recess plane,
-`cast_shadow = true`), the R-DOOR frontage invariant in `kit_rule_units` /
-`add_building_polygon_kit` with `KitStats.doors_rejected` reasons, sign spill
-decal quads (`KitUnits.spill_on`, default false), aspect-locked cornice /
-shutter / awning / sign (`SignFit.LockAspect`), 995/995 roofline kept; 127
-tests). Pure library:
+Status: **v0.11.0** (Blood 0.0.19; Wave 16 **facade v0.11.0** — two things:
+(A) **curtain-wall pane fill** for `STYLE_GLASS` towers (`curtain.blood`:
+`CurtainWallOpts`, `curtain_wall_fill` / `curtain_wall_fill_face` ->
+`FacadeFill` with glass + spandrel quads per upper floor, vertical mullion +
+transom strips, glass/spandrel/mullion material split, wall-space metre UVs,
+per-pane `pane_var` grid, 100 % bay x floor coverage — the 0G3 blocker for
+the loop tower's open bays; AC18); (B) **15-word sign atlas** (2 x 8 grid of
+1024x512 cells in a **2048x4096** albedo with half-res 1024x2048 normal +
+emissive, `KIT_SIGN_COUNT 15`, `KIT_KIND_COUNT 21`: cells 0..2 = baked
+BAKERY / COFFEE / BOOKS, cells 3..14 = the 12 cross-site OSM words drawn by
+`sign_word_board`; ink bounds 15/15 with 12 px keyed pad; `sign_cell_word`,
+`sign_atlas_cells_v11`, `SIGN_ATLAS_V11_W/H`). Carried forward from v0.10.1:
+sign-cell ink-bounds contract `SIGN_CELL_INK_MARGIN_PX 8`; from v0.10.0:
+native kit atlas (2048² albedo + 2048² normal + 1024² ORM + 1024² emissive;
+byte-identical), recessed door openings (`DoorUnit` reveal 0.20 m, interior
+0.40 m, `cast_shadow = true`), R-DOOR frontage invariant, sign spill decals,
+aspect-locked cornice / shutter / awning / sign (`SignFit.LockAspect`),
+995/995 roofline kept; **137 tests**). Pure library:
 no services (`grep -n "needs\s*{" src/` is empty), deterministic, no
 rendering/GPU types, no sky or app vocabulary. Depends on `geom` (`Vec3`) and
 `png` (`png.encode` / `png.Image` for PNG helpers and fixtures). gpu3d v0.13
@@ -1070,7 +1073,8 @@ sign_cell_glyph_bounds(img, cell) -> SignInkBounds   // lettering ink (|luma - f
 sign_cell_glyph_pixels(img, cell, x0, x1) -> u64     // glyph ink in a column window
 ```
 
-Regenerated sign cells (atlas px; ink margins 12/12/12/12 on every cell):
+Regenerated sign cells (v0.10.1 atlas; **superseded by the v0.11.0 15-word
+grid above**):
 
 ```
 sign_bakery  x 982 y   0 956x483   ink 994..1925 x 12..470
@@ -1086,6 +1090,163 @@ must re-copy the three maps (the app's `data/assets/facade_kits/`), and boards
 built with `SignFit.LockAspect` are ~2.6 % taller for the same width because
 the cell aspect now includes the border (bakery 2.031 → 1.979, coffee 2.721 →
 2.607, books 1.797 → 1.762) — see KI-64.
+
+### v0.11.0 curtain-wall pane fill + 15-word sign atlas (Wave 16; Decision 12 / 18, AC18)
+
+**A — Curtain-wall pane fill (`curtain.blood`).** A `STYLE_GLASS` tower's
+open bays (mullions/slabs with sky visible through them) have no pane surface
+for a shader to shade; `curtain_wall_fill` emits the glass/spandrel fill
+aligned to the facade `wall_fit` bay grid and floor bands:
+
+```
+@derive(Copy, Eq) CurtainWallOpts { floor_h: f32, spandrel_h: f32, mullion_m: f32,
+                                    glass_inset: f32, color_var: f32 }
+curtain_wall_opts() -> CurtainWallOpts      // floor_h 0 (wall_fit bands), spandrel 0.90,
+                                            // mullion 0.10, inset 0.06, color_var 0.0
+CURTAIN_MAT_GLASS 0  CURTAIN_MAT_SPANDREL 1  CURTAIN_MAT_MULLION 2  CURTAIN_MAT_COUNT 3
+CURTAIN_MULLION_PROUD_M 0.020  CURTAIN_TRANSOM_PROUD_M 0.016  CURTAIN_MAX_SPANDREL_FRAC 0.85
+curtain_wall_fill_face(len, height, variant, opts) -> FacadeFill   // 1 face, local frame
+curtain_wall_fill(spec: BuildingSpec, opts) -> FacadeFill          // 4 box faces; non-glass -> empty
+curtain_material_name(mat) -> str; curtain_material_is_spandrel(mat) -> bool
+curtain_pane_local(u_m, v_m, bay_w, floor_h) -> (f32, f32)   // metres inside the pane cell
+curtain_pane_coords(u_m, v_m, bay_w, floor_h) -> (u64, u64)  // (bay, floor) indices
+curtain_pane_variation(fill, face, bay, floor) -> f32        // [-color_var, +color_var]
+```
+
+`FacadeFill` returns three `MeshBuf`s (the material-index split: `glass`,
+`spandrel`, `mullions`) plus per-face grid/area stats (`faces`, `bays`,
+`floors`, `panes`, `glass_quads`, `spandrel_quads`, `mullion_quads`,
+`glass_area_m2`, `spandrel_area_m2`, `mullion_area_m2`, `wall_area_m2`,
+`glass_fraction`, `spandrel_share`, `mullion_share`, `storefront_h`,
+`upper_h`, `floor_h`, `spandrel_h`, `mullion_m`, `glass_inset`, `color_var`,
+`tris`), `face_bays` / `face_bay_w` / `face_len` (per face: 1 entry for a
+face fill; 4 for a box building in `add_building` face order front, back,
+`+X`, `-X`) and `pane_var: Vec<u8>` (one byte per pane, face-major /
+floor-major / bay-major; 128 = neutral; `0.5 + 0.5·color_var·(2·hash−1)`).
+
+Contract:
+- **Grid**: uses `wall_fit_style_variant(len, height, STYLE_GLASS, variant)`
+  for bays/bay width and the storefront/upper split; floors = the fit's
+  `upper_floors` when `opts.floor_h <= 0` (aligned to the floor bands), else
+  `max(1, round(upper_h / floor_h))`. `spandrel_h` clamps to 0.85 of the
+  resolved floor height, `mullion_m` to half a bay, `glass_inset` >= 0,
+  `color_var` 0..1. Covers the upper facade `[storefront_h, height]`; the
+  storefront band is the facade front strip's (not filled).
+- **Geometry**: one **glass** quad per upper floor per face spanning the full
+  bay width and the glass band above the spandrel (a few large quads per
+  face, not per-pane geometry), at `z = −glass_inset`; one **spandrel** quad
+  per floor (`spandrel_h` at the floor line, `z = 0`); **mullions**: a
+  vertical strip `mullion_m` wide at every bay boundary incl. both face edges
+  (edge strips half-width, `z = +0.020`) and a transom strip `mullion_m` tall
+  at each spandrel top edge (`z = +0.016`, 4 mm behind the vertical strips so
+  crossings never z-fight). All normals outward (`+Z` in face space); winding
+  is oriented by `MeshBuf.quad`.
+- **UVs are wall-space metres** `(u, v) = (s_m, y_m)` for every quad (s from
+  the face's left edge, y above the face base), so the shader derives per-pane
+  coordinates with `curtain_pane_local` (`u mod bay_w`, `(v − storefront_h)
+  mod floor_h`) for per-pane Fresnel / tint / reflections.
+- **Coverage**: glass + spandrel tile every bay x floor cell exactly — 100 %
+  of the upper facade area by construction (`glass_fraction + spandrel_share
+  == 1`), asserted by a 5×5-per-cell point-in-triangle coverage test over six
+  tower heights (8–120 m) x three wall lengths. Default spandrel share is
+  0.252–0.402 on glass walls; mullion strips overlay the boundary lines
+  (`mullion_share` ~0.07).
+- **Tri budget**: per face `2·(2·floors + (bays+1) + floors)` =
+  `6·floors + 2·(bays+1)` tris. Tiny face 12×14 m (5 bays x 3 floors): 15
+  panes, 3 glass + 3 spandrel + 9 mullion quads = **30 tris**. Tower
+  24×18×60 m (`v11_fill.tsv`): 4 faces, `face_bays` 10,10,8,8, 16 floors, 36
+  bays, **576 panes**, 64 glass + 64 spandrel + 104 mullion quads = **464
+  tris** (0.81 tris/pane, ≤ 2·panes, well inside the 8k kit budget).
+
+**B — 15-word sign atlas (`kits.blood`, `signs.blood`, `scripts/gen_kit_atlas.py`).**
+Decision 12 / Phase D.1: the three baked fallback words stay as cells 0..2 and
+twelve cross-site OSM words are added as cells 3..14 (`sign_words.txt`, one
+word per line, line index = cell index):
+
+| Cell | Kind | Word | gstyle | palette |
+|---:|---:|---|---:|---:|
+| 0 | 3 | BAKERY (baked 0Q art) | – | – |
+| 1 | 4 | COFFEE (baked 0Q art) | – | – |
+| 2 | 5 | BOOKS (baked 0Q art) | – | – |
+| 3 | 9 | BRIDGEHOUSE | 2 condensed | 3 |
+| 4 | 10 | BANK | 1 drop-shadow | 0 |
+| 5 | 11 | MONROE | 3 slab | 1 |
+| 6 | 12 | LASALLE | 0 block | 2 |
+| 7 | 13 | WACKER | 3 slab | 3 |
+| 8 | 14 | COLLEGE | 1 drop-shadow | 0 |
+| 9 | 15 | GOLDEN | 0 block | 1 |
+| 10 | 16 | WELLS | 3 slab | 2 |
+| 11 | 17 | UNIVERSITY | 2 condensed | 3 |
+| 12 | 18 | MILLENNIUM | 2 condensed | 0 |
+| 13 | 19 | EXCHANGE | 2 condensed | 1 |
+| 14 | 20 | FRANKLIN | 2 condensed | 2 |
+
+```
+SIGN_ATLAS_V11_W 2048  SIGN_ATLAS_V11_H 4096  SIGN_ATLAS_COLS 2  SIGN_ATLAS_ROWS 8
+SIGN_ATLAS_CELL_W 1024  SIGN_ATLAS_CELL_H 512   // cell aspect 2.0, 15 of 16 slots used
+SIGN_ATLAS_W/H 2048/4096  SIGN_ATLAS_NORMAL_W/H 1024/2048  SIGN_ATLAS_EMISSIVE_W/H 1024/2048
+SIGN_WORD_COUNT 15  KIT_SIGN_COUNT 15  KIT_KIND_COUNT 21
+KIT_SIGN_BRIDGEHOUSE..FRANKLIN 9..20
+SIGN_ATLAS_RAW_BYTES 46,137,344  SIGN_ATLAS_DECODED_BYTES 50,331,648
+SIGN_WORD_BOARD_W 1000  SIGN_WORD_BOARD_H 488
+sign_cell_word(i) -> str        sign_cell_for_word(word) -> i64 (-1 when absent)
+sign_cell_kind(i) -> u64        sign_kind_cell(kind) -> Option<u64>
+sign_cell_rect(i) -> KitRect    sign_cell_name(i) -> str (sign_cell_*)
+sign_atlas_cells_v11() -> Vec<KitRect>   // 15 rects in cell order
+sign_cell_gstyle(i)  sign_cell_palette(i)  sign_word_board(word, gstyle, palette, w, h) -> TexRgba
+sign_word_board_png(word, gstyle, palette, w, h) -> Vec<u8>
+```
+
+- **Grid layout**: cell `i` sits at `x = (i % 2)·1024`, `y = (i // 2)·512`,
+  `1024x512` (aspect exactly 2.0; `KitRect.aspect == 2.0`; UV rect
+  `u0 = col·0.5, v0 = row·0.125, u1 = u0+0.5, v1 = v0+0.125`). Slot 15
+  (col 1, row 7) is unused and empty. Each cell holds a 1000x488 content box
+  padded by the 12 px keyed border (`SIGN_CELL_INK_MARGIN_PX` 8 contract:
+  15/15 cells validated; new cells 12/12/12/12, the three fitted old cells
+  12–74 px).
+- **Old cells moved**: `sign_bakery` (982,0,956×483) → (0,0,1024×512),
+  `sign_coffee` (982,487,941×361) → (1024,0,1024×512), `sign_books`
+  (0,0,978×555) → (0,512,1024×512); their 0Q art is aspect-fitted into the
+  1000x488 content box (bakery 966×488, coffee 1000×384, books 860×488).
+  `SignFit.LockAspect` on a 2.0 m board is now 1.00 m tall for every word (was
+  0.77–1.14 m across the old cell aspects).
+- **New word boards**: `sign_word_board` draws a framed palette board (0
+  bottle-green/cream, 1 black/gold, 2 cream/black, 3 slate/brass; bevel rows
+  and frame inset 24 px outside the probe window) with the library's 5×7 pixel
+  font fitted into the interior probe box (10..90 % x, 12..88 % y minus 4 px);
+  the atlas baker masks the emissive dark on the keyed border. Committed raw
+  outputs: `tests/fixtures/kit/words/<WORD>.png` (1000×488 opaque RGBA) +
+  `manifest.tsv`; `kit_source_sha256(kind)` pins those bytes for kinds 9..20.
+- **Glyph-size / word-completeness probe** (`v11_sign_cells.tsv`, 15 rows):
+  `sign_cell_glyph_bounds` (lettering-only on the new boards because the frame
+  sits outside the probe window). Cell-relative glyph bounds, heights, pixels,
+  band count = word length and min per-glyph band ink are pinned:
+  BAKERY 819×336 / 108102 px / 6 bands / min 15105; COFFEE 819×367 / 88648 /
+  6 / 12367; BOOKS 819×389 / 74539 / 5 / 12268; BRIDGEHOUSE 792×126 / 54756 /
+  11 / 3564; BANK 759×231 / 75141 / 4 / 15246; MONROE 770×154 / 54208 / 6 /
+  8228; LASALLE 770×154 / 49368 / 7 / 5324; WACKER 770×154 / 51304 / 6 /
+  6768; COLLEGE 738×126 / 34020 / 7 / 3564; GOLDEN 780×182 / 66248 / 6 /
+  7436; WELLS 783×189 / 56133 / 5 / 8748; UNIVERSITY 760×133 / 47291 / 10 /
+  3610; MILLENNIUM 760×133 / 49818 / 10 / 3610; EXCHANGE 768×168 / 70848 /
+  8 / 7488; FRANKLIN 768×168 / 63936 / 8 / 5760. Minimum lettering height
+  **126 px** (24.6 % of the cell; width-limited 10–11-letter condensed words)
+  and old-cell non-face bounds 336–389 px (the v0.10.1 probe was 278/274/325
+  px incl. frames); every word passes glyph bands inside the content rect
+  (min band ink 3564 px, 0 ink beyond the run) — KI-66.
+- **Cost** (stated): albedo 2048×4096 RGBA8 = **32.0 MiB** base (33,554,432
+  B) + half-res normal 1024×2048 RGB 6.0 MiB raw / 8.0 MiB RGBA8 + half-res
+  emissive 1024×2048 RGB 6.0 MiB raw / 8.0 MiB RGBA8 = **44.0 MiB raw /
+  48.0 MiB decoded RGBA8 base** (64.0 MiB with mips; v0.10.1 was 15.5 MiB raw
+  / 18.0 MiB decoded / 24.0 MiB mips; +29.4 MiB base). PNG twins in
+  `tests/fixtures/kit/` (albedo 2,021,567 B, normal 520,455 B, emissive
+  621,411 B), sha pins in `kit_atlas_sha256`; BCn bake stays app-side (texbake).
+- **Bake order**: `blood run --release facade.main` writes the word boards ->
+  `python3 scripts/gen_kit_atlas.py` bakes the three sign atlases (plus the
+  unchanged four kit maps) -> `blood run --release facade.main` again writes
+  the probes that read the baked atlas (`v11_sign_cells.tsv`, NOTES).
+- **Fallback rotation unchanged**: `element_for(..., KIT_ROLE_SIGN, seed)`
+  still rotates the 3 baked cells; word cells are addressed through
+  `sign_cell_kind(i)` / `sign_cell_word(i)` / `sign_cell_rect(i)`.
 
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
@@ -1439,6 +1600,22 @@ helpers above. Mesh primitives: `MeshBuf` and methods above.
   the painted glazing gradient is ×0.56 darker; consumers that baked glass
   wall tile bytes must re-run their bake (`wall_glass.png` / all glass
   variants) and refresh any pinned material tables.
+- v0.11.0 sign atlas + curtain fill (KI-65..67): the three sign maps change
+  bytes and dimensions — `sign_albedo` 2048×4096 (32.0 MiB RGBA8 base; PNG
+  2,021,567 B), `sign_normal` 1024×2048 RGB (6.0 MiB raw; 520,455 B),
+  `sign_emissive` 1024×2048 RGB half-res (6.0 MiB raw; 621,411 B) — 44.0 MiB
+  raw / 48.0 MiB decoded base (64.0 MiB with mips, +29.4 MiB base over
+  v0.10.1); the four kit maps are **byte-identical**. All 15 sign cells are
+  fixed 1024x512 grid slots (aspect 2.0, `LockAspect` board height 1.00 m at
+  2.0 m wide); the three old cells moved to (0,0)/(1024,0)/(0,512). Consumers
+  must re-copy the three sign maps and refresh pinned sign rect tables, and
+  re-run the word-board bake order (generator -> `scripts/gen_kit_atlas.py`
+  -> generator). Long words (10–11 chars) are width-limited to 126–140 px
+  lettering on the 2:1 cell (KI-66); the `color_var` per-pane tint travels as
+  the `pane_var` byte grid (not vertex colours) and mullion strips overlay
+  the glass/spandrel quads in front of the glass inset (KI-65); curtain fill
+  covers the upper facade only (storefront band untouched) and box buildings
+  only via `curtain_wall_fill` (ring consumers call the face API per edge).
 - v0.10.1 sign atlas re-bake (KL-f, KI-64): the three sign maps changed bytes
   (albedo 1,893,793 B, normal 379,069 B, emissive 268,743 B; the four kit maps
   are byte-identical to v0.10.0). Every sign cell now carries a 12 px keyed
@@ -1563,9 +1740,9 @@ let split = facade.wall_mask_split(facade.orm_texture(s, v), s, v)   // orm_pane
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-127 tests: 109 pre-v0.9.0 (103 in `tests/facade_tests.blood` + 6 v0.8.0
+137 tests: 109 pre-v0.9.0 (103 in `tests/facade_tests.blood` + 6 v0.8.0
 tests in `tests/facade_v08_tests.blood`) + 6 v0.9.0 tests in
-`tests/facade_v09_tests.blood` (kit atlas fixtures: 4 map dims/sha256, 9
+`tests/facade_v09_tests.blood` (kit atlas fixtures: 4 map dims/sha256, 21
 cells JSON/TSV, emissive sign cells, SOURCES; kit rect table +
 `element_for`/`element_kind_for`/`kit_rule_units`; recessed unit meshes tri
 counts, 0.30 m reveal, real depth, atlas UV rects, valid mesh; mask split
@@ -1574,19 +1751,37 @@ preserved; typology placement rules incl. LOD/disabled/width/height/house
 gates; near-band kit budget ≤ +8k/site over `rings_995.txt` and roofline
 checker 995/995 kept) + 8 v0.10.0 tests in `tests/facade_v10_tests.blood` (raw raws 9/9 sha +
 gen_records; atlas dims/bytes/sha pins + native aspect lock + signs in the
-sign atlas; sign board-gradient emissive face p99/letters/frame; recessed door
+sign atlas; sign board-gradient emissive face p99/letters/frame across 15
+cells; recessed door
 reveal/interior/cast_shadow/tri pins; R-DOOR invariant 0 invalid doors over
 the 995-ring fixture + rule table; near-band site budgets `v10_sites.tsv` +
 spill default off; spill quads/UV pool/opt-in; cornice/shutter/awning aspect +
 reveal + `SignFit` lock) + 4 v0.10.1 tests in
-`tests/facade_v10x_tests.blood` (sign-cell ink bounds 3/3 inside the content
-rect with ≥ 8 px margin, 12 px baked, `sign_ink.tsv` agreement + the v0.10.0
-ink-tight crop refused as a negative control; BAKERY word completeness — six
-glyph ink bands and the Y inside the content rect; sign atlas sha pins with the
-four kit maps byte-identical to v0.10.0 + `cells.tsv` agreement; keyed cell
-border — alpha-0 rim, edge-bled RGB, emissive-dark rim). The v0.9.0/v0.10.0
+`tests/facade_v10x_tests.blood` (sign-cell ink bounds 15/15 inside the content
+rect with ≥ 8 px margin, 12 px pad baked, `sign_ink.tsv` agreement + the
+v0.10.0 ink-tight crop refused as a negative control; BAKERY word completeness
+— six glyph ink bands and the Y inside the content rect; sign atlas sha pins
+with the four kit maps byte-identical to v0.10.0 + `cells.tsv` agreement;
+keyed cell border — alpha-0 rim, edge-bled RGB, dark half-res rim) + 10
+v0.11.0 tests in `tests/facade_v11_tests.blood` (sign word list —
+`sign_words.txt` 15 words, cell order, old indices 0..2, kind mapping;
+`sign_atlas_cells_v11` 2×8 grid of 1024×512 rects, aspect 2.0, old rects
+moved, unused slot 15 empty, `LockAspect` 1.00 m board; 15/15 ink bounds +
+dims/bytes/sha pins + half-res normal/emissive; word completeness 15/15 —
+glyph bounds/height/pixels, one band per letter > 3000 px, min height 126 px,
+pinned extremes + `v11_sign_cells.tsv` agreement; word board generator —
+deterministic, equals the committed `kit/words/*.png`, sha = source pin;
+curtain face fill — bays × floors panes, quads/tris, metre UVs = (x, y),
+glass/spandrel/mullion planes and material split, glass inset, spandrel
+share, explicit `floor_h`, spandrel clamp; coverage — 5×5 point-in-triangle
+per bay × floor cell 100 % glass-or-spandrel over 6 heights × 3 lengths,
+storefront open; box tower — 4 faces `face_bays 10,10,8,8`, 36 bays, 576
+panes, 464 tris ≤ budget, non-glass empty, determinism; pane UV helpers +
+`color_var` pane grid bounds; pinned tiny fixture `v11_fill.tsv` — stats,
+hex digests, 48×28 ASCII pane map with pinned structure). The v0.9.0/v0.10.0
 fixture rows for the two sign cells (`v09_units.tsv` max_y, `v10_units.tsv`
-sign heights) moved with the re-baked cell aspect. v0.8.0 additions (the 109 pre-v0.9.0 set): 103 in
+sign heights) moved with the v0.11.0 2.0 cell aspect (board height 1.00 m;
+`v11_sign_cells.tsv` and `v11_fill.tsv` are new). v0.8.0 additions (the 109 pre-v0.9.0 set): 103 in
 `tests/facade_tests.blood` + 6 v0.8.0 tests in `tests/facade_v08_tests.blood`
 (substrate fixtures, tiles + alpha contracts, WindowRelief geometry, wear
 rules + masks, extras/relief builder, site

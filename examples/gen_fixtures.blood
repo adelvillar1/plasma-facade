@@ -1147,7 +1147,9 @@ priv fn build_notes() -> str {
     b.push_str("- `mesh_cases.tsv` — per-building tri counts, vertex/index counts, bounds and slot usage\n")
     b.push_str("- `city_totals.tsv` — 25-building `test_city_specs()` totals per style\n")
     b.push_str("- `rings_995.txt` — 995 real OSM footprints for the 995-ring suite (527 chicago_res, 26 chicago_ind, 239 golden, 203 loop; `site id levels height roof material n x z ...`, full 4-decimal metre coordinates, 189,257 B). NOT written by this generator: copied verbatim from the Wave 11 spike 0b footprint extract (`~/.hermes/cache/scratch/wave11-spike-0b/out/footprints/rings.txt`, sha256 `bb754a8c72e35272a11e564ce745cced4f405047e8201873ad20413d3b71899e`; same file as wave12-spike-0F `out/footprints/rings.txt`).\n")
-    b.push_str("- v0.7.0 (Wave 12 Phase 3): `materials.tsv` STYLE_GLASS glass_roughness 0.080, `hashes.tsv`/`png_hashes.tsv`/`wall_glass.png` refreshed for the darker glazing gradient (x0.56), `roof_probes.tsv` saw-tooth is ring-clipped (28 pitched + 6 glazing tris), `lod_archetypes.tsv` far band carries 6-tri roof prisms (10 flat / 14 pitched tris), `lod_bands.tsv` and `day_interior.tsv`/`glass_reflections.tsv`/`probes.tsv` follow the v0.7 geometry and glass constants.\n\n")
+    b.push_str("- v0.7.0 (Wave 12 Phase 3): `materials.tsv` STYLE_GLASS glass_roughness 0.080, `hashes.tsv`/`png_hashes.tsv`/`wall_glass.png` refreshed for the darker glazing gradient (x0.56), `roof_probes.tsv` saw-tooth is ring-clipped (28 pitched + 6 glazing tris), `lod_archetypes.tsv` far band carries 6-tri roof prisms (10 flat / 14 pitched tris), `lod_bands.tsv` and `day_interior.tsv`/`glass_reflections.tsv`/`probes.tsv` follow the v0.7 geometry and glass constants.\n")
+    b.push_str("- v0.10.1 sign-cell ink contract (`tests/fixtures/kit/`): `sign_albedo.png`, `sign_normal.png`, `sign_emissive.png` carry a 12 px keyed border on every sign cell (edge-replicated RGB under alpha 0, emissive-dark rim); the four kit maps stay byte-identical to v0.10.0. `sign_ink.tsv` pins each sign cell's x/y/w/h, atlas-absolute ink bounds and L/R/T/B margins (contract `SIGN_CELL_INK_MARGIN_PX` 8).\n")
+    b.push_str("- v0.11.0 (Wave 16 facade v0.11.0) 15-word sign atlas: `sign_words.txt` (15 words, line index = cell index: BAKERY/COFFEE/BOOKS + 12 OSM cross-site words); `kit/words/<WORD>.png` (12 pixel-font boards 1000x488 from `sign_word_board`) + `kit/words/manifest.tsv`; the sign atlas is a 2 x 8 grid of 1024x512 cells in a 2048x4096 atlas (half-res normal/emissive). `v11_sign_cells.tsv` pins per cell the word, gstyle/palette, rect, glyph bounds/size/pixels, word length and smallest per-glyph band ink count. `v11_fill.tsv` pins the curtain-wall fill summary (stats, ASCII pane map, hex digest).\n\n")
     b.push_str("## Texture memory\n\n")
     b.push_str("- Per style TexSet: 1024² wall + 512² lights + 256x128 x2 strips + 256² x2 roofs + 512x256 gable + 512² wall normal + 512² wall ORM + 256x128 storefront ORM + 256² roof ORM = ${texset_bytes_per_style()} bytes (${fmt_dec(texset_bytes_per_style().to_f64() / 1048576.0, 3)} MiB)\n")
     b.push_str("- Per-style world-UV detail tile (1024² normal + height alpha): ${detail_bytes()} bytes (${fmt_dec(detail_bytes().to_f64() / 1048576.0, 3)} MiB)\n")
@@ -2240,6 +2242,256 @@ priv fn write_v08_pngs(sub: Substrate) -> (bool, str) needs { std.sys.Fs } {
     (mut_ok, out.to_str() ?? "")
 }
 
+// ---------------------------------------------------------------- v0.11.0 (Wave 16 facade v0.11.0)
+
+/// Writes the 12 OSM word board PNGs (`tests/fixtures/kit/words/<WORD>.png`,
+/// 1000x488 opaque RGBA from `sign_word_board`) + `manifest.tsv` (cell, kind,
+/// word, gstyle, palette, bytes, sha256). Cells 0..2 keep the baked raw Qwen
+/// art; the atlas baker (`scripts/gen_kit_atlas.py`) pads every content box
+/// into a 1024x512 keyed cell.
+priv fn write_v11_words() -> bool needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all("tests/fixtures/kit/words") ?? return false
+    let mut_ok = true
+    let mf = std.bytes.Bytes.new()
+    mf.push_str("cell\tkind\tword\tgstyle\tpalette\tw\th\tbytes\tsha256\n")
+    let cell = 3u64
+    while cell < SIGN_WORD_COUNT {
+        let word = sign_cell_word(cell)
+        let gs = sign_cell_gstyle(cell)
+        let pal = sign_cell_palette(cell)
+        let tex = sign_word_board(word, gs, pal, SIGN_WORD_BOARD_W, SIGN_WORD_BOARD_H)
+        let bytes = to_png(tex)
+        let path = "tests/fixtures/kit/words/${word}.png"
+        if !save_bytes(path, bytes) { mut_ok = false }
+        mf.push_str("${cell}\t${sign_cell_kind(cell)}\t${word}\t${gs}\t${pal}\t${SIGN_WORD_BOARD_W}\t${SIGN_WORD_BOARD_H}\t${bytes.len()}\t${sha_hex(bytes)}\n")
+        cell += 1u64
+    }
+    if !save_text("tests/fixtures/kit/words/manifest.tsv", mf.to_str() ?? "") { mut_ok = false }
+    mut_ok
+}
+
+priv fn v11_png(path: str) -> png.Image needs { std.sys.Fs } {
+    let b = std.sys.Fs.read(path) ?? Vec.with_capacity<u8>(0u64)
+    try { png.decode(b.view_of()) ? } catch { _ => png.Image { w: 0u64, h: 0u64, rgba: Vec.with_capacity<u8>(0) } }
+}
+
+/// Sign-atlas word-completeness probe table (`v11_sign_cells.tsv`): per cell
+/// the word, glyph style/palette, rect, cell-relative glyph bounds
+/// (`sign_cell_glyph_bounds`), glyph size/pixels, band count = word length and
+/// the smallest per-glyph band ink pixel count. Reads the baked
+/// `tests/fixtures/kit/sign_albedo.png` (run after `scripts/gen_kit_atlas.py`).
+priv fn gen_v11_sign_cells() -> str needs { std.sys.Fs } {
+    let alb = v11_png("tests/fixtures/kit/sign_albedo.png")
+    let out = std.bytes.Bytes.new()
+    out.push_str("cell\tkind\tword\tgstyle\tpalette\tx\ty\tw\th\tglyph_x0\tglyph_y0\tglyph_x1\tglyph_y1\tglyph_w\tglyph_h\tglyph_pixels\tglyph_bands\tband_min_px\n")
+    let i = 0u64
+    while i < SIGN_WORD_COUNT {
+        let r = sign_cell_rect(i)
+        let word = sign_cell_word(i)
+        let g = sign_cell_glyph_bounds(alb, r)
+        let gw = g.x1 - g.x0 + 1u64
+        let gh = g.y1 - g.y0 + 1u64
+        let n = std.bytes.of_str(word).len()
+        let mut_min = 1000000000u64
+        let bi = 0u64
+        while bi < n {
+            let bx0 = g.x0 + gw * bi / n
+            let bx1 = g.x0 + gw * (bi + 1u64) / n
+            let cnt = sign_cell_glyph_pixels(alb, r, bx0, bx1)
+            if cnt < mut_min { mut_min = cnt }
+            bi += 1u64
+        }
+        let gx0 = if g.pixels == 0u64 { 0u64 } else { g.x0 - r.x }
+        let gy0 = if g.pixels == 0u64 { 0u64 } else { g.y0 - r.y }
+        let gx1 = if g.pixels == 0u64 { 0u64 } else { g.x1 - r.x }
+        let gy1 = if g.pixels == 0u64 { 0u64 } else { g.y1 - r.y }
+        out.push_str("${i}\t${r.kind}\t${word}\t${sign_cell_gstyle(i)}\t${sign_cell_palette(i)}\t${r.x}\t${r.y}\t${r.w}\t${r.h}\t${gx0}\t${gy0}\t${gx1}\t${gy1}\t${gw}\t${gh}\t${g.pixels}\t${n}\t${mut_min}\n")
+        i += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------- v0.11 curtain fill probes
+
+priv fn v11_tri_covers(m: MeshBuf, px: f64, py: f64) -> bool {
+    let nt = m.indices.len() / 3u64
+    let t = 0u64
+    while t < nt {
+        let ia = m.indices[t * 3u64].to_u64()
+        let ib = m.indices[t * 3u64 + 1u64].to_u64()
+        let ic = m.indices[t * 3u64 + 2u64].to_u64()
+        let ax = m.positions[ia * 3u64].to_f64()
+        let ay = m.positions[ia * 3u64 + 1u64].to_f64()
+        let bx = m.positions[ib * 3u64].to_f64()
+        let by = m.positions[ib * 3u64 + 1u64].to_f64()
+        let cx = m.positions[ic * 3u64].to_f64()
+        let cy = m.positions[ic * 3u64 + 1u64].to_f64()
+        let d1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+        let d2 = (cx - bx) * (py - by) - (cy - by) * (px - bx)
+        let d3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx)
+        let neg = d1 < -1.0e-9 || d2 < -1.0e-9 || d3 < -1.0e-9
+        let pos = d1 > 1.0e-9 || d2 > 1.0e-9 || d3 > 1.0e-9
+        if !(neg && pos) { return true }
+        t += 1u64
+    }
+    false
+}
+
+/// Sample point covered by the fill's glass or spandrel quads (in face-local
+/// (x, y) metres) — the coverage test helper for the ASCII pane map.
+priv fn v11_face_covers(f: FacadeFill, px: f64, py: f64) -> bool {
+    v11_tri_covers(f.glass, px, py) || v11_tri_covers(f.spandrel, px, py)
+}
+
+/// ASCII pane map of a face fill: `cols` x `rows` samples over the face (top
+/// row first), `M` = mullion/transom strip, `G` = glass, `S` = spandrel, `.`
+/// = uncovered.
+priv fn v11_fill_ascii(f: FacadeFill, len: f64, height: f64, cols: u64, rows: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let r = 0u64
+    while r < rows {
+        let y = height * (1.0 - (r.to_f64() + 0.5) / rows.to_f64())
+        let c = 0u64
+        while c < cols {
+            let x = len * (c.to_f64() + 0.5) / cols.to_f64()
+            if v11_tri_covers(f.mullions, x, y) { out.push_str("M") }
+            else if v11_tri_covers(f.glass, x, y) { out.push_str("G") }
+            else if v11_tri_covers(f.spandrel, x, y) { out.push_str("S") }
+            else { out.push_str(".") }
+            c += 1u64
+        }
+        out.push_str("\n")
+        r += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn v11_buf_sig(mut out: std.bytes.Bytes, m: MeshBuf) -> () {
+    let nv = m.positions.len() / 3u64
+    out.push_str("V${nv}|")
+    let i = 0u64
+    while i < nv * 3u64 {
+        out.push_str("${fmt_dec(m.positions[i].to_f64(), 3)},")
+        i += 1u64
+    }
+    out.push_str("|N")
+    let j = 0u64
+    while j < nv * 3u64 {
+        out.push_str("${fmt_dec(m.normals[j].to_f64(), 3)},")
+        j += 1u64
+    }
+    out.push_str("|U")
+    let k = 0u64
+    while k < nv * 2u64 {
+        out.push_str("${fmt_dec(m.uvs[k].to_f64(), 3)},")
+        k += 1u64
+    }
+    out.push_str("|I")
+    let q = 0u64
+    while q < m.indices.len() {
+        out.push_str("${m.indices[q]},")
+        q += 1u64
+    }
+    out.push_str(";")
+}
+
+/// Hex sha256 digest of a fill's count header + all three mesh buffers (3-decimal
+/// metres/uvs, exact indices/order) + pane_var bytes.
+priv fn v11_fill_digest(f: FacadeFill) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("v11fill;faces=${f.faces};bays=${f.bays};floors=${f.floors};panes=${f.panes};")
+    out.push_str("gq=${f.glass_quads};sq=${f.spandrel_quads};mq=${f.mullion_quads};")
+    v11_buf_sig(mut out, f.glass)
+    v11_buf_sig(mut out, f.spandrel)
+    v11_buf_sig(mut out, f.mullions)
+    let k = 0u64
+    while k < f.pane_var.len() {
+        out.push_str("${f.pane_var[k]},")
+        k += 1u64
+    }
+    sha_hex(std.bytes.of_str(out.to_str() ?? ""))
+}
+
+/// Curtain-wall fill fixture table (`v11_fill.tsv`): the tiny face fixture
+/// (12 x 14 m glass wall, variant 0, default opts) stats + hex digest + an
+/// ASCII pane map (48 x 28 samples), and the box tower fixture (24 x 18 x 60 m
+/// at x 4 / z -2, STYLE_GLASS, variant 0) stats + digest; plus a non-glass
+/// control (brick box -> empty fill) and a color_var 0.5 variation probe.
+priv fn gen_v11_fill() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("key\tvalue\n")
+    let opts = curtain_wall_opts()
+    let ff = curtain_wall_fill_face(12.0, 14.0, 0u64, opts)
+    out.push_str("face.faces\t${ff.faces}\n")
+    out.push_str("face.bays\t${ff.bays}\n")
+    out.push_str("face.floors\t${ff.floors}\n")
+    out.push_str("face.panes\t${ff.panes}\n")
+    out.push_str("face.glass_quads\t${ff.glass_quads}\n")
+    out.push_str("face.spandrel_quads\t${ff.spandrel_quads}\n")
+    out.push_str("face.mullion_quads\t${ff.mullion_quads}\n")
+    out.push_str("face.glass_area_m2\t${fmt_dec(ff.glass_area_m2, 4)}\n")
+    out.push_str("face.spandrel_area_m2\t${fmt_dec(ff.spandrel_area_m2, 4)}\n")
+    out.push_str("face.mullion_area_m2\t${fmt_dec(ff.mullion_area_m2, 4)}\n")
+    out.push_str("face.wall_area_m2\t${fmt_dec(ff.wall_area_m2, 4)}\n")
+    out.push_str("face.glass_fraction\t${fmt_dec(ff.glass_fraction, 6)}\n")
+    out.push_str("face.spandrel_share\t${fmt_dec(ff.spandrel_share, 6)}\n")
+    out.push_str("face.mullion_share\t${fmt_dec(ff.mullion_share, 6)}\n")
+    out.push_str("face.storefront_h\t${fmt_dec(ff.storefront_h.to_f64(), 4)}\n")
+    out.push_str("face.upper_h\t${fmt_dec(ff.upper_h.to_f64(), 4)}\n")
+    out.push_str("face.floor_h\t${fmt_dec(ff.floor_h.to_f64(), 4)}\n")
+    out.push_str("face.tris\t${ff.tris}\n")
+    out.push_str("face.digest\t${v11_fill_digest(ff)}\n")
+    let asc = v11_fill_ascii(ff, 12.0, 14.0, 48u64, 28u64)
+    let al = asc.lines()
+    let ai = 0u64
+    while ai < al.len() {
+        out.push_str("ascii.${ai}\t${al[ai]}\n")
+        ai += 1u64
+    }
+    let spec = BuildingSpec {
+        x: 4.0, z: -2.0, w: 24.0, d: 18.0, h: 60.0, yaw: 0.0, style: STYLE_GLASS,
+        variant: 0u64, seed: 7u64, pitched: false, balconies: false,
+        awning: false, roof: ROOF_FLAT, lod: LOD_NEAR, house: false
+    }
+    let tf = curtain_wall_fill(spec, opts)
+    out.push_str("tower.faces\t${tf.faces}\n")
+    out.push_str("tower.bays\t${tf.bays}\n")
+    out.push_str("tower.floors\t${tf.floors}\n")
+    out.push_str("tower.panes\t${tf.panes}\n")
+    out.push_str("tower.face_bays\t${tf.face_bays[0]},${tf.face_bays[1]},${tf.face_bays[2]},${tf.face_bays[3]}\n")
+    out.push_str("tower.glass_quads\t${tf.glass_quads}\n")
+    out.push_str("tower.spandrel_quads\t${tf.spandrel_quads}\n")
+    out.push_str("tower.mullion_quads\t${tf.mullion_quads}\n")
+    out.push_str("tower.glass_area_m2\t${fmt_dec(tf.glass_area_m2, 4)}\n")
+    out.push_str("tower.spandrel_area_m2\t${fmt_dec(tf.spandrel_area_m2, 4)}\n")
+    out.push_str("tower.mullion_area_m2\t${fmt_dec(tf.mullion_area_m2, 4)}\n")
+    out.push_str("tower.wall_area_m2\t${fmt_dec(tf.wall_area_m2, 4)}\n")
+    out.push_str("tower.glass_fraction\t${fmt_dec(tf.glass_fraction, 6)}\n")
+    out.push_str("tower.spandrel_share\t${fmt_dec(tf.spandrel_share, 6)}\n")
+    out.push_str("tower.mullion_share\t${fmt_dec(tf.mullion_share, 6)}\n")
+    out.push_str("tower.tris\t${tf.tris}\n")
+    out.push_str("tower.digest\t${v11_fill_digest(tf)}\n")
+    // non-glass control: brick box yields an empty fill
+    let brick = BuildingSpec {
+        x: 4.0, z: -2.0, w: 24.0, d: 18.0, h: 60.0, yaw: 0.0, style: STYLE_BRICK,
+        variant: 0u64, seed: 7u64, pitched: false, balconies: false,
+        awning: false, roof: ROOF_FLAT, lod: LOD_NEAR, house: false
+    }
+    let bf = curtain_wall_fill(brick, opts)
+    out.push_str("brick.faces\t${bf.faces}\n")
+    out.push_str("brick.tris\t${bf.tris}\n")
+    out.push_str("brick.panes\t${bf.panes}\n")
+    // color_var 0.5 probe on the face fixture
+    let mut_vo = curtain_wall_opts()
+    mut_vo.color_var = 0.5f32
+    let vf = curtain_wall_fill_face(12.0, 14.0, 0u64, mut_vo)
+    out.push_str("var.pane_var_len\t${vf.pane_var.len()}\n")
+    out.push_str("var.first\t${curtain_pane_variation(vf, 0u64, 0u64, 0u64)}\n")
+    out.push_str("var.b1f0\t${curtain_pane_variation(vf, 0u64, 1u64, 0u64)}\n")
+    out.push_str("var.digest\t${v11_fill_digest(vf)}\n")
+    out.to_str() ?? ""
+}
+
 priv fn write_all() -> bool needs { std.sys.Fs } {
     let mut_ok = true
     if !save_text("tests/fixtures/style_table.tsv", gen_style_table()) { mut_ok = false }
@@ -2287,6 +2539,10 @@ priv fn write_all() -> bool needs { std.sys.Fs } {
     if !save_text("tests/fixtures/v10_units.tsv", gen_v10_units()) { mut_ok = false }
     if !save_text("tests/fixtures/v10_rule.tsv", gen_v10_rule()) { mut_ok = false }
     if !save_text("tests/fixtures/v10_sites.tsv", gen_v10_sites()) { mut_ok = false }
+    // v0.11.0 (Wave 16 facade v0.11.0): sign word boards + word probes
+    if !write_v11_words() { mut_ok = false }
+    if !save_text("tests/fixtures/v11_sign_cells.tsv", gen_v11_sign_cells()) { mut_ok = false }
+    if !save_text("tests/fixtures/v11_fill.tsv", gen_v11_fill()) { mut_ok = false }
     mut_ok
 }
 

@@ -1,9 +1,9 @@
-/// Wave 16 Phase 0 KL-f (facade v0.10.1) tests: sign-cell ink bounds with the
-/// >= 8 px content-rect margin contract (3/3 cells, 12 px baked), the BAKERY
-/// word-completeness probe (six glyph ink bands, the Y inside the content
-/// rect), the re-baked sign atlas sha pins (kit maps still byte-identical to
-/// v0.10.0) and the keyed cell border (alpha 0 rim, edge-bled RGB, dark rim
-/// emissive).
+/// Wave 16 KL-f (facade v0.10.1) tests, carried onto the v0.11.0 15-word sign
+/// atlas: sign-cell ink bounds with the >= 8 px content-rect margin contract
+/// (15/15 cells, 12 px pad baked), the BAKERY word-completeness probe (six
+/// glyph ink bands, the Y inside the content rect), the re-baked sign atlas
+/// sha pins (kit maps still byte-identical to v0.10.0) and the keyed cell
+/// border (alpha 0 rim, edge-bled RGB, dark rim emissive).
 namespace facade
 
 // ---------------------------------------------------------------- helpers
@@ -25,12 +25,6 @@ priv fn v10x_png(name: str) -> png.Image needs { std.sys.Host } fails { std.sys.
     png.decode(b.view_of())?
 }
 
-priv fn v10x_sign_kind(name: str) -> u64 {
-    if name == "sign_bakery" { KIT_SIGN_BAKERY }
-    else if name == "sign_coffee" { KIT_SIGN_COFFEE }
-    else { KIT_SIGN_BOOKS }
-}
-
 priv fn v10x_luma(img: png.Image, at: u64) -> f64 {
     (0.2126 * img.rgba[at].to_f64() + 0.7152 * img.rgba[at + 1u64].to_f64()
         + 0.0722 * img.rgba[at + 2u64].to_f64()) / 255.0
@@ -38,19 +32,18 @@ priv fn v10x_luma(img: png.Image, at: u64) -> f64 {
 
 // ---------------------------------------------------------------- ink bounds
 
-test "v0.10.1 sign cell ink bounds: 3/3 cells inside the content rect, >= 8 px margin (12 px baked)" {
+test "v0.10.1 sign cell ink bounds: 15/15 cells inside the content rect, >= 8 px margin (12 px pad baked)" {
     provide { std.sys.Host } {
         assert SIGN_CELL_INK_MARGIN_PX == 8u64
         let alb = v10x_png("kit/sign_albedo.png")?
-        assert alb.w == 2048u64 && alb.h == 1024u64
-        // the contract holds for every sign cell
+        assert alb.w == 2048u64 && alb.h == 4096u64
+        // the contract holds for every sign cell (15/15)
         assert sign_cells_valid(alb)
         let tbl = v10x_text("kit/sign_ink.tsv")?
-        assert tbl.lines().len() == 4u64
-        let signs: [u64; 3] = [KIT_SIGN_BAKERY, KIT_SIGN_COFFEE, KIT_SIGN_BOOKS]
+        assert tbl.lines().len() == 16u64
         let si = 0u64
-        while si < 3u64 {
-            let r = kit_rect(signs[si])
+        while si < SIGN_WORD_COUNT {
+            let r = sign_cell_rect(si)
             assert r.role == KIT_ROLE_SIGN && r.atlas == ATLAS_SIGN_ALBEDO
             // the content rect is the cell inset by the contract margin
             let c = sign_content_rect(r, SIGN_CELL_INK_MARGIN_PX)
@@ -62,14 +55,17 @@ test "v0.10.1 sign cell ink bounds: 3/3 cells inside the content rect, >= 8 px m
             let (ml, mr, mt, mb) = sign_cell_ink_margins(alb, r)
             assert ml >= SIGN_CELL_INK_MARGIN_PX && mr >= SIGN_CELL_INK_MARGIN_PX
             assert mt >= SIGN_CELL_INK_MARGIN_PX && mb >= SIGN_CELL_INK_MARGIN_PX
-            // the v0.10.1 bake pads every sign cell by 12 px on every side
-            assert ml == 12u64 && mr == 12u64 && mt == 12u64 && mb == 12u64
+            // the v0.11.0 bake pads every sign cell by 12 px on every side (the
+            // three old art cells keep extra centring slack: margins 12..74 px)
+            assert ml >= 12u64 && mr >= 12u64 && mt >= 12u64 && mb >= 12u64
+            if si >= 3u64 { assert ml == 12u64 && mr == 12u64 && mt == 12u64 && mb == 12u64 }
             assert sign_cell_ink_ok(alb, r)
             // fixture agreement: one sign_ink.tsv row per cell
             let f = tbl.lines()[1u64 + si].split("\t")
             assert f.len() == 15u64
-            assert v10x_u64(f[0]) == signs[si]
-            assert f[1] == kit_kind_name(signs[si])
+            assert v10x_u64(f[0]) == sign_cell_kind(si)
+            assert f[1] == sign_cell_name(si)
+            assert f[1] == kit_kind_name(sign_cell_kind(si))
             assert v10x_u64(f[2]) == r.x && v10x_u64(f[3]) == r.y
             assert v10x_u64(f[4]) == r.w && v10x_u64(f[5]) == r.h
             assert v10x_u64(f[6]) == b.x0 && v10x_u64(f[7]) == b.y0
@@ -79,6 +75,7 @@ test "v0.10.1 sign cell ink bounds: 3/3 cells inside the content rect, >= 8 px m
             assert v10x_u64(f[14]) == SIGN_CELL_INK_MARGIN_PX
             // the same cell rect is also the quad's UV rect source
             let (aw, ah) = kit_atlas_dims(r.atlas)
+            assert aw == 2048u64 && ah == 4096u64
             assert v10x_approx(r.u0, r.x.to_f64() / aw.to_f64(), 0.00002)
             assert v10x_approx(r.u1, (r.x + r.w).to_f64() / aw.to_f64(), 0.00002)
             assert v10x_approx(r.v0, r.y.to_f64() / ah.to_f64(), 0.00002)
@@ -105,13 +102,16 @@ test "v0.10.1 sign cell ink bounds: 3/3 cells inside the content rect, >= 8 px m
 test "v0.10.1 BAKERY word completeness: six glyph ink bands, Y inside the content rect" {
     provide { std.sys.Host } {
         let alb = v10x_png("kit/sign_albedo.png")?
-        let r = kit_rect(KIT_SIGN_BAKERY)
+        let r = sign_cell_rect(0u64)
         let g = sign_cell_glyph_bounds(alb, r)
         assert g.pixels > 40000u64
         // the lettering spans the board: a clipped word loses its last glyph and
         // the ink run stops short of the content rect's right edge
         let gw = g.x1 - g.x0 + 1u64
         assert gw.to_f64() >= 0.72 * r.w.to_f64()
+        // v0.11.0 fits the old bakery art into the 1000x488 content box (glyph
+        // bounds 819 x 336 px; the v0.10.1 probe was 765 x 278 px)
+        assert g.y1 - g.y0 + 1u64 >= 300u64
         let c = sign_content_rect(r, SIGN_CELL_INK_MARGIN_PX)
         assert g.x0 >= c.x0 && g.x1 <= c.x1 && g.y0 >= c.y0 && g.y1 <= c.y1
         // six equal column bands over the ink run all carry glyph ink (B,A,K,E,R,Y)
@@ -138,7 +138,7 @@ test "v0.10.1 BAKERY word completeness: six glyph ink bands, Y inside the conten
 
 // ---------------------------------------------------------------- sha pins
 
-test "v0.10.1 sign atlas sha pins: 3 re-baked sign maps, 4 kit maps byte-identical to v0.10.0" {
+test "v0.10.1 sign atlas sha pins: 3 re-baked sign maps (15-word grid), 4 kit maps byte-identical to v0.10.0" {
     provide { std.sys.Host } {
         let man = v10x_text("kit/atlas_manifest.tsv")?
         assert man.lines().len() == 8u64
@@ -153,18 +153,18 @@ test "v0.10.1 sign atlas sha pins: 3 re-baked sign maps, 4 kit maps byte-identic
             assert img.w == v10x_u64(f[2]) && img.h == v10x_u64(f[3])
             i += 1u64
         }
-        // the four kit maps are byte-identical to v0.10.0
+        // the four kit maps are byte-identical to v0.10.0/v0.10.1
         assert kit_atlas_sha256(ATLAS_KIT_ALBEDO) == "27eeae758f518e1dc836ea70a32b7d8367f98eb732a14c0c32c1401fcd64694c"
         assert kit_atlas_sha256(ATLAS_KIT_NORMAL) == "3b1377de07c23c46bfe1ddcfbe90c5cc7d57118a5b3ea4b1454974ff5fbe239a"
         assert kit_atlas_sha256(ATLAS_KIT_ORM) == "831dbf3a6f6181d72e26775a0693ae465203bbf200bab9c37588d5658b035feb"
         assert kit_atlas_sha256(ATLAS_KIT_EMISSIVE) == "d69112264db6c2c1b6f6bc930b7d7cf38c27a4fead1b5000259265c5405c66ef"
-        // the three sign maps were re-baked with the keyed cell border
-        assert kit_atlas_sha256(ATLAS_SIGN_ALBEDO) == "da799768d8735e5c4cc27128861c8e01f4c623789ebab5c6d36769bd283283a1"
-        assert kit_atlas_sha256(ATLAS_SIGN_NORMAL) == "cf6f695f042454b70aa0c21c56bab950fe4dd0a734326e58614710fd145e9cb5"
-        assert kit_atlas_sha256(ATLAS_SIGN_EMISSIVE) == "0e7cac4fb14b5eb571dbaac1e0815c819284eb6707c8088c85a653877fc64a4d"
+        // the three sign maps are the v0.11.0 15-word 2048x4096 grid bake
+        assert kit_atlas_sha256(ATLAS_SIGN_ALBEDO) == "461d9096a3b5021053f7335a4ad615861bf73c7955050621138a12612afb4b5b"
+        assert kit_atlas_sha256(ATLAS_SIGN_NORMAL) == "e8c7a88edd771ab149c344c8f4252bd48498293d3656d7a3bff899cb49468892"
+        assert kit_atlas_sha256(ATLAS_SIGN_EMISSIVE) == "3e3b3542ee37ebe420e9895309afc1689c1620411bddc5b11046ffe51aa632e5"
         // cells.tsv carries the same sign rects the library returns
         let cells = v10x_text("kit/cells.tsv")?
-        assert cells.lines().len() == 10u64
+        assert cells.lines().len() == 22u64
         let ci = 0u64
         while ci < KIT_KIND_COUNT {
             let f = cells.lines()[1u64 + ci].split("\t")
@@ -185,17 +185,17 @@ test "v0.10.1 sign atlas sha pins: 3 re-baked sign maps, 4 kit maps byte-identic
 
 // ---------------------------------------------------------------- keyed border
 
-test "v0.10.1 sign cell keyed border: alpha 0 rim, edge-bled RGB, dark rim emissive" {
+test "v0.10.1 sign cell keyed border: alpha 0 rim, edge-bled RGB, dark rim emissive (15 cells)" {
     provide { std.sys.Host } {
         let alb = v10x_png("kit/sign_albedo.png")?
         let em = v10x_png("kit/sign_emissive.png")?
         let nrm = v10x_png("kit/sign_normal.png")?
-        assert em.w == 2048u64 && em.h == 1024u64
-        assert nrm.w == 1024u64 && nrm.h == 512u64
-        let signs: [u64; 3] = [KIT_SIGN_BAKERY, KIT_SIGN_COFFEE, KIT_SIGN_BOOKS]
+        assert alb.w == 2048u64 && alb.h == 4096u64
+        assert em.w == 1024u64 && em.h == 2048u64
+        assert nrm.w == 1024u64 && nrm.h == 2048u64
         let si = 0u64
-        while si < 3u64 {
-            let r = kit_rect(signs[si])
+        while si < SIGN_WORD_COUNT {
+            let r = sign_cell_rect(si)
             let p = 12u64
             // the rim is fully keyed: alpha 0 on every border texel
             let xx = 0u64
@@ -225,21 +225,36 @@ test "v0.10.1 sign cell keyed border: alpha 0 rim, edge-bled RGB, dark rim emiss
                 let side_art = ((r.y + p + k * (r.h - 2u64 * p) / 32u64) * alb.w + r.x + p) * 4u64
                 assert alb.rgba[side_at] == alb.rgba[side_art]
                 assert alb.rgba[side_at + 1u64] == alb.rgba[side_art + 1u64]
+                assert alb.rgba[side_at + 2u64] == alb.rgba[side_art + 2u64]
                 k += 1u64
             }
-            // the rim stays emissive-dark at night (no glowing border)
+            // the rim stays emissive-dark at night (half-res emissive cell: the
+            // outermost half-res row/column is 0)
+            let hx = r.x / 2u64
+            let hy = r.y / 2u64
+            let hw = r.w / 2u64
+            let hh = r.h / 2u64
+            let ex = 0u64
+            while ex < hw {
+                let e0 = (hy * em.w + hx + ex) * 4u64
+                let e1 = ((hy + hh - 1u64) * em.w + hx + ex) * 4u64
+                assert em.rgba[e0] == 0u8 && em.rgba[e0 + 1u64] == 0u8 && em.rgba[e0 + 2u64] == 0u8
+                assert em.rgba[e1] == 0u8 && em.rgba[e1 + 1u64] == 0u8 && em.rgba[e1 + 2u64] == 0u8
+                ex += 1u64
+            }
             let ey = 0u64
-            while ey < r.h {
-                let e0 = ((r.y + ey) * em.w + r.x) * 4u64
-                let e1 = ((r.y + ey) * em.w + r.x + r.w - 1u64) * 4u64
+            while ey < hh {
+                let e0 = ((hy + ey) * em.w + hx) * 4u64
+                let e1 = ((hy + ey) * em.w + hx + hw - 1u64) * 4u64
                 assert em.rgba[e0] == 0u8 && em.rgba[e0 + 1u64] == 0u8 && em.rgba[e0 + 2u64] == 0u8
                 assert em.rgba[e1] == 0u8 && em.rgba[e1 + 1u64] == 0u8 && em.rgba[e1 + 2u64] == 0u8
                 ey += 1u64
             }
+            // the half-res cell centre carries emission (not a blank cell)
+            let c_at = ((hy + hh / 2u64) * em.w + hx + hw / 2u64) * 4u64
+            assert em.rgba[c_at] > 0u8 || em.rgba[c_at + 1u64] > 0u8 || em.rgba[c_at + 2u64] > 0u8
             // half-res normal cell maps the same rect at half coordinates
-            let hx = r.x / 2u64
-            let hy = r.y / 2u64
-            assert r.w / 2u64 > 0u64 && hx + r.w / 2u64 <= nrm.w && hy + r.h / 2u64 <= nrm.h
+            assert hx + hw <= nrm.w && hy + hh <= nrm.h
             si += 1u64
         }
     }

@@ -153,9 +153,9 @@ test "v0.10.0 atlases: dims/sha/bytes pins, native aspect lock, signs in the sig
         assert KIT_NORMAL_W == 2048u64 && KIT_NORMAL_H == 2048u64
         assert KIT_ORM_W == 1024u64 && KIT_ORM_H == 1024u64
         assert KIT_EMISSIVE_W == 1024u64 && KIT_EMISSIVE_H == 1024u64
-        assert SIGN_ATLAS_W == 2048u64 && SIGN_ATLAS_H == 1024u64
-        assert SIGN_ATLAS_NORMAL_W == 1024u64 && SIGN_ATLAS_NORMAL_H == 512u64
-        assert KIT_SIGN_COUNT == 3u64 && ATLAS_SIGN_COUNT == 3u64 && ATLAS_COUNT == 7u64
+        assert SIGN_ATLAS_W == 2048u64 && SIGN_ATLAS_H == 4096u64
+        assert SIGN_ATLAS_NORMAL_W == 1024u64 && SIGN_ATLAS_NORMAL_H == 2048u64
+        assert KIT_SIGN_COUNT == 15u64 && ATLAS_SIGN_COUNT == 3u64 && ATLAS_COUNT == 7u64
         let man = v10_text("kit/atlas_manifest.tsv")?
         assert man.lines().len() == 8u64
         for i in 1..man.lines().len() {
@@ -182,7 +182,7 @@ test "v0.10.0 atlases: dims/sha/bytes pins, native aspect lock, signs in the sig
                 mut_sign_cells += 1u64
                 assert r.atlas == ATLAS_SIGN_ALBEDO
                 assert kit_rect_atlas(k) == ATLAS_SIGN_ALBEDO
-                assert (aw, ah) == (2048u64, 1024u64)
+                assert (aw, ah) == (2048u64, 4096u64)
             } else {
                 mut_kit_cells += 1u64
                 assert r.atlas == ATLAS_KIT_ALBEDO
@@ -190,7 +190,7 @@ test "v0.10.0 atlases: dims/sha/bytes pins, native aspect lock, signs in the sig
             }
             k += 1u64
         }
-        assert mut_kit_cells == 6u64 && mut_sign_cells == 3u64 && KIT_SIGN_COUNT == mut_sign_cells
+        assert mut_kit_cells == 6u64 && mut_sign_cells == 15u64 && KIT_SIGN_COUNT == mut_sign_cells
         // no sign cell lives in the kit atlas: the kit emissive map is blank
         let ke = v10_png("kit/kit_emissive.png")?
         let mut_on = 0u64
@@ -202,28 +202,29 @@ test "v0.10.0 atlases: dims/sha/bytes pins, native aspect lock, signs in the sig
         }
         assert mut_on == 0u64
         let se = v10_png("kit/sign_emissive.png")?
-        assert se.w == 2048u64 && se.h == 1024u64
+        assert se.w == 1024u64 && se.h == 2048u64
         // decode the sign albedo + normal to prove the dimensions
         let sa = v10_png("kit/sign_albedo.png")?
-        assert sa.w == 2048u64 && sa.h == 1024u64
+        assert sa.w == 2048u64 && sa.h == 4096u64
         let sn = v10_png("kit/sign_normal.png")?
-        assert sn.w == 1024u64 && sn.h == 512u64
-        // atlas memory contract
+        assert sn.w == 1024u64 && sn.h == 2048u64
+        // atlas memory contract (kit unchanged; sign atlas 15-word 2 x 8 grid)
         assert KIT_ATLAS_RAW_BYTES == 35651584u64 && KIT_ATLAS_DECODED_BYTES == 41943040u64
-        assert SIGN_ATLAS_RAW_BYTES == 16252928u64 && SIGN_ATLAS_DECODED_BYTES == 18874368u64
+        assert SIGN_ATLAS_RAW_BYTES == 46137344u64 && SIGN_ATLAS_DECODED_BYTES == 50331648u64
     }
 }
 
 // ---------------------------------------------------------------- test 3: sign emissive
 
-test "v0.10.0 sign emissive: board-face gradient, edge falloff, letters brighter, face p99 <= 215" {
+test "v0.10.0 sign emissive: board-face gradient, edge falloff, letters brighter, face p99 <= 215 (15 cells, half-res emissive)" {
     provide { std.sys.Host } {
         let em = v10_png("kit/sign_emissive.png")?
         let alb = v10_png("kit/sign_albedo.png")?
-        let signs: [u64; 3] = [KIT_SIGN_BAKERY, KIT_SIGN_COFFEE, KIT_SIGN_BOOKS]
+        assert em.w == 1024u64 && em.h == 2048u64
+        assert alb.w == 2048u64 && alb.h == 4096u64
         let si = 0u64
-        while si < 3u64 {
-            let r = kit_rect(signs[si])
+        while si < KIT_SIGN_COUNT {
+            let r = sign_cell_rect(si)
             let inset_px = (r.w.to_f64() * 0.07).to_u64()
             let inset_py = (r.h.to_f64() * 0.07).to_u64()
             let x0 = inset_px
@@ -274,8 +275,9 @@ test "v0.10.0 sign emissive: board-face gradient, edge falloff, letters brighter
                 let xx2 = 0u64
                 while xx2 < r.w {
                     let at = ((r.y + yy2) * 2048u64 + (r.x + xx2)) * 4u64
-                    let el = v10_luma(em.rgba[at], em.rgba[at + 1u64], em.rgba[at + 2u64]) * 255.0
-                    if em.rgba[at] > mut_em_max { mut_em_max = em.rgba[at] }
+                    let eat = (((r.y + yy2) / 2u64) * 1024u64 + ((r.x + xx2) / 2u64)) * 4u64
+                    let el = v10_luma(em.rgba[eat], em.rgba[eat + 1u64], em.rgba[eat + 2u64]) * 255.0
+                    if em.rgba[eat] > mut_em_max { mut_em_max = em.rgba[eat] }
                     let inside = xx2 >= x0 && xx2 < x1 && yy2 >= y0 && yy2 < y1
                     if inside {
                         let al = v10_luma(alb.rgba[at], alb.rgba[at + 1u64], alb.rgba[at + 2u64])
@@ -310,7 +312,10 @@ test "v0.10.0 sign emissive: board-face gradient, edge falloff, letters brighter
             let face_p99 = mut_pbin.to_f64()
             assert face_p99 <= 215.0
             assert let_mean > face_mean + 20.0
-            assert frame_mean >= 25.0 && frame_mean <= 130.0
+            // v0.11.0: the cell border/pad is emissive-dark and the 15-word grid
+            // has a larger keyed border share (frame mean 21-50 DN; the old
+            // 3-cell atlas measured ~63 DN)
+            assert frame_mean >= 15.0 && frame_mean <= 130.0
             assert frame_mean < face_mean
             assert mut_em_max <= 240u8
             si += 1u64

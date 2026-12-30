@@ -179,17 +179,17 @@ test "v0.9.0 kit atlas fixtures: 4 map dims/sha256, 9 cells JSON/TSV, emissive s
         assert info.normal_w == 2048u64 && info.normal_h == 2048u64
         assert info.orm_w == 1024u64 && info.orm_h == 1024u64
         assert info.emissive_w == 1024u64 && info.emissive_h == 1024u64
-        assert info.sign_albedo_w == 2048u64 && info.sign_albedo_h == 1024u64
-        assert info.sign_normal_w == 1024u64 && info.sign_normal_h == 512u64
-        assert info.sign_emissive_w == 2048u64 && info.sign_emissive_h == 1024u64
-        assert info.cells == 9u64 && info.roles == 5u64
+        assert info.sign_albedo_w == 2048u64 && info.sign_albedo_h == 4096u64
+        assert info.sign_normal_w == 1024u64 && info.sign_normal_h == 2048u64
+        assert info.sign_emissive_w == 1024u64 && info.sign_emissive_h == 2048u64
+        assert info.cells == 21u64 && info.roles == 5u64
         assert info.raw_bytes == 35651584u64 && KIT_ATLAS_RAW_BYTES == 35651584u64
         assert info.decoded_bytes == 41943040u64 && KIT_ATLAS_DECODED_BYTES == 41943040u64
-        assert info.sign_raw_bytes == 16252928u64 && SIGN_ATLAS_RAW_BYTES == 16252928u64
-        assert info.sign_decoded_bytes == 18874368u64 && SIGN_ATLAS_DECODED_BYTES == 18874368u64
-        assert info.total_raw_bytes == 51904512u64
-        assert info.total_decoded_bytes == 60817408u64
-        assert KIT_SIGN_COUNT == 3u64
+        assert info.sign_raw_bytes == 46137344u64 && SIGN_ATLAS_RAW_BYTES == 46137344u64
+        assert info.sign_decoded_bytes == 50331648u64 && SIGN_ATLAS_DECODED_BYTES == 50331648u64
+        assert info.total_raw_bytes == 81788928u64
+        assert info.total_decoded_bytes == 92274688u64
+        assert KIT_SIGN_COUNT == 15u64
         // atlas manifest: 7 PNG maps (4 kit + 3 sign)
         let man = v09_text("kit/atlas_manifest.tsv")?
         assert man.lines().len() == 8u64
@@ -220,12 +220,12 @@ test "v0.9.0 kit atlas fixtures: 4 map dims/sha256, 9 cells JSON/TSV, emissive s
             seen_png += 1u64
         }
         assert seen_png == 7u64
-        assert kit_atlas_dims(9u64) == (0u64, 0u64)
-        assert kit_atlas_file(9u64) == ""
-        assert kit_atlas_sha256(9u64) == ""
-        // cells.tsv matches kit_rect(kind) for all 9 cells (KIT/SIGN atlases)
+        assert kit_atlas_dims(99u64) == (0u64, 0u64)
+        assert kit_atlas_file(99u64) == ""
+        assert kit_atlas_sha256(99u64) == ""
+        // cells.tsv matches kit_rect(kind) for all 21 cells (KIT/SIGN atlases)
         let cells_txt = v09_text("kit/cells.tsv")?
-        assert cells_txt.lines().len() == 10u64
+        assert cells_txt.lines().len() == 22u64
         let mut_kind = 0u64
         while mut_kind < KIT_KIND_COUNT {
             let f = cells_txt.lines()[1u64 + mut_kind].split("\t")
@@ -311,31 +311,30 @@ test "v0.9.0 kit atlas fixtures: 4 map dims/sha256, 9 cells JSON/TSV, emissive s
             i += 1u64
         }
         assert mut_em_on == 0u64
-        // dedicated sign atlas: 2048x1024 albedo + emissive, 1024x512 normal
+        // dedicated sign atlas: 2048x4096 albedo, 1024x2048 half-res normal/emissive
         let sa = v09_png("kit/sign_albedo.png")?
-        assert sa.w == 2048u64 && sa.h == 1024u64
+        assert sa.w == 2048u64 && sa.h == 4096u64
         let se = v09_png("kit/sign_emissive.png")?
-        assert se.w == 2048u64 && se.h == 1024u64
+        assert se.w == 1024u64 && se.h == 2048u64
         let sn = v09_png("kit/sign_normal.png")?
-        assert sn.w == 1024u64 && sn.h == 512u64
-        // all non-zero sign-emissive pixels lie inside the three sign rects
+        assert sn.w == 1024u64 && sn.h == 2048u64
+        // all non-zero sign-emissive pixels lie inside the 15 sign rects
         let mut_son = 0u64
         let mut_sout = 0u64
         let mut_y = 0u64
-        while mut_y < 1024u64 {
+        while mut_y < 2048u64 {
             let mut_x = 0u64
-            while mut_x < 2048u64 {
-                let at = (mut_y * 2048u64 + mut_x) * 4u64
+            while mut_x < 1024u64 {
+                let at = (mut_y * 1024u64 + mut_x) * 4u64
                 if se.rgba[at] > 0u8 || se.rgba[at + 1u64] > 0u8 || se.rgba[at + 2u64] > 0u8 {
                     mut_son += 1u64
-                    let px = mut_x / 2u64
-                    let py = mut_y / 2u64
+                    let px = mut_x * 2u64 + 1u64
+                    let py = mut_y * 2u64 + 1u64
                     let mut_hit = 0u64
-                    let signs: [u64; 3] = [KIT_SIGN_BAKERY, KIT_SIGN_COFFEE, KIT_SIGN_BOOKS]
                     let sj = 0u64
-                    while sj < 3u64 {
-                        let sr2 = kit_rect(signs[sj])
-                        if px + 1u64 >= sr2.x && px <= sr2.x + sr2.w + 1u64 && py + 1u64 >= sr2.y && py <= sr2.y + sr2.h + 1u64 {
+                    while sj < KIT_SIGN_COUNT {
+                        let sr2 = sign_cell_rect(sj)
+                        if px >= sr2.x && px <= sr2.x + sr2.w && py >= sr2.y && py <= sr2.y + sr2.h {
                             mut_hit += 1u64
                         }
                         sj += 1u64
@@ -346,7 +345,7 @@ test "v0.9.0 kit atlas fixtures: 4 map dims/sha256, 9 cells JSON/TSV, emissive s
             }
             mut_y += 1u64
         }
-        assert mut_son > 5000u64
+        assert mut_son > 50000u64
         assert mut_sout == 0u64
         // ORM 1024² decodes
         let orm = v09_png("kit/kit_orm.png")?
@@ -375,7 +374,8 @@ test "v0.9.0 kit atlas fixtures: 4 map dims/sha256, 9 cells JSON/TSV, emissive s
 
 test "v0.9.0 kit rect table + element_for/element_kind_for style-seed rule and kit_rule_units" {
     assert ATLAS_KIT_ALBEDO == 0u64 && ATLAS_KIT_NORMAL == 1u64 && ATLAS_KIT_ORM == 2u64 && ATLAS_KIT_EMISSIVE == 3u64
-    assert ATLAS_KIT_COUNT == 4u64 && KIT_KIND_COUNT == 9u64 && KIT_ROLE_COUNT == 5u64
+    assert ATLAS_KIT_COUNT == 4u64 && KIT_KIND_COUNT == 21u64 && KIT_ROLE_COUNT == 5u64
+    assert KIT_SIGN_COUNT == 15u64 && SIGN_WORD_COUNT == 15u64
     assert KIT_DOOR_PANEL6 == 0u64 && KIT_DOOR_GLAZED == 1u64 && KIT_DOOR_DOUBLE == 2u64
     assert KIT_SIGN_BAKERY == 3u64 && KIT_SIGN_COFFEE == 4u64 && KIT_SIGN_BOOKS == 5u64
     assert KIT_CORNICE_ORNAMENT == 6u64 && KIT_SHUTTER_LEAF == 7u64 && KIT_AWNING_FABRIC == 8u64

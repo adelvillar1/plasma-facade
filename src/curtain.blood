@@ -1,0 +1,429 @@
+/// Curtain-wall pane fill for `STYLE_GLASS` buildings (v0.11.0, Wave 16 —
+/// Decision 18 / AC18 0G3 blocker).
+///
+/// An open-bay glass tower has no pane geometry between its mullions and
+/// slabs (a shader cannot shade glass where no surface exists). `curtain_wall_fill`
+/// emits that surface fill aligned to the facade `wall_fit` bay grid / floor
+/// bands:
+/// - **glass** (`CURTAIN_MAT_GLASS`): one quad per upper floor per facade
+///   face spanning the full bay width and the glass band above the spandrel
+///   (a few large quads per face, not per-pane geometry), inset
+///   `glass_inset` m behind the wall plane;
+/// - **spandrel** (`CURTAIN_MAT_SPANDREL`): one opaque quad per upper floor
+///   per face (`spandrel_h` m at the floor line, at the wall plane);
+/// - **mullions** (`CURTAIN_MAT_MULLION`): thin strips reading the continuous
+///   mullion grid (one vertical strip per bay boundary incl. both edges,
+///   `mullion_m` wide, proud of the wall plane) and transom lines (one strip
+///   at each spandrel top edge, 4 mm behind the vertical mullion plane so the
+///   two never z-fight);
+/// - **UVs are wall-space metres** `(u, v) = (s_m, y_m)` (s from the face's
+///   left edge, y above the face base) so a shader can derive per-pane
+///   coordinates with `curtain_pane_local` / `curtain_pane_coords` and compute
+///   per-pane Fresnel / tint / reflections;
+/// - **material split**: the three `MeshBuf`s are the material indices;
+///   `curtain_material_is_spandrel(mat)` names the opaque split, and
+///   `pane_var` carries the deterministic per-pane tint variation
+///   (`color_var` amplitude, `curtain_pane_variation`).
+///
+/// Glass + spandrel tile every bay x upper-floor cell exactly (100 % of the
+/// upper facade area; `glass_fraction + spandrel_share == 1`); the mullion
+/// strips overlay the boundary lines. The storefront band `[0, storefront_h]`
+/// is not part of the fill (the facade front strip owns it, as in
+/// `add_building`). Everything is pure and deterministic.
+namespace facade
+
+// ---------------------------------------------------------------- constants
+
+/// Material index split of a `FacadeFill` (one `MeshBuf` per material).
+pub const CURTAIN_MAT_GLASS: u64 = 0
+pub const CURTAIN_MAT_SPANDREL: u64 = 1
+pub const CURTAIN_MAT_MULLION: u64 = 2
+pub const CURTAIN_MAT_COUNT: u64 = 3
+
+/// Default option values (`curtain_wall_opts`).
+pub const CURTAIN_SPANDREL_H_M: f32 = 0.9f32
+pub const CURTAIN_MULLION_M: f32 = 0.10f32
+pub const CURTAIN_GLASS_INSET_M: f32 = 0.06f32
+/// Vertical mullion strips stand this far proud of the wall plane (metres).
+pub const CURTAIN_MULLION_PROUD_M: f64 = 0.020
+/// Transom strips stand this far proud of the wall plane — 4 mm behind the
+/// vertical mullion plane so crossing strips never z-fight.
+pub const CURTAIN_TRANSOM_PROUD_M: f64 = 0.016
+/// Minimum glass band share of an upper floor (spandrel_h clamps to 0.85 of
+/// the resolved floor height).
+pub const CURTAIN_MAX_SPANDREL_FRAC: f64 = 0.85
+
+// ---------------------------------------------------------------- options
+
+/// Curtain-wall fill options. `floor_h <= 0` aligns the fill to the facade
+/// floor bands (`wall_fit_style_variant(STYLE_GLASS, variant)`); a positive
+/// value re-splits the upper facade into `round(upper_h / floor_h)` floors.
+/// `spandrel_h` (opaque band at each floor base), `mullion_m` (strip width),
+/// `glass_inset` (glass plane behind the wall plane) are clamped to valid
+/// ranges; `color_var` (0..1) is the per-pane tint variation amplitude.
+@derive(Copy, Eq)
+pub struct CurtainWallOpts {
+    pub floor_h: f32
+    pub spandrel_h: f32
+    pub mullion_m: f32
+    pub glass_inset: f32
+    pub color_var: f32
+}
+
+/// Default curtain-wall options: align to the facade floor bands (floor_h 0),
+/// 0.90 m spandrel band, 0.10 m mullion / transom strips, 0.06 m glass inset,
+/// no per-pane tint variation (color_var 0).
+pub fn curtain_wall_opts() -> CurtainWallOpts {
+    CurtainWallOpts {
+        floor_h: 0.0f32,
+        spandrel_h: CURTAIN_SPANDREL_H_M,
+        mullion_m: CURTAIN_MULLION_M,
+        glass_inset: CURTAIN_GLASS_INSET_M,
+        color_var: 0.0f32,
+    }
+}
+
+// ---------------------------------------------------------------- fill result
+
+/// Curtain-wall fill geometry + statistics returned by `curtain_wall_fill` /
+/// `curtain_wall_fill_face`.
+///
+/// Material indices: `glass` = `CURTAIN_MAT_GLASS`, `spandrel` =
+/// `CURTAIN_MAT_SPANDREL`, `mullions` = `CURTAIN_MAT_MULLION`. UVs are
+/// wall-space metres `(s_m, y_m)` per face. `pane_var` holds one byte per
+/// pane in face-major, floor-major, bay-major order (128 = neutral; see
+/// `curtain_pane_variation`). `face_bays` / `face_bay_w` / `face_len` hold
+/// per-face grid values (1 entry for a face fill, 4 for a box building:
+/// front, back, +X, -X).
+pub struct FacadeFill {
+    pub glass: MeshBuf
+    pub spandrel: MeshBuf
+    pub mullions: MeshBuf
+    pub pane_var: Vec<u8>
+    pub face_bays: Vec<u64>
+    pub face_bay_w: Vec<f32>
+    pub face_len: Vec<f32>
+    pub faces: u64
+    /// Total bay columns across all faces (sum of `face_bays`).
+    pub bays: u64
+    /// Upper-floor rows per face.
+    pub floors: u64
+    /// Logical panes emitted: `bays * floors` (per bay x floor cell).
+    pub panes: u64
+    pub glass_quads: u64
+    pub spandrel_quads: u64
+    pub mullion_quads: u64
+    pub glass_area_m2: f64
+    pub spandrel_area_m2: f64
+    pub mullion_area_m2: f64
+    pub wall_area_m2: f64
+    pub glass_fraction: f64
+    pub spandrel_share: f64
+    pub mullion_share: f64
+    pub storefront_h: f32
+    pub upper_h: f32
+    pub floor_h: f32
+    pub spandrel_h: f32
+    pub mullion_m: f32
+    pub glass_inset: f32
+    pub color_var: f32
+    pub tris: u64
+}
+
+/// Material index names: `glass`, `spandrel`, `mullion`; unknown clamps to
+/// `glass`.
+pub fn curtain_material_name(mat: u64) -> str {
+    if mat == CURTAIN_MAT_SPANDREL { "spandrel" }
+    else if mat == CURTAIN_MAT_MULLION { "mullion" }
+    else { "glass" }
+}
+
+/// True for the opaque spandrel material split (`CURTAIN_MAT_SPANDREL`);
+/// false for glass and mullion (the `is_spandrel` predicate of the material
+/// index split).
+pub fn curtain_material_is_spandrel(mat: u64) -> bool {
+    mat == CURTAIN_MAT_SPANDREL
+}
+
+priv fn curtain_fill_new(opts: CurtainWallOpts) -> FacadeFill {
+    let cv = clamp(opts.color_var.to_f64(), 0.0, 1.0)
+    FacadeFill {
+        glass: mesh_new()
+        spandrel: mesh_new()
+        mullions: mesh_new()
+        pane_var: Vec.with_capacity<u8>(0u64)
+        face_bays: Vec.with_capacity<u64>(4u64)
+        face_bay_w: Vec.with_capacity<f32>(4u64)
+        face_len: Vec.with_capacity<f32>(4u64)
+        faces: 0u64
+        bays: 0u64
+        floors: 0u64
+        panes: 0u64
+        glass_quads: 0u64
+        spandrel_quads: 0u64
+        mullion_quads: 0u64
+        glass_area_m2: 0.0
+        spandrel_area_m2: 0.0
+        mullion_area_m2: 0.0
+        wall_area_m2: 0.0
+        glass_fraction: 0.0
+        spandrel_share: 0.0
+        mullion_share: 0.0
+        storefront_h: 0.0f32
+        upper_h: 0.0f32
+        floor_h: 0.0f32
+        spandrel_h: 0.0f32
+        mullion_m: 0.0f32
+        glass_inset: cv.to_f32()
+        color_var: cv.to_f32()
+        tris: 0u64
+    }
+}
+
+// ---------------------------------------------------------------- pane helpers
+
+/// Local per-pane coordinates in metres of a wall-space UV `(u_m, v_m)`
+/// (upper-band metres; subtract the storefront height from `v_m` first):
+/// `(u_m mod bay_w, v_m mod floor_h)` in `[0, bay_w) x [0, floor_h)`.
+pub fn curtain_pane_local(u_m: f32, v_m: f32, bay_w: f32, floor_h: f32) -> (f32, f32) {
+    let bw = if bay_w > 0.01f32 { bay_w } else { 0.01f32 }
+    let fh = if floor_h > 0.01f32 { floor_h } else { 0.01f32 }
+    let fu = u_m / bw
+    let fv = v_m / fh
+    let u = (fu - std.f32.floor(fu)) * bw
+    let v = (fv - std.f32.floor(fv)) * fh
+    (u, v)
+}
+
+/// Pane cell indices `(bay, floor)` of a wall-space UV `(u_m, v_m)` on the
+/// upper facade (metres; subtract `storefront_h` from `v_m` first).
+pub fn curtain_pane_coords(u_m: f32, v_m: f32, bay_w: f32, floor_h: f32) -> (u64, u64) {
+    let bw = if bay_w > 1.0e-4f32 { bay_w } else { 1.0f32 }
+    let fh = if floor_h > 1.0e-4f32 { floor_h } else { 1.0f32 }
+    let u = u_m / bw
+    let v = v_m / fh
+    let bu = if u < 0.0f32 { 0u64 } else { std.f32.floor(u).to_u64() }
+    let fv = if v < 0.0f32 { 0u64 } else { std.f32.floor(v).to_u64() }
+    (bu, fv)
+}
+
+/// Per-pane tint variation of `(face, bay, floor)` in `[-color_var, +color_var]`
+/// (tint multiplier = `1 + variation`; 0 when `color_var == 0` or indices are
+/// out of range). Face-major, floor-major, bay-major indexing of `pane_var`.
+pub fn curtain_pane_variation(fill: FacadeFill, face: u64, bay: u64, floor: u64) -> f32 {
+    if face >= fill.faces || floor >= fill.floors || bay >= fill.face_bays[face] { return 0.0f32 }
+    let cell_base = face_bays_prefix(fill, face)
+    let idx = cell_base * fill.floors + floor * fill.face_bays[face] + bay
+    if idx >= fill.pane_var.len() { return 0.0f32 }
+    let b = fill.pane_var[idx].to_f64()
+    ((b / 127.5 - 1.0) * fill.color_var.to_f64()).to_f32()
+}
+
+priv fn face_bays_prefix(fill: FacadeFill, face: u64) -> u64 {
+    let acc = 0u64
+    let i = 0u64
+    while i < face && i < fill.face_bays.len() {
+        acc += fill.face_bays[i]
+        i += 1u64
+    }
+    acc
+}
+
+priv fn curtain_pane_var_byte(face: u64, bay: u64, floor: u64, color_var: f64) -> u8 {
+    if color_var <= 0.0 { return 128u8 }
+    let h = hash_unit(face * 7919u64 + 17u64, bay, floor)
+    let v = 0.5 + 0.5 * clamp(color_var, 0.0, 1.0) * (h * 2.0 - 1.0)
+    byte_from_unit(clamp01(v))
+}
+
+// ---------------------------------------------------------------- face builder
+
+priv fn curtain_add_face(
+    mut f: FacadeFill, face_idx: u64, xf: Xf,
+    ax: f64, az: f64, tx: f64, tz: f64, nx: f64, nz: f64,
+    len: f64, height: f64, variant: u64, opts: CurtainWallOpts
+) -> () {
+    let sp = style_spec_variant(STYLE_GLASS, variant)
+    let wl = fmax(len, 0.5)
+    let hh = fmax(height, 2.0)
+    let fit = wall_fit(wl, hh, sp)
+    let bays = fit.bays
+    let bay_w = wl / bays.to_f64()
+    let storefront_h = fit.storefront_h
+    let upper_h = fit.upper_h
+    let fh_req = opts.floor_h.to_f64()
+    let floors = if fh_req > 0.1 {
+        let n = std.f64.round(upper_h / fh_req).to_i64()
+        if n < 1i64 { 1u64 } else { n.to_u64() }
+    } else {
+        fit.upper_floors
+    }
+    let floor_h = upper_h / floors.to_f64()
+    let spandrel_h = clamp(opts.spandrel_h.to_f64(), 0.0, floor_h * CURTAIN_MAX_SPANDREL_FRAC)
+    let mullion_m = clamp(opts.mullion_m.to_f64(), 0.0, bay_w * 0.5)
+    let glass_inset = fmax(opts.glass_inset.to_f64(), 0.0)
+    let color_var = clamp(opts.color_var.to_f64(), 0.0, 1.0)
+    let n_world = xf.dir(nx, 0.0, nz)
+
+    if f.faces == 0u64 {
+        f.storefront_h = storefront_h.to_f32()
+        f.upper_h = upper_h.to_f32()
+        f.floor_h = floor_h.to_f32()
+        f.spandrel_h = spandrel_h.to_f32()
+        f.mullion_m = mullion_m.to_f32()
+        f.glass_inset = glass_inset.to_f32()
+        f.floors = floors
+        f.color_var = color_var.to_f32()
+    }
+    f.face_bays.push(bays)
+    f.face_bay_w.push(bay_w.to_f32())
+    f.face_len.push(wl.to_f32())
+    f.faces += 1u64
+    f.bays += bays
+
+    // per-pane tint variation grid for this face (floor-major, bay-major)
+    let cf = 0u64
+    while cf < floors {
+        let cb = 0u64
+        while cb < bays {
+            f.pane_var.push(curtain_pane_var_byte(face_idx, cb, cf, color_var))
+            cb += 1u64
+        }
+        cf += 1u64
+    }
+
+    let gquad_off = -glass_inset
+    let mut_fl = 0u64
+    while mut_fl < floors {
+        let base = storefront_h + mut_fl.to_f64() * floor_h
+        let sp_top = base + spandrel_h
+        let fl_top = base + floor_h
+        // spandrel band at the wall plane (z = 0)
+        if spandrel_h > 1.0e-6 {
+            let p0 = xf.pt(ax + nx * 0.0, base, az + nz * 0.0)
+            let p1 = xf.pt(ax + tx * wl, base, az + tz * wl)
+            let p2 = xf.pt(ax + tx * wl, sp_top, az + tz * wl)
+            let p3 = xf.pt(ax, sp_top, az)
+            f.spandrel.quad(
+                p0, p1, p2, p3, n_world,
+                [0.0f32, base.to_f32()], [wl.to_f32(), base.to_f32()],
+                [wl.to_f32(), sp_top.to_f32()], [0.0f32, sp_top.to_f32()]
+            )
+            f.spandrel_quads += 1u64
+            f.spandrel_area_m2 += wl * spandrel_h
+        }
+        // glass band inset behind the wall plane (z = -glass_inset)
+        if fl_top - sp_top > 1.0e-6 {
+            let p0 = xf.pt(nx * gquad_off, sp_top, nz * gquad_off)
+            let p1 = xf.pt(tx * wl + nx * gquad_off, sp_top, tz * wl + nz * gquad_off)
+            let p2 = xf.pt(tx * wl + nx * gquad_off, fl_top, tz * wl + nz * gquad_off)
+            let p3 = xf.pt(nx * gquad_off, fl_top, nz * gquad_off)
+            f.glass.quad(
+                p0, p1, p2, p3, n_world,
+                [0.0f32, sp_top.to_f32()], [wl.to_f32(), sp_top.to_f32()],
+                [wl.to_f32(), fl_top.to_f32()], [0.0f32, fl_top.to_f32()]
+            )
+            f.glass_quads += 1u64
+            f.glass_area_m2 += wl * (fl_top - sp_top)
+        }
+        // transom line at the spandrel top edge (proud, 4 mm behind mullions)
+        if mullion_m > 1.0e-6 {
+            let t1 = fmin(sp_top + mullion_m, fl_top)
+            if t1 - sp_top > 1.0e-6 {
+                let tz_off = CURTAIN_TRANSOM_PROUD_M
+                let p0 = xf.pt(nx * tz_off, sp_top, nz * tz_off)
+                let p1 = xf.pt(tx * wl + nx * tz_off, sp_top, tz * wl + nz * tz_off)
+                let p2 = xf.pt(tx * wl + nx * tz_off, t1, tz * wl + nz * tz_off)
+                let p3 = xf.pt(nx * tz_off, t1, nz * tz_off)
+                f.mullions.quad(
+                    p0, p1, p2, p3, n_world,
+                    [0.0f32, sp_top.to_f32()], [wl.to_f32(), sp_top.to_f32()],
+                    [wl.to_f32(), t1.to_f32()], [0.0f32, t1.to_f32()]
+                )
+                f.mullion_quads += 1u64
+                f.mullion_area_m2 += wl * (t1 - sp_top)
+            }
+        }
+        mut_fl += 1u64
+    }
+
+    // vertical mullion strips at every bay boundary (incl. both face edges)
+    if mullion_m > 1.0e-6 {
+        let half = mullion_m * 0.5
+        let mz = CURTAIN_MULLION_PROUD_M
+        let k = 0u64
+        while k <= bays {
+            let xc = k.to_f64() * bay_w
+            let x0 = if k == 0u64 { 0.0 } else if k == bays { wl - half } else { xc - half }
+            let x1 = if k == 0u64 { fmin(half, wl) } else if k == bays { wl } else { xc + half }
+            if x1 - x0 > 1.0e-9 {
+                let p0 = xf.pt(tx * x0 + nx * mz, storefront_h, tz * x0 + nz * mz)
+                let p1 = xf.pt(tx * x1 + nx * mz, storefront_h, tz * x1 + nz * mz)
+                let p2 = xf.pt(tx * x1 + nx * mz, height, tz * x1 + nz * mz)
+                let p3 = xf.pt(tx * x0 + nx * mz, height, tz * x0 + nz * mz)
+                f.mullions.quad(
+                    p0, p1, p2, p3, n_world,
+                    [x0.to_f32(), storefront_h.to_f32()], [x1.to_f32(), storefront_h.to_f32()],
+                    [x1.to_f32(), height.to_f32()], [x0.to_f32(), height.to_f32()]
+                )
+                f.mullion_quads += 1u64
+                f.mullion_area_m2 += (x1 - x0) * upper_h
+            }
+            k += 1u64
+        }
+    }
+    f.wall_area_m2 += wl * upper_h
+}
+
+priv fn curtain_fill_finish(mut f: FacadeFill) -> () {
+    f.panes = f.bays * f.floors
+    if f.wall_area_m2 > 0.0 {
+        f.glass_fraction = f.glass_area_m2 / f.wall_area_m2
+        f.spandrel_share = f.spandrel_area_m2 / f.wall_area_m2
+        f.mullion_share = f.mullion_area_m2 / f.wall_area_m2
+    }
+    f.tris = mesh_tris(f.glass) + mesh_tris(f.spandrel) + mesh_tris(f.mullions)
+}
+
+// ---------------------------------------------------------------- public fillers
+
+/// Curtain-wall fill for one facade face in local space: the face runs from
+/// `x = 0` to `x = len` (metres), `y = 0` at the ground, outward normal `+Z`,
+/// wall plane at `z = 0`; glass sits at `z = -glass_inset`, mullions proud at
+/// `z = +0.020` / transoms at `+0.016`. Uses the `STYLE_GLASS` bay grid and
+/// floor bands of `wall_fit_style_variant(len, height, STYLE_GLASS, variant)`
+/// (or `opts.floor_h` when > 0). Covers the upper facade `[storefront_h,
+/// height]`; 1 face.
+pub fn curtain_wall_fill_face(len: f64, height: f64, variant: u64, opts: CurtainWallOpts) -> FacadeFill {
+    let f = curtain_fill_new(opts)
+    let xf = xf_new(0.0, 0.0, 0.0, 0.0, 1.0)
+    curtain_add_face(mut f, 0u64, xf, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, len, height, variant, opts)
+    curtain_fill_finish(mut f)
+    f
+}
+
+/// Curtain-wall fill for a box building (`BuildingSpec`): the four wall faces
+/// (`w` front/back, `d` sides) of a `STYLE_GLASS` building in the same frame as
+/// `add_building` (front `+Z`, back `-Z`, `+X`, `-X`, yaw about Y). Returns an
+/// empty fill (0 faces, 0 tris) for any other style. Each face is built like
+/// `curtain_wall_fill_face` with its own `wall_fit` bays; `face_bays` order is
+/// front, back, `+X`, `-X`.
+pub fn curtain_wall_fill(spec: BuildingSpec, opts: CurtainWallOpts) -> FacadeFill {
+    let f = curtain_fill_new(opts)
+    if spec.style % STYLE_COUNT != STYLE_GLASS { return f }
+    let xf = xf_new(spec.x, 0.0, spec.z, spec.yaw, 1.0)
+    let hw = fmax(spec.w, 1.0) * 0.5
+    let hd = fmax(spec.d, 1.0) * 0.5
+    let h = fmax(spec.h, 2.0)
+    let v = spec.variant
+    // face 0: front +Z
+    curtain_add_face(mut f, 0u64, xf, -hw, hd, 1.0, 0.0, 0.0, 1.0, spec.w, h, v, opts)
+    // face 1: back -Z
+    curtain_add_face(mut f, 1u64, xf, hw, -hd, -1.0, 0.0, 0.0, -1.0, spec.w, h, v, opts)
+    // face 2: +X
+    curtain_add_face(mut f, 2u64, xf, hw, hd, 0.0, -1.0, 1.0, 0.0, spec.d, h, v, opts)
+    // face 3: -X
+    curtain_add_face(mut f, 3u64, xf, -hw, -hd, 0.0, 1.0, -1.0, 0.0, spec.d, h, v, opts)
+    curtain_fill_finish(mut f)
+    f
+}

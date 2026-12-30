@@ -10,18 +10,25 @@
 /// - `ATLAS_KIT_ORM` 1024² RGB linear (half-res placement, same UV rect);
 /// - `ATLAS_KIT_EMISSIVE` 1024² RGB sRGB (blank).
 ///
-/// The sign atlas holds the three fascia boards at native resolution:
-/// - `ATLAS_SIGN_ALBEDO` 2048x1024 RGBA sRGB;
-/// - `ATLAS_SIGN_EMISSIVE` 2048x1024 RGB sRGB (board-face gradient with edge
-///   falloff, letters brighter than the face, frame mid);
-/// - `ATLAS_SIGN_NORMAL` 1024x512 RGB linear (half-res, same UV rect).
+/// The sign atlas holds the 15 fascia boards (v0.11.0: 12 OSM cross-site
+/// words + the 3 baked fallbacks) in a fixed 2 x 8 grid of 1024x512 cells
+/// (aspect 2.0; slot 15 unused):
+/// - `ATLAS_SIGN_ALBEDO` 2048x4096 RGBA sRGB (32 MiB base);
+/// - `ATLAS_SIGN_EMISSIVE` 1024x2048 RGB sRGB half-res (board-face gradient
+///   with edge falloff, letters brighter than the face, frame mid; 6 MiB raw);
+/// - `ATLAS_SIGN_NORMAL` 1024x2048 RGB linear half-res (6 MiB raw).
 ///
 /// Cell crops are the native isolated (chroma-keyed, rectified,
-/// detail-transferred) element images; the six kit cells are packed at a
-/// uniform 0.91 fit scale (the largest scale that fits 2048², no upscale and
-/// no regeneration), the three sign cells at 1.0. Every cell keeps its content
-/// w/h (`aspect` = w/h), ORM/emissive/normal copies sit at exactly half
-/// coordinates, so one normalised UV rect addresses every map of an atlas.
+/// detail-transferred) element images for the three baked fallbacks; the
+/// twelve OSM words are drawn by `sign_word_board` (the library's own pixel
+/// font) at 1000x488 and padded to the 1024x512 cell. Every cell carries a
+/// 12 px keyed border (>= `SIGN_CELL_INK_MARGIN_PX` 8 px ink margin) and its
+/// content is fitted to the 1000x488 content box. The six kit cells are
+/// packed at a uniform 0.91 fit scale (the largest scale that fits 2048², no
+/// upscale and no regeneration). Every cell keeps its content w/h (`aspect` =
+/// w/h); ORM/emissive/normal (and sign normal/emissive) copies sit at exactly
+/// half coordinates, so one normalised UV rect addresses every map of an
+/// atlas.
 ///
 /// The atlas PNGs, `cells.tsv`, `atlas_manifest.tsv`, `kit_atlas.json` and
 /// `SOURCES.md` live in `tests/fixtures/kit/`; the nine raw 0Q generations +
@@ -53,11 +60,22 @@ pub const KIT_ORM_H: u64 = 1024
 pub const KIT_EMISSIVE_W: u64 = 1024
 pub const KIT_EMISSIVE_H: u64 = 1024
 
-/// Dedicated sign atlas dimensions (v0.10.0).
+/// Dedicated sign atlas dimensions (v0.11.0: 2048x4096 albedo, 2 cols x 8
+/// rows of 1024x512 cells, 15 cells used of 16; half-res 1024x2048 normal and
+/// emissive).
 pub const SIGN_ATLAS_W: u64 = 2048
-pub const SIGN_ATLAS_H: u64 = 1024
+pub const SIGN_ATLAS_H: u64 = 4096
 pub const SIGN_ATLAS_NORMAL_W: u64 = 1024
-pub const SIGN_ATLAS_NORMAL_H: u64 = 512
+pub const SIGN_ATLAS_NORMAL_H: u64 = 2048
+pub const SIGN_ATLAS_EMISSIVE_W: u64 = 1024
+pub const SIGN_ATLAS_EMISSIVE_H: u64 = 2048
+/// Explicit v0.11.0 names for the 2 x 8 grid atlas (aliases of the dims above).
+pub const SIGN_ATLAS_V11_W: u64 = 2048
+pub const SIGN_ATLAS_V11_H: u64 = 4096
+pub const SIGN_ATLAS_COLS: u64 = 2
+pub const SIGN_ATLAS_ROWS: u64 = 8
+pub const SIGN_ATLAS_CELL_W: u64 = 1024
+pub const SIGN_ATLAS_CELL_H: u64 = 512
 
 /// Raw authored byte count of the four kit atlas maps (albedo RGBA + normal
 /// RGB + ORM RGB + emissive RGB = 35,651,584 B).
@@ -71,19 +89,22 @@ pub const KIT_ATLAS_DECODED_BYTES: u64 = (KIT_ALBEDO_W * KIT_ALBEDO_H * 4u64)
     + (KIT_NORMAL_W * KIT_NORMAL_H * 4u64)
     + (KIT_ORM_W * KIT_ORM_H * 4u64)
     + (KIT_EMISSIVE_W * KIT_EMISSIVE_H * 4u64)
-/// Raw authored bytes of the three sign atlas maps (albedo RGBA + normal RGB
-/// + emissive RGB = 16,252,928 B).
+/// Raw authored bytes of the three sign atlas maps (albedo RGBA 2048x4096 =
+/// 32 MiB + half-res normal RGB 6 MiB + half-res emissive RGB 6 MiB =
+/// 46,137,344 B; v0.10.1 was 16,252,928 B).
 pub const SIGN_ATLAS_RAW_BYTES: u64 = (SIGN_ATLAS_W * SIGN_ATLAS_H * 4u64)
     + (SIGN_ATLAS_NORMAL_W * SIGN_ATLAS_NORMAL_H * 3u64)
-    + (SIGN_ATLAS_W * SIGN_ATLAS_H * 3u64)
-/// Decoded RGBA8 upload bytes of the three sign maps (8 + 2 + 8 MiB =
-/// 18,874,368 B; mips x4/3 -> 24.0 MiB).
+    + (SIGN_ATLAS_EMISSIVE_W * SIGN_ATLAS_EMISSIVE_H * 3u64)
+/// Decoded RGBA8 upload bytes of the three sign maps (32 + 8 + 8 MiB =
+/// 50,331,648 B; mips x4/3 -> 64.0 MiB; v0.10.1 was 18,874,368 B).
 pub const SIGN_ATLAS_DECODED_BYTES: u64 = (SIGN_ATLAS_W * SIGN_ATLAS_H * 4u64)
     + (SIGN_ATLAS_NORMAL_W * SIGN_ATLAS_NORMAL_H * 4u64)
-    + (SIGN_ATLAS_W * SIGN_ATLAS_H * 4u64)
+    + (SIGN_ATLAS_EMISSIVE_W * SIGN_ATLAS_EMISSIVE_H * 4u64)
 
-/// Number of sign cells (all three live in the dedicated sign atlas).
-pub const KIT_SIGN_COUNT: u64 = 3
+/// Number of sign cells (v0.11.0: 15 words in the dedicated sign atlas:
+/// cells 0..2 = baked BAKERY / COFFEE / BOOKS, cells 3..14 = the cross-site
+/// OSM word set; cell 15 / slot 15 unused).
+pub const KIT_SIGN_COUNT: u64 = 15
 
 // ---------------------------------------------------------------- cell kinds
 
@@ -96,7 +117,20 @@ pub const KIT_SIGN_BOOKS: u64 = 5
 pub const KIT_CORNICE_ORNAMENT: u64 = 6
 pub const KIT_SHUTTER_LEAF: u64 = 7
 pub const KIT_AWNING_FABRIC: u64 = 8
-pub const KIT_KIND_COUNT: u64 = 9
+/// v0.11.0 sign word cells (kinds 9..20 parallel to atlas cells 3..14).
+pub const KIT_SIGN_BRIDGEHOUSE: u64 = 9
+pub const KIT_SIGN_BANK: u64 = 10
+pub const KIT_SIGN_MONROE: u64 = 11
+pub const KIT_SIGN_LASALLE: u64 = 12
+pub const KIT_SIGN_WACKER: u64 = 13
+pub const KIT_SIGN_COLLEGE: u64 = 14
+pub const KIT_SIGN_GOLDEN: u64 = 15
+pub const KIT_SIGN_WELLS: u64 = 16
+pub const KIT_SIGN_UNIVERSITY: u64 = 17
+pub const KIT_SIGN_MILLENNIUM: u64 = 18
+pub const KIT_SIGN_EXCHANGE: u64 = 19
+pub const KIT_SIGN_FRANKLIN: u64 = 20
+pub const KIT_KIND_COUNT: u64 = 21
 
 // ---------------------------------------------------------------- roles
 
@@ -173,8 +207,8 @@ pub fn kit_atlas_info() -> KitAtlasInfo {
         sign_albedo_h: SIGN_ATLAS_H
         sign_normal_w: SIGN_ATLAS_NORMAL_W
         sign_normal_h: SIGN_ATLAS_NORMAL_H
-        sign_emissive_w: SIGN_ATLAS_W
-        sign_emissive_h: SIGN_ATLAS_H
+        sign_emissive_w: SIGN_ATLAS_EMISSIVE_W
+        sign_emissive_h: SIGN_ATLAS_EMISSIVE_H
         sign_raw_bytes: SIGN_ATLAS_RAW_BYTES
         sign_decoded_bytes: SIGN_ATLAS_DECODED_BYTES
         total_raw_bytes: KIT_ATLAS_RAW_BYTES + SIGN_ATLAS_RAW_BYTES
@@ -190,7 +224,7 @@ pub fn kit_atlas_dims(source: u64) -> (u64, u64) {
     else if source == ATLAS_KIT_EMISSIVE { (KIT_EMISSIVE_W, KIT_EMISSIVE_H) }
     else if source == ATLAS_SIGN_ALBEDO { (SIGN_ATLAS_W, SIGN_ATLAS_H) }
     else if source == ATLAS_SIGN_NORMAL { (SIGN_ATLAS_NORMAL_W, SIGN_ATLAS_NORMAL_H) }
-    else if source == ATLAS_SIGN_EMISSIVE { (SIGN_ATLAS_W, SIGN_ATLAS_H) }
+    else if source == ATLAS_SIGN_EMISSIVE { (SIGN_ATLAS_EMISSIVE_W, SIGN_ATLAS_EMISSIVE_H) }
     else { (0u64, 0u64) }
 }
 
@@ -206,31 +240,59 @@ pub fn kit_atlas_file(source: u64) -> str {
     else { "" }
 }
 
-/// SHA-256 of the committed atlas PNG bytes (pins the v0.10.1 bake; the four
-/// kit maps are byte-identical to v0.10.0, the three sign maps carry the
-/// 12 px keyed cell border, KI-64).
+/// SHA-256 of the committed atlas PNG bytes (pins the v0.11.0 bake; the four
+/// kit maps are byte-identical to v0.10.0/v0.10.1, the three sign maps carry
+/// the 15-word 2048x4096 grid, half-res normal/emissive).
 pub fn kit_atlas_sha256(source: u64) -> str {
     if source == ATLAS_KIT_ALBEDO { "27eeae758f518e1dc836ea70a32b7d8367f98eb732a14c0c32c1401fcd64694c" }
     else if source == ATLAS_KIT_NORMAL { "3b1377de07c23c46bfe1ddcfbe90c5cc7d57118a5b3ea4b1454974ff5fbe239a" }
     else if source == ATLAS_KIT_ORM { "831dbf3a6f6181d72e26775a0693ae465203bbf200bab9c37588d5658b035feb" }
     else if source == ATLAS_KIT_EMISSIVE { "d69112264db6c2c1b6f6bc930b7d7cf38c27a4fead1b5000259265c5405c66ef" }
-    else if source == ATLAS_SIGN_ALBEDO { "da799768d8735e5c4cc27128861c8e01f4c623789ebab5c6d36769bd283283a1" }
-    else if source == ATLAS_SIGN_NORMAL { "cf6f695f042454b70aa0c21c56bab950fe4dd0a734326e58614710fd145e9cb5" }
-    else if source == ATLAS_SIGN_EMISSIVE { "0e7cac4fb14b5eb571dbaac1e0815c819284eb6707c8088c85a653877fc64a4d" }
+    else if source == ATLAS_SIGN_ALBEDO { "461d9096a3b5021053f7335a4ad615861bf73c7955050621138a12612afb4b5b" }
+    else if source == ATLAS_SIGN_NORMAL { "e8c7a88edd771ab149c344c8f4252bd48498293d3656d7a3bff899cb49468892" }
+    else if source == ATLAS_SIGN_EMISSIVE { "3e3b3542ee37ebe420e9895309afc1689c1620411bddc5b11046ffe51aa632e5" }
     else { "" }
 }
 
-/// Canonical cell name; out-of-range clamps to kind 0.
+/// Canonical cell name; out-of-range clamps to kind 0. Sign kinds return
+/// `sign_<word>` in lowercase (cells 0..14).
 pub fn kit_kind_name(kind: u64) -> str {
     if kind == KIT_DOOR_GLAZED { "door_glazed" }
     else if kind == KIT_DOOR_DOUBLE { "door_double" }
-    else if kind == KIT_SIGN_BAKERY { "sign_bakery" }
-    else if kind == KIT_SIGN_COFFEE { "sign_coffee" }
-    else if kind == KIT_SIGN_BOOKS { "sign_books" }
+    else if kit_kind_is_sign(kind) {
+        match sign_kind_cell(kind) { .Some(c) => sign_cell_name(c), .None => "door_panel6" }
+    }
     else if kind == KIT_CORNICE_ORNAMENT { "cornice_ornament" }
     else if kind == KIT_SHUTTER_LEAF { "shutter_leaf" }
     else if kind == KIT_AWNING_FABRIC { "awning_fabric" }
     else { "door_panel6" }
+}
+
+/// Lowercase fixture/kind name of sign atlas cell `cell` (0..14; out of range
+/// clamps to `sign_bakery`).
+pub fn sign_cell_name(cell: u64) -> str {
+    let c = if cell >= SIGN_WORD_COUNT { 0u64 } else { cell }
+    SIGN_CELL_NAMES[c]
+}
+
+/// True when `kind` is one of the 15 sign cells (kinds 3..5 and 9..20).
+pub fn kit_kind_is_sign(kind: u64) -> bool {
+    (kind >= KIT_SIGN_BAKERY && kind <= KIT_SIGN_BOOKS)
+        || (kind >= KIT_SIGN_BRIDGEHOUSE && kind <= KIT_SIGN_FRANKLIN)
+}
+
+/// Sign-atlas cell index (0..14) of a sign kind, `.None` for non-sign kinds.
+pub fn sign_kind_cell(kind: u64) -> Option<u64> {
+    if kind >= KIT_SIGN_BAKERY && kind <= KIT_SIGN_BOOKS { .Some(kind - KIT_SIGN_BAKERY) }
+    else if kind >= KIT_SIGN_BRIDGEHOUSE && kind <= KIT_SIGN_FRANKLIN { .Some(kind - 6u64) }
+    else { .None }
+}
+
+/// Sign kind id of atlas cell `cell` (0..14; out of range clamps to cell 0 =
+/// `KIT_SIGN_BAKERY`): cells 0..2 -> kinds 3..5, cells 3..14 -> kinds 9..20.
+pub fn sign_cell_kind(cell: u64) -> u64 {
+    let c = if cell >= SIGN_WORD_COUNT { 0u64 } else { cell }
+    if c <= 2u64 { KIT_SIGN_BAKERY + c } else { c + 6u64 }
 }
 
 /// Canonical role name; out-of-range clamps to `door`.
@@ -245,14 +307,16 @@ pub fn kit_role_name(role: u64) -> str {
 /// Role id of a cell kind.
 pub fn kit_kind_role(kind: u64) -> u64 {
     if kind <= KIT_DOOR_DOUBLE { KIT_ROLE_DOOR }
-    else if kind <= KIT_SIGN_BOOKS { KIT_ROLE_SIGN }
+    else if kit_kind_is_sign(kind) { KIT_ROLE_SIGN }
     else if kind == KIT_CORNICE_ORNAMENT { KIT_ROLE_CORNICE_BAND }
     else if kind == KIT_SHUTTER_LEAF { KIT_ROLE_SHUTTER }
     else { KIT_ROLE_AWNING }
 }
 
 /// Raw source-image SHA-256 of a cell (provenance courtesy record; the raws
-/// are committed under `tests/fixtures/kit/raw/`).
+/// are committed under `tests/fixtures/kit/raw/`). For the twelve v0.11.0 OSM
+/// word cells the "source" is the library's own word board PNG
+/// (`tests/fixtures/kit/words/<WORD>.png`, generated by `sign_word_board`).
 pub fn kit_source_sha256(kind: u64) -> str {
     if kind == KIT_DOOR_GLAZED { "aefa08bf6e3e41a577e170bbf7194b87b1991d7a405d9b3014417a6aa1d0285c" }
     else if kind == KIT_DOOR_DOUBLE { "35cce5dcdd15cd13929a990c42353d8c6626c4577ddcfb0daec3af65aa23a5f3" }
@@ -262,24 +326,34 @@ pub fn kit_source_sha256(kind: u64) -> str {
     else if kind == KIT_CORNICE_ORNAMENT { "128c03440e6404643cf90290a6ad3e34c627bd08c72442f6271351dda4c7eb02" }
     else if kind == KIT_SHUTTER_LEAF { "a138a70fa6b937b3d587a0dd53ce9f6dd56dbd29ef19a3bfc6dc3dfb1313db93" }
     else if kind == KIT_AWNING_FABRIC { "700b4ef07161716f9ab3b1c40e42548f67543eabaf342d3acfb0cfb10d4e530f" }
+    else if kind == KIT_SIGN_BRIDGEHOUSE { "83ae3031b864c4ae840e32ea5e1468cd828cdf60abda7e274b1f9804bdc7f8f7" }
+    else if kind == KIT_SIGN_BANK { "f36ee3ad7a129a8c4bcbf4d3a16425f123775c8937e03f9d56613c7eb03a1611" }
+    else if kind == KIT_SIGN_MONROE { "22b47712dc846d9d7f223c8ff6c1685e45997d13cd3c75ca7967513c05dc7055" }
+    else if kind == KIT_SIGN_LASALLE { "70aa176154ec18553e318688750c3b1f36a42c25530ad64578afd6b0dc05fbd6" }
+    else if kind == KIT_SIGN_WACKER { "fe2a505abd270944111cbf19f2879ee9981dcf5338739b23d4d433c8d6a4d963" }
+    else if kind == KIT_SIGN_COLLEGE { "bda0c97b251e87fc35a5c8082a98b2eadddf64dd3d86acbb43686a5785a32630" }
+    else if kind == KIT_SIGN_GOLDEN { "51e3dcb0851d9d630b0f71f31df853f104b545a0a906d16d0ab80e3ebc4621ec" }
+    else if kind == KIT_SIGN_WELLS { "26bd375476f7143113126848e4310380a56e2f61a248984a344af67c9f52ba7a" }
+    else if kind == KIT_SIGN_UNIVERSITY { "a8bd54c4c9faa35f41e34b96b1c5df69333f5f2e12a3371cb037339092d2d93d" }
+    else if kind == KIT_SIGN_MILLENNIUM { "49a88110766be2ca280efdc6eac65b6830d5e1dc17ddfe914ba2acf20387f1d2" }
+    else if kind == KIT_SIGN_EXCHANGE { "585494feaf3f5cb4ab89f986b7488c28da277eec9abdbaddffe3ed8e2dd1e7d8" }
+    else if kind == KIT_SIGN_FRANKLIN { "d736315e9edc1ef737709551f64c0c5a7e5046ffb30687ee3107a12e28583ef9" }
     else { "9ef66b6b2a52aa442c54adb4091b6086bc41d8cbc378a0394efdd125bf96d66d" }
 }
 
-/// UV/pixel rect of one cell (kind 0..8; out-of-range clamps to kind 0).
+/// UV/pixel rect of one cell (kind 0..20; out-of-range clamps to kind 0).
 /// Values mirror `tests/fixtures/kit/cells.tsv`; signs carry
-/// `atlas = ATLAS_SIGN_ALBEDO` (sign atlas UV space) and their UV denominator
-/// is 2048x1024.
+/// `atlas = ATLAS_SIGN_ALBEDO` (sign atlas UV space, 2048x4096) and every
+/// v0.11.0 sign cell is a 1024x512 grid slot (aspect 2.0).
 pub fn kit_rect(kind: u64) -> KitRect {
+    if kit_kind_is_sign(kind) {
+        let cell = match sign_kind_cell(kind) { .Some(c) => c, .None => 0u64 }
+        return sign_cell_rect(cell)
+    }
     if kind == KIT_DOOR_GLAZED {
         KitRect { kind: KIT_DOOR_GLAZED, role: KIT_ROLE_DOOR, atlas: ATLAS_KIT_ALBEDO, u0: 0.0, v0: 0.0, u1: 0.23779, v1: 0.44189, x: 0, y: 0, w: 487, h: 905, aspect: 487.0 / 905.0 }
     } else if kind == KIT_DOOR_DOUBLE {
         KitRect { kind: KIT_DOOR_DOUBLE, role: KIT_ROLE_DOOR, atlas: ATLAS_KIT_ALBEDO, u0: 0.46777, v0: 0.0, u1: 0.83301, v1: 0.41406, x: 958, y: 0, w: 748, h: 848, aspect: 748.0 / 848.0 }
-    } else if kind == KIT_SIGN_BAKERY {
-        KitRect { kind: KIT_SIGN_BAKERY, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.47949, v0: 0.0, u1: 0.94629, v1: 0.47168, x: 982, y: 0, w: 956, h: 483, aspect: 956.0 / 483.0 }
-    } else if kind == KIT_SIGN_COFFEE {
-        KitRect { kind: KIT_SIGN_COFFEE, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.47949, v0: 0.47559, u1: 0.93896, v1: 0.82812, x: 982, y: 487, w: 941, h: 361, aspect: 941.0 / 361.0 }
-    } else if kind == KIT_SIGN_BOOKS {
-        KitRect { kind: KIT_SIGN_BOOKS, role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO, u0: 0.0, v0: 0.0, u1: 0.47754, v1: 0.54199, x: 0, y: 0, w: 978, h: 555, aspect: 978.0 / 555.0 }
     } else if kind == KIT_CORNICE_ORNAMENT {
         KitRect { kind: KIT_CORNICE_ORNAMENT, role: KIT_ROLE_CORNICE_BAND, atlas: ATLAS_KIT_ALBEDO, u0: 0.41406, v0: 0.83105, u1: 0.86865, v1: 0.99658, x: 848, y: 1702, w: 931, h: 339, aspect: 931.0 / 339.0 }
     } else if kind == KIT_SHUTTER_LEAF {
@@ -295,6 +369,37 @@ pub fn kit_rect(kind: u64) -> KitRect {
 /// `ATLAS_SIGN_ALBEDO`).
 pub fn kit_rect_atlas(kind: u64) -> u64 {
     kit_rect(kind).atlas
+}
+
+/// Pixel/UV rect of sign atlas cell `cell` (0..14 in cell-index order; out of
+/// range clamps to cell 0): a fixed 1024x512 slot of the 2-column x 8-row grid
+/// in the 2048x4096 sign atlas (aspect 2.0, `kind = sign_cell_kind(cell)`).
+pub fn sign_cell_rect(cell: u64) -> KitRect {
+    let c = if cell >= SIGN_WORD_COUNT { 0u64 } else { cell }
+    let col = c % SIGN_ATLAS_COLS
+    let row = c / SIGN_ATLAS_COLS
+    let x = col * SIGN_ATLAS_CELL_W
+    let y = row * SIGN_ATLAS_CELL_H
+    let u0 = col.to_f64() * 0.5
+    let v0 = row.to_f64() * 0.125
+    KitRect {
+        kind: sign_cell_kind(c), role: KIT_ROLE_SIGN, atlas: ATLAS_SIGN_ALBEDO,
+        u0: u0, v0: v0, u1: u0 + 0.5, v1: v0 + 0.125,
+        x: x, y: y, w: SIGN_ATLAS_CELL_W, h: SIGN_ATLAS_CELL_H, aspect: 2.0,
+    }
+}
+
+/// All 15 v0.11.0 sign atlas cells in cell-index order (cells 0..2 =
+/// BAKERY / COFFEE / BOOKS, cells 3..14 = the cross-site OSM word set;
+/// `sign_cell_word(i)` names cell `i`).
+pub fn sign_atlas_cells_v11() -> Vec<KitRect> {
+    let v = Vec.with_capacity<KitRect>(SIGN_WORD_COUNT)
+    let i = 0u64
+    while i < SIGN_WORD_COUNT {
+        v.push(sign_cell_rect(i))
+        i += 1u64
+    }
+    v
 }
 
 // ---------------------------------------------------------------- sign cell ink
@@ -399,11 +504,14 @@ pub fn sign_cell_ink_ok(img: png.Image, cell: KitRect) -> bool {
     b.x0 >= r.x0 && b.y0 >= r.y0 && b.x1 <= r.x1 && b.y1 <= r.y1
 }
 
-/// True when every sign cell (3/3) satisfies `sign_cell_ink_ok`.
+/// True when every sign cell (15/15) satisfies `sign_cell_ink_ok`.
 pub fn sign_cells_valid(img: png.Image) -> bool {
-    return sign_cell_ink_ok(img, kit_rect(KIT_SIGN_BAKERY))
-        && sign_cell_ink_ok(img, kit_rect(KIT_SIGN_COFFEE))
-        && sign_cell_ink_ok(img, kit_rect(KIT_SIGN_BOOKS))
+    let i = 0u64
+    while i < SIGN_WORD_COUNT {
+        if !sign_cell_ink_ok(img, sign_cell_rect(i)) { return false }
+        i += 1u64
+    }
+    true
 }
 
 priv fn sign_iluma(img: png.Image, at: u64) -> f64 {

@@ -467,6 +467,134 @@ pub fn address_plaque_png(style: u64, seed: u64) -> Vec<u8> {
     to_png(address_plaque_texture(style, seed))
 }
 
+// ---------------------------------------------------------------- v0.11 atlas words
+
+/// Sign-atlas v0.11.0 word list in cell-index order (15 words): cells 0..2 are
+/// the baked BAKERY / COFFEE / BOOKS fallbacks, cells 3..14 the cross-site OSM
+/// name set (`notes/osm_coverage.md`, Wave 16 Phase D). Mirrors
+/// `tests/fixtures/sign_words.txt`, one word per line, line index = cell index.
+const SIGN_WORDS: [str; 15] = [
+    "BAKERY", "COFFEE", "BOOKS", "BRIDGEHOUSE", "BANK", "MONROE", "LASALLE",
+    "WACKER", "COLLEGE", "GOLDEN", "WELLS", "UNIVERSITY", "MILLENNIUM",
+    "EXCHANGE", "FRANKLIN"
+]
+
+/// Number of words / cells in the v0.11.0 sign atlas.
+pub const SIGN_WORD_COUNT: u64 = 15
+
+/// Lowercase fixture/kind name of each sign atlas cell in cell-index order
+/// (parallel to `SIGN_WORDS`; `sign_cell_name(i)` exposes it).
+const SIGN_CELL_NAMES: [str; 15] = [
+    "sign_bakery", "sign_coffee", "sign_books", "sign_bridgehouse", "sign_bank",
+    "sign_monroe", "sign_lasalle", "sign_wacker", "sign_college", "sign_golden",
+    "sign_wells", "sign_university", "sign_millennium", "sign_exchange", "sign_franklin"
+]
+
+/// Content box of a v0.11.0 sign cell (1000x488 px; padded with the 12 px
+/// keyed border into a 1024x512 cell, aspect 2.0).
+pub const SIGN_WORD_BOARD_W: u64 = 1000
+pub const SIGN_WORD_BOARD_H: u64 = 488
+
+/// Word of sign-atlas cell `cell` (0..14 in cell-index order; out of range
+/// clamps to cell 0 = BAKERY).
+pub fn sign_cell_word(cell: u64) -> str {
+    let c = if cell >= SIGN_WORD_COUNT { 0u64 } else { cell }
+    SIGN_WORDS[c]
+}
+
+/// Cell index of `word` in the v0.11.0 word list, or -1 when absent.
+pub fn sign_cell_for_word(word: str) -> i64 {
+    let i = 0u64
+    while i < SIGN_WORD_COUNT {
+        if SIGN_WORDS[i] == word { return i.to_i64() }
+        i += 1u64
+    }
+    -1i64
+}
+
+/// Glyph style of word cell `cell`: long words (>= 8 chars) use condensed (2)
+/// so an 11-letter word fits a 2:1 board; shorter words mix block (0),
+/// drop-shadow (1) and slab-serif (3). Cells 0..2 keep their baked art; the
+/// table still pins a style per cell for reproducibility.
+pub fn sign_cell_gstyle(cell: u64) -> u64 {
+    let c = if cell >= SIGN_WORD_COUNT { 0u64 } else { cell }
+    let styles: [u64; 15] = [0u64, 1u64, 3u64, 2u64, 1u64, 3u64, 0u64, 3u64, 1u64, 0u64, 3u64, 2u64, 2u64, 2u64, 2u64]
+    styles[c]
+}
+
+/// Board palette id of word cell `cell` (cycles 0..3 through the four word
+/// board palettes).
+pub fn sign_cell_palette(cell: u64) -> u64 {
+    let c = if cell >= SIGN_WORD_COUNT { 0u64 } else { cell }
+    c % 4u64
+}
+
+/// `(bg, fg, border)` sRGB bytes of a v0.11.0 word board palette: 0
+/// bottle-green/cream (bakery-like), 1 black/gold (coffee-like), 2
+/// cream/black (books-like), 3 slate/brass.
+priv fn word_board_palette(pal: u64) -> ([u8; 3], [u8; 3], [u8; 3]) {
+    if pal == 1u64 { ([26u8, 26u8, 26u8], [236u8, 226u8, 204u8], [196u8, 164u8, 52u8]) }
+    else if pal == 2u64 { ([232u8, 222u8, 196u8], [34u8, 30u8, 26u8], [44u8, 38u8, 32u8]) }
+    else if pal == 3u64 { ([36u8, 44u8, 54u8], [238u8, 232u8, 218u8], [168u8, 142u8, 92u8]) }
+    else { ([28u8, 58u8, 44u8], [240u8, 228u8, 196u8], [214u8, 198u8, 160u8]) }
+}
+
+/// Deterministic word board for the v0.11.0 sign atlas: a framed board
+/// (`palette` 0..3, see `word_board_palette`) of `w` x `h` px with `word`
+/// drawn in glyph style `gstyle` (0 block, 1 drop-shadow, 2 condensed,
+/// 3 slab-serif) as large as fits the interior probe box (10..90 % x,
+/// 12..88 % y, minus 4 px slack). Opaque RGBA8; the atlas baker pads it with
+/// the 12 px keyed border into a 1024x512 cell. The frame/bevel/underline sit
+/// outside the probe window, so `sign_cell_glyph_bounds` sees the lettering
+/// only.
+pub fn sign_word_board(word: str, gstyle: u64, palette: u64, w: u64, h: u64) -> TexRgba {
+    let ww = if w < 64u64 { 64u64 } else { w }
+    let hh = if h < 32u64 { 32u64 } else { h }
+    let t = tex_new(ww, hh)
+    let (bg, fg, border) = word_board_palette(palette)
+    fill_rect(mut t, 0i64, 0i64, ww.to_i64(), hh.to_i64(), bg)
+    let hi = rgb_u8(bg[0].to_f64() * 1.12 + 4.0, bg[1].to_f64() * 1.12 + 4.0, bg[2].to_f64() * 1.12 + 4.0)
+    let lo = rgb_u8(bg[0].to_f64() * 0.72, bg[1].to_f64() * 0.72, bg[2].to_f64() * 0.72)
+    let bv0 = (hh / 48u64).to_i64()
+    let bv = if bv0 < 2i64 { 2i64 } else { bv0 }
+    fill_rect(mut t, 0i64, 0i64, ww.to_i64(), bv, hi)
+    fill_rect(mut t, 0i64, hh.to_i64() - bv, ww.to_i64(), hh.to_i64(), lo)
+    let bi = (hh / 20u64).to_i64()
+    let bt0 = (hh / 80u64).to_i64()
+    let bt = if bt0 < 2i64 { 2i64 } else { bt0 }
+    fill_rect(mut t, bi, bi, ww.to_i64() - bi, bi + bt, border)
+    fill_rect(mut t, bi, hh.to_i64() - bi - bt, ww.to_i64() - bi, hh.to_i64() - bi, border)
+    fill_rect(mut t, bi, bi, bi + bt, hh.to_i64() - bi, border)
+    fill_rect(mut t, ww.to_i64() - bi - bt, bi, ww.to_i64() - bi, hh.to_i64() - bi, border)
+    let ix0 = (ww * 10u64 / 100u64).to_i64() + 4i64
+    let ix1 = (ww * 90u64 / 100u64).to_i64() - 4i64
+    let iy0 = (hh * 12u64 / 100u64).to_i64() + 4i64
+    let iy1 = (hh * 88u64 / 100u64).to_i64() - 4i64
+    let avail_w = ix1 - ix0
+    let avail_h = iy1 - iy0
+    if avail_w > 8i64 && avail_h > 8i64 {
+        let w1 = sign_text_width(word, gstyle, 1u64)
+        let h1 = glyph_height(gstyle)
+        let sw = avail_w.to_u64() / w1
+        let sh = avail_h.to_u64() / h1
+        let mut_sc = if sw < sh { sw } else { sh }
+        if mut_sc < 1u64 { mut_sc = 1u64 }
+        if mut_sc > 64u64 { mut_sc = 64u64 }
+        let tw = (w1 * mut_sc).to_i64()
+        let th = (h1 * mut_sc).to_i64()
+        let tx = ix0 + (avail_w - tw) / 2i64
+        let ty = iy0 + (avail_h - th) / 2i64
+        let shadow = rgb_u8(bg[0].to_f64() * 0.42, bg[1].to_f64() * 0.42, bg[2].to_f64() * 0.42)
+        let _ = draw_sign_text(mut t, tx, ty, word, gstyle, mut_sc, fg, shadow)
+    }
+    t
+}
+
+/// PNG bytes of `sign_word_board(word, gstyle, palette, w, h)`.
+pub fn sign_word_board_png(word: str, gstyle: u64, palette: u64, w: u64, h: u64) -> Vec<u8> {
+    to_png(sign_word_board(word, gstyle, palette, w, h))
+}
+
 // ---------------------------------------------------------------- probes
 
 /// Clearance probe for one storefront sign bay: resolved layout margins plus
