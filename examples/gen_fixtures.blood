@@ -2590,8 +2590,8 @@ priv fn write_default_tiles(dir: str) -> bool needs { std.sys.Fs } {
     mut_ok
 }
 
-fn main() -> u8 {
-    provide { std.sys.Host } {
+fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    {
         let args = std.os.args()
         let tiles_dir = ""
         let ai = 0u64
