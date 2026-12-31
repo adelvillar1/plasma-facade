@@ -3134,8 +3134,8 @@ test "plinth slab uses concrete SLOT_PLINTH, not the bright trim tint (v0.3.1)" 
     }
 }
 
-test "default_variant_wear ships one baked variant/wear per style; version 0.11.0" {
-    assert version() == "0.11.0"
+test "default_variant_wear ships one baked variant/wear per style; version 0.13.0" {
+    assert version() == "0.13.0"
     assert default_variant_wear(STYLE_BRICK) == (0u64, WEAR_CLEAN)
     assert default_variant_wear(STYLE_RENDER) == (1u64, WEAR_WEATHERED)
     assert default_variant_wear(STYLE_GLASS) == (0u64, WEAR_CLEAN)
@@ -4981,7 +4981,7 @@ priv fn t_poly_spec(style: u64, h: f64, roof: u64, lod: u64, house: bool, seed: 
 }
 
 test "v0.6.0 style/roof/family constants match typology names" {
-    assert STYLE_COUNT == 7u64 && ROOF_COUNT == 13u64
+    assert STYLE_COUNT == 7u64 && ROOF_COUNT == 15u64
     assert STYLE_SIDING == 6u64 && style_name(STYLE_SIDING) == "siding"
     assert style_id("siding") == STYLE_SIDING
     assert roof_id("flat") == ROOF_FLAT && roof_id("gable") == ROOF_GABLE

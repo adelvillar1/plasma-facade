@@ -1,0 +1,938 @@
+/// Wave 17 facade v0.13.0 tests (P4 T4.2): (A) the dome / onion roof forms
+/// (`ROOF_DOME` 13, `ROOF_ONION` 14, `ROOF_COUNT` 15, lathe geometry, bounds,
+/// outward winding, u-around/v-up UVs, determinism, polygon dispatch) and
+/// (B) the hero-extras module (`hero.blood`: `HeroExtras`, `hero_extras_for`,
+/// `add_hero_extras` spire/colonnade/dome/onion, `BespokePart` /
+/// `add_bespoke_parts` validation + append) plus the regression checks that
+/// the default roof path and a zero `HeroExtras` change nothing.
+namespace facade
+
+// ---------------------------------------------------------------- helpers
+
+priv fn t13_approx(a: f64, b: f64, eps: f64) -> bool {
+    let d = std.f64.abs(a - b)
+    if d != d { false } else { d <= eps }
+}
+
+priv fn t13_read_pkg() -> str needs { std.sys.Fs } {
+    // cwd is the package root for `blood test .` from the repo root; accept a
+    // tests-directory cwd as well so the check works from either invocation.
+    let a = std.sys.Fs.read_text("package.blood") ?? ""
+    if a == "" {
+        std.sys.Fs.read_text("../package.blood") ?? ""
+    } else { a }
+}
+
+priv fn t13_rect_ring(w: f64, d: f64) -> Vec<P2> {
+    let r = Vec.with_capacity<P2>(5u64)
+    r.push(P2.new(-w * 0.5, -d * 0.5))
+    r.push(P2.new(w * 0.5, -d * 0.5))
+    r.push(P2.new(w * 0.5, d * 0.5))
+    r.push(P2.new(-w * 0.5, d * 0.5))
+    r
+}
+
+priv fn t13_poly_spec(style: u64, h: f64, roof: u64, lod: u64, house: bool, seed: u64) -> BuildingSpec {
+    BuildingSpec {
+        x: 0.0, z: 0.0, w: 0.0, d: 0.0, h: h, yaw: 0.0, style: style, variant: 0u64,
+        seed: seed, pitched: true, balconies: false, awning: false,
+        roof: roof, lod: lod, house: house
+    }
+}
+
+priv fn t13_spec(
+    x: f64, z: f64, w: f64, d: f64, h: f64, yaw: f64, style: u64
+) -> BuildingSpec {
+    BuildingSpec {
+        x: x, z: z, w: w, d: d, h: h, yaw: yaw, style: style, variant: 0u64,
+        seed: 11u64, pitched: false, balconies: false, awning: false,
+        roof: ROOF_FLAT, lod: LOD_NEAR, house: false
+    }
+}
+
+priv fn t13_tri3_max_y(tris: [Tri3]) -> f64 {
+    let mut_m = -1.0e9
+    let i = 0u64
+    while i < tris.len() {
+        let t = tris[i]
+        mut_m = std.f64.max(mut_m, std.f64.max(t.a.y, std.f64.max(t.b.y, t.c.y)))
+        i += 1u64
+    }
+    mut_m
+}
+
+priv fn t13_tri3_min_y(tris: [Tri3]) -> f64 {
+    let mut_m = 1.0e9
+    let i = 0u64
+    while i < tris.len() {
+        let t = tris[i]
+        mut_m = std.f64.min(mut_m, std.f64.min(t.a.y, std.f64.min(t.b.y, t.c.y)))
+        i += 1u64
+    }
+    mut_m
+}
+
+/// Max horizontal distance of any vertex from the vertical axis at `(cx, cz)`.
+priv fn t13_tri3_max_r(tris: [Tri3], cx: f64, cz: f64) -> f64 {
+    let mut_m = 0.0
+    let i = 0u64
+    while i < tris.len() {
+        let t = tris[i]
+        let ps = [t.a, t.b, t.c]
+        let k = 0u64
+        while k < 3u64 {
+            let p = ps[k]
+            let dx = p.x - cx
+            let dz = p.z - cz
+            let d = std.f64.sqrt(dx * dx + dz * dz)
+            if d > mut_m { mut_m = d }
+            k += 1u64
+        }
+        i += 1u64
+    }
+    mut_m
+}
+
+/// Outward winding for a lathed triangle: geometric normal (from the winding)
+/// dotted with the horizontal radial from the axis to the triangle centroid
+/// must be >= 0 for every triangle.
+priv fn t13_tri3_outward(tris: [Tri3], cx: f64, cz: f64) -> bool {
+    let i = 0u64
+    while i < tris.len() {
+        let t = tris[i]
+        let ux = t.b.x - t.a.x
+        let uy = t.b.y - t.a.y
+        let uz = t.b.z - t.a.z
+        let vx = t.c.x - t.a.x
+        let vy = t.c.y - t.a.y
+        let vz = t.c.z - t.a.z
+        let nx = uy * vz - uz * vy
+        let ny = uz * vx - ux * vz
+        let nz = ux * vy - uy * vx
+        let gx = (t.a.x + t.b.x + t.c.x) / 3.0 - cx
+        let gz = (t.a.z + t.b.z + t.c.z) / 3.0 - cz
+        let dot = nx * gx + nz * gz
+        let l = std.f64.sqrt(nx * nx + ny * ny + nz * nz)
+        if l < 1.0e-12 { return false }
+        if dot < -1.0e-9 { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn t13_tri3_eq(a: [Tri3], b: [Tri3]) -> bool {
+    if a.len() != b.len() { return false }
+    let i = 0u64
+    while i < a.len() {
+        let p = a[i]
+        let q = b[i]
+        if p.a.x != q.a.x || p.a.y != q.a.y || p.a.z != q.a.z { return false }
+        if p.b.x != q.b.x || p.b.y != q.b.y || p.b.z != q.b.z { return false }
+        if p.c.x != q.c.x || p.c.y != q.c.y || p.c.z != q.c.z { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn t13_mesh_eq(a: MeshBuf, b: MeshBuf) -> bool {
+    if a.positions.len() != b.positions.len() { return false }
+    if a.normals.len() != b.normals.len() { return false }
+    if a.uvs.len() != b.uvs.len() { return false }
+    if a.indices.len() != b.indices.len() { return false }
+    let i = 0u64
+    while i < a.positions.len() {
+        if a.positions[i] != b.positions[i] { return false }
+        i += 1u64
+    }
+    let j = 0u64
+    while j < a.normals.len() {
+        if a.normals[j] != b.normals[j] { return false }
+        j += 1u64
+    }
+    let k = 0u64
+    while k < a.uvs.len() {
+        if a.uvs[k] != b.uvs[k] { return false }
+        k += 1u64
+    }
+    let q = 0u64
+    while q < a.indices.len() {
+        if a.indices[q] != b.indices[q] { return false }
+        q += 1u64
+    }
+    true
+}
+
+priv fn t13_tris(m: MeshBuf) -> u64 { m.indices.len() / 3u64 }
+
+priv fn t13_slot_tris(cm: CityMesh) -> u64 {
+    let n = 0u64
+    let s = 0u64
+    while s < EXTRA_SLOTS {
+        n += t13_tris(cm.extras[s])
+        s += 1u64
+    }
+    n
+}
+
+priv fn t13_style_tris(cm: CityMesh, s: u64) -> u64 {
+    t13_tris(cm.upper[s]) + t13_tris(cm.front[s]) + t13_tris(cm.roofs[s])
+        + t13_tris(cm.pitched[s]) + t13_tris(cm.gables[s])
+}
+
+/// True when every vertex of `m` is finite and every normal is unit length.
+priv fn t13_mesh_sane(m: MeshBuf) -> bool {
+    let nv = m.positions.len() / 3u64
+    if m.normals.len() != nv * 3u64 || m.uvs.len() != nv * 2u64 { return false }
+    if m.indices.len() % 3u64 != 0u64 { return false }
+    let i = 0u64
+    while i < nv {
+        let x = m.positions[i * 3u64].to_f64()
+        let y = m.positions[i * 3u64 + 1u64].to_f64()
+        let z = m.positions[i * 3u64 + 2u64].to_f64()
+        if x != x || y != y || z != z { return false }
+        let nx = m.normals[i * 3u64].to_f64()
+        let ny = m.normals[i * 3u64 + 1u64].to_f64()
+        let nz = m.normals[i * 3u64 + 2u64].to_f64()
+        let l = std.f64.sqrt(nx * nx + ny * ny + nz * nz)
+        if std.f64.abs(l - 1.0) > 1.0e-3 { return false }
+        i += 1u64
+    }
+    true
+}
+
+// ---------------------------------------------------------------- A. version / roof ids
+
+test "v0.13.0 version 0.13.0, package, ROOF_COUNT 15, dome/onion names, never auto-assigned" {
+    provide { std.sys.Host } {
+        assert version() == "0.13.0"
+        let pkg = t13_read_pkg()
+    let ls = pkg.lines()
+    let mut_found = false
+    let i = 0u64
+    while i < ls.len() {
+        let f = ls[i].split("\"")
+        if f.len() >= 2u64 && f[1] == "0.13.0" { mut_found = true }
+        i += 1u64
+    }
+    assert mut_found
+    assert ROOF_DOME == 13u64 && ROOF_ONION == 14u64 && ROOF_COUNT == 15u64
+    assert ROOF_FLAT == 0u64 && ROOF_SPIRE == 12u64 && ROOF_AUTO == 99u64
+    assert roof_id("dome") == ROOF_DOME && roof_id("onion") == ROOF_ONION
+    assert roof_name(ROOF_DOME) == "dome" && roof_name(ROOF_ONION) == "onion"
+    assert roof_name(15u64) == "flat" && roof_id("nope") == ROOF_FLAT
+    let r = 0u64
+    while r < ROOF_COUNT {
+        assert roof_id(roof_name(r)) == r
+        r += 1u64
+    }
+    // dome/onion are explicit-tag forms only: default_roof_form never picks them
+    let s = 0u64
+    while s < STYLE_COUNT {
+        let fi = 0u64
+        while fi <= 10u64 {
+            let fill = fi.to_f64() / 10.0
+            let sd = 0u64
+            while sd < 32u64 {
+                let form = default_roof_form(s, fill, sd)
+                assert form != ROOF_DOME && form != ROOF_ONION
+                sd += 1u64
+            }
+            fi += 1u64
+        }
+        s += 1u64
+    }
+    // explicit-tag forms on brick/siding/glass all resolve as asked on a
+    // near-rectangular footprint (roof_used == form, no fallback)
+    let st_g = default_roof_form(STYLE_BRICK, 0.95, 0u64)
+    assert st_g == ROOF_GABLE
+    assert default_roof_form(STYLE_WAREHOUSE, 0.95, 0u64) == ROOF_SAW_TOOTH
+    assert default_roof_form(STYLE_CIVIC, 0.95, 0u64) == ROOF_FLAT
+    }
+}
+
+// ---------------------------------------------------------------- A. dome / onion geometry
+
+test "v0.13.0 dome form: 208 tris, inscribed-circle radius, bounds, winding, determinism" {
+    let ring = t13_rect_ring(12.0, 9.0)
+    let o = min_area_rect(ring.view_of())
+    let y0 = 9.0f64
+    let r = dome_radius_for(o)
+    assert t13_approx(r, 9.0 * 0.42, 1.0e-9)
+    assert t13_approx(r, 3.78, 1.0e-9)
+    assert t13_approx(dome_height_for(r), 1.2 + 3.78, 1.0e-9)
+    let tris = Vec.with_capacity<Tri3>(256u64)
+    obb_dome(o, y0, mut tris)
+    assert tris.len() > 0u64 && tris.len() <= 300u64
+    assert tris.len() == 208u64
+    let top = y0 + dome_height_for(r)
+    assert t13_approx(t13_tri3_max_y(tris.view_of()), top, 0.05)
+    assert t13_tri3_min_y(tris.view_of()) >= y0 - 0.01
+    assert t13_tri3_max_r(tris.view_of(), o.cx, o.cz) <= r + 0.5
+    assert t13_tri3_max_r(tris.view_of(), o.cx, o.cz) <= r + 1.0e-6
+    assert t13_tri3_outward(tris.view_of(), o.cx, o.cz)
+    // determinism: a second call yields identical triangles
+    let tris2 = Vec.with_capacity<Tri3>(256u64)
+    obb_dome(o, y0, mut tris2)
+    assert t13_tri3_eq(tris.view_of(), tris2.view_of())
+    // radius is capped at the half-min for skinny footprints: min(20, 4) * 0.42
+    let skin = min_area_rect(t13_rect_ring(20.0, 4.0).view_of())
+    let rs = dome_radius_for(skin)
+    assert t13_approx(rs, 4.0 * 0.42, 1.0e-9)
+    assert rs <= 4.0 * 0.5
+}
+
+test "v0.13.0 onion form: 240 tris, bounds, outward winding, determinism" {
+    let ring = t13_rect_ring(12.0, 9.0)
+    let o = min_area_rect(ring.view_of())
+    let y0 = 9.0f64
+    let r = onion_radius_for(o)
+    assert t13_approx(r, 9.0 * 0.36, 1.0e-9)
+    assert t13_approx(r, 3.24, 1.0e-9)
+    assert t13_approx(onion_height_for(r), r * 1.6, 1.0e-9)
+    let tris = Vec.with_capacity<Tri3>(256u64)
+    obb_onion(o, y0, mut tris)
+    assert tris.len() > 0u64 && tris.len() <= 300u64
+    assert tris.len() == 240u64
+    let top = y0 + onion_height_for(r)
+    assert t13_approx(t13_tri3_max_y(tris.view_of()), top, 0.05)
+    assert t13_tri3_min_y(tris.view_of()) >= y0 - 0.01
+    assert t13_tri3_max_r(tris.view_of(), o.cx, o.cz) <= r + 0.5
+    assert t13_tri3_max_r(tris.view_of(), o.cx, o.cz) <= r + 1.0e-6
+    assert t13_tri3_outward(tris.view_of(), o.cx, o.cz)
+    let tris2 = Vec.with_capacity<Tri3>(256u64)
+    obb_onion(o, y0, mut tris2)
+    assert t13_tri3_eq(tris.view_of(), tris2.view_of())
+    // the profile is bulged: widest ring sits at r exactly (t = 0.25)
+    let lt = onion_lathe(o.cx, o.cz, y0, r, onion_height_for(r), ROOF_ONION_SEGS, ROOF_ONION_RINGS)
+    assert lt.len() == 240u64
+    let mut_wmax = 0.0
+    let i = 0u64
+    while i < lt.len() {
+        let t = lt[i]
+        let ps = [t.a, t.b, t.c]
+        let k = 0u64
+        while k < 3u64 {
+            let p = ps[k]
+            let dx = p.x - o.cx
+            let dz = p.z - o.cz
+            let d = std.f64.sqrt(dx * dx + dz * dz)
+            if d > mut_wmax { mut_wmax = d }
+            k += 1u64
+        }
+        i += 1u64
+    }
+    assert mut_wmax <= r + 1.0e-6 && mut_wmax >= r * 0.999
+}
+
+test "v0.13.0 roof dispatch: ROOF_DOME / ROOF_ONION build the pitched lathe with u-around / v-up UVs" {
+    let ring = t13_rect_ring(12.0, 9.0)
+    let forms = [ROOF_DOME, ROOF_ONION]
+    let f = 0u64
+    while f < 2u64 {
+        let form = forms[f]
+        let cm = city_mesh_new()
+        let rings = Vec.with_capacity<Vec<P2>>(1u64)
+        rings.push(ring.clone())
+        let spec = t13_poly_spec(STYLE_SIDING, 9.0, form, LOD_NEAR, false, 7u64 + f)
+        let st = add_building_polygon(mut cm, rings.view_of(), spec)
+        assert st.roof_used == form
+        assert st.pitched_tris > 0u64 && st.pitched_tris <= 300u64
+        assert !st.fallback
+        let mb = cm.pitched[STYLE_SIDING]
+        assert t13_tris(mb) == st.pitched_tris
+        assert t13_tris(mb) == cm.pitched_tris
+        // eave = metric-fit height (siding floor_m 3.0 -> 9.0)
+        assert t13_approx(st.h, 9.0, 1.0e-9)
+        let md = 9.0f64
+        let exp_tris = if form == ROOF_DOME { 208u64 } else { 240u64 }
+        assert st.pitched_tris == exp_tris
+        let r = if form == ROOF_DOME { md * 0.42 } else { md * 0.36 }
+        let exp_top = if form == ROOF_DOME { st.h + 1.2 + r } else { st.h + r * 1.6 }
+        let u_rep = std.f64.round((6.283185307179586 * r) / 4.0)
+        let nv = mb.positions.len() / 3u64
+        assert nv == exp_tris * 3u64
+        let mut_top = -1.0e9
+        let mut_min_y = 1.0e9
+        let i = 0u64
+        while i < nv {
+            let x = mb.positions[i * 3u64].to_f64()
+            let y = mb.positions[i * 3u64 + 1u64].to_f64()
+            let z = mb.positions[i * 3u64 + 2u64].to_f64()
+            if y > mut_top { mut_top = y }
+            if y < mut_min_y { mut_min_y = y }
+            // lathe UV: v = (y - eave) / 4 upward, u in [0, u_rep] around
+            let u = mb.uvs[i * 2u64].to_f64()
+            let v = mb.uvs[i * 2u64 + 1u64].to_f64()
+            assert t13_approx(v, (y - st.h) / 4.0, 1.0e-3)
+            assert u >= -1.0e-4 && u <= u_rep + 1.0e-4
+            // inside the inscribed circle (+ f32 slack) around the footprint centre
+            let dx = x
+            let dz = z
+            assert std.f64.sqrt(dx * dx + dz * dz) <= r + 0.05
+            // outward: mesh normal agrees with the horizontal radial
+            let nx = mb.normals[i * 3u64].to_f64()
+            let nz = mb.normals[i * 3u64 + 2u64].to_f64()
+            let rad = std.f64.sqrt(dx * dx + dz * dz)
+            if rad > 1.0e-4 {
+                assert (nx * dx + nz * dz) / rad >= -1.0e-3
+            }
+            i += 1u64
+        }
+        assert t13_approx(mut_top, exp_top, 0.05)
+        assert mut_min_y >= st.h - 0.01
+        // u takes segs+1 distinct values (u around the full turn, u_rep repeats)
+        let mut_umax = -1.0e9
+        let mut_umin = 1.0e9
+        let j = 0u64
+        while j < nv {
+            let u = mb.uvs[j * 2u64].to_f64()
+            if u > mut_umax { mut_umax = u }
+            if u < mut_umin { mut_umin = u }
+            j += 1u64
+        }
+        assert t13_approx(mut_umin, 0.0, 1.0e-4)
+        assert t13_approx(mut_umax, u_rep, 1.0e-4)
+        f += 1u64
+    }
+}
+
+// ---------------------------------------------------------------- B. hero extras
+
+test "v0.13.0 hero extras: none() adds 0 tris; flags off ignore params; hero_extras_for maps words" {
+    let spec = t13_spec(4.0, -2.0, 16.0, 12.0, 20.0, 0.3, STYLE_CIVIC)
+    let cm = city_mesh_new()
+    let n = add_hero_extras(mut cm, spec, HeroExtras.none())
+    assert n == 0u64
+    assert cm.extra_tris == 0u64
+    assert t13_slot_tris(cm) == 0u64
+    // all flags false but every parameter set: still a no-op
+    let hz = HeroExtras.none()
+    hz.spire_height_m = 25.0
+    hz.colonnade_cols = 8u64
+    hz.colonnade_height_m = 5.0
+    hz.dome_radius_m = 3.0
+    hz.dome_height_m = 3.0
+    hz.onion_radius_m = 2.0
+    hz.onion_height_m = 4.0
+    let nz = add_hero_extras(mut cm, spec, hz)
+    assert nz == 0u64 && cm.extra_tris == 0u64 && t13_slot_tris(cm) == 0u64
+    // word mapping
+    let words = ["spire", "colonnade", "nonsense", "dome"]
+    let hx = hero_extras_for(words)
+    assert hx.spire && hx.colonnade && hx.dome && !hx.onion
+    assert hx.spire_height_m == 0.0 && hx.colonnade_cols == 0u64 && hx.dome_radius_m == 0.0
+    let words2 = ["onion"]
+    let hx2 = hero_extras_for(words2)
+    assert hx2.onion && !hx2.spire && !hx2.colonnade && !hx2.dome
+    let words3 = ["SPIRE", "dome2", ""]
+    let hx3 = hero_extras_for(words3)
+    assert !hx3.spire && !hx3.dome && !hx3.colonnade && !hx3.onion
+    assert EXTRA_SLOTS == 17u64
+    assert HERO_SLOT_SPIRE == SLOT_COPPER && HERO_SLOT_DOME == SLOT_COPPER
+    assert HERO_SLOT_COLONNADE == SLOT_STONE_MID && HERO_SLOT_ONION == SLOT_SLATE
+}
+
+test "v0.13.0 hero spire: 40 tris on the roof centre, apex at eave + height, auto and explicit height" {
+    let spec = t13_spec(5.0, -3.0, 14.0, 10.0, 24.0, 0.4, STYLE_CIVIC)
+    let hx = HeroExtras.none()
+    hx.spire = true
+    let cm = city_mesh_new()
+    let n = add_hero_extras(mut cm, spec, hx)
+    assert n == 40u64
+    assert cm.extra_tris == 40u64
+    assert t13_slot_tris(cm) == 40u64
+    let mb = cm.extras[SLOT_COPPER]
+    assert t13_tris(mb) == 40u64
+    assert t13_mesh_sane(mb)
+    // auto height = min(14, 10) * 1.6 = 16 m (below the 40 m cap)
+    let md = 10.0f64
+    let rb = md * HERO_SPIRE_RADIUS_FRAC
+    assert t13_approx(rb, 2.5, 1.0e-9)
+    let hh = md * HERO_SPIRE_AUTO_HEIGHT_FRAC
+    assert t13_approx(hh, 16.0, 1.0e-9)
+    let nv = mb.positions.len() / 3u64
+    let mut_max_y = -1.0e9
+    let mut_min_y = 1.0e9
+    let mut_apex_ok = false
+    let mut_max_r = 0.0
+    let i = 0u64
+    while i < nv {
+        let x = mb.positions[i * 3u64].to_f64()
+        let y = mb.positions[i * 3u64 + 1u64].to_f64()
+        let z = mb.positions[i * 3u64 + 2u64].to_f64()
+        if y > mut_max_y { mut_max_y = y }
+        if y < mut_min_y { mut_min_y = y }
+        let dx = x - spec.x
+        let dz = z - spec.z
+        let d = std.f64.sqrt(dx * dx + dz * dz)
+        if d > mut_max_r { mut_max_r = d }
+        if t13_approx(y, spec.h + hh, 0.05) && d < 1.0e-3 { mut_apex_ok = true }
+        // spire sits on the roof centre: yaw frame centre is (spec.x, spec.z)
+        i += 1u64
+    }
+    assert t13_approx(mut_max_y, spec.h + hh, 0.05)
+    assert mut_min_y >= spec.h - 0.01
+    assert mut_max_r <= rb + 1.0e-3
+    assert t13_approx(mut_max_r, rb, 1.0e-3)
+    assert mut_apex_ok
+    // outward winding: mesh normal agrees with the horizontal radial
+    let j = 0u64
+    while j < nv {
+        let x = mb.positions[j * 3u64].to_f64()
+        let z = mb.positions[j * 3u64 + 2u64].to_f64()
+        let dx = x - spec.x
+        let dz = z - spec.z
+        let rad = std.f64.sqrt(dx * dx + dz * dz)
+        if rad > 1.0e-4 {
+            let nx = mb.normals[j * 3u64].to_f64()
+            let nz = mb.normals[j * 3u64 + 2u64].to_f64()
+            assert (nx * dx + nz * dz) / rad >= -1.0e-3
+        }
+        j += 1u64
+    }
+    // explicit height overrides the auto rule
+    let hx2 = HeroExtras.none()
+    hx2.spire = true
+    hx2.spire_height_m = 30.0
+    let cm2 = city_mesh_new()
+    let n2 = add_hero_extras(mut cm2, spec, hx2)
+    assert n2 == 40u64
+    let mb2 = cm2.extras[SLOT_COPPER]
+    let mut_top2 = -1.0e9
+    let k = 0u64
+    while k < mb2.positions.len() / 3u64 {
+        let y = mb2.positions[k * 3u64 + 1u64].to_f64()
+        if y > mut_top2 { mut_top2 = y }
+        k += 1u64
+    }
+    assert t13_approx(mut_top2, spec.h + 30.0, 0.05)
+    // every other slot stays empty
+    let s = 0u64
+    while s < EXTRA_SLOTS {
+        if s != SLOT_COPPER { assert cm2.extras[s].indices.len() == 0u64 }
+        s += 1u64
+    }
+    // determinism: repeated build is identical
+    let cm3 = city_mesh_new()
+    let _ = add_hero_extras(mut cm3, spec, hx)
+    assert t13_mesh_eq(cm.extras[SLOT_COPPER], cm3.extras[SLOT_COPPER])
+}
+
+test "v0.13.0 hero colonnade: 4*cols columns at the inset perimeter + entablature" {
+    let spec = t13_spec(0.0, 0.0, 20.0, 12.0, 18.0, 0.0, STYLE_CIVIC)
+    let hx = HeroExtras.none()
+    hx.colonnade = true
+    let cm = city_mesh_new()
+    let n = add_hero_extras(mut cm, spec, hx)
+    let cols = HERO_COLONNADE_COLS
+    assert cols == 6u64
+    assert n == 4u64 * cols * 16u64 + 16u64
+    assert n == 400u64
+    assert n <= 4u64 * cols * 24u64
+    assert cm.extra_tris == n
+    let mb = cm.extras[SLOT_STONE_MID]
+    assert t13_tris(mb) == n
+    assert t13_mesh_sane(mb)
+    // defaults: height = min(6.0, 18 * 0.18) = 3.24, inset = 12 * 0.08 = 0.96
+    let md = 12.0f64
+    let ch = std.f64.min(HERO_COLONNADE_HEIGHT_CAP, spec.h * HERO_COLONNADE_HEIGHT_FRAC)
+    assert t13_approx(ch, 3.24, 1.0e-9)
+    let inset = md * HERO_COLONNADE_INSET_FRAC
+    assert t13_approx(inset, 0.96, 1.0e-9)
+    let hw = spec.w * 0.5 - inset
+    let hd = spec.d * 0.5 - inset
+    let rc = clamp(std.f64.min(hw, hd) * 0.05, 0.08, 0.22)
+    assert t13_approx(rc, 0.22, 1.0e-9)
+    // 24 column centres on the inset rectangle
+    let cx_v = Vec.with_capacity<f64>(32u64)
+    let cz_v = Vec.with_capacity<f64>(32u64)
+    let side = 0u64
+    while side < 4u64 {
+        let k = 0u64
+        while k < cols {
+            let t = (k.to_f64() + 0.5) / cols.to_f64()
+            let along = -1.0 + 2.0 * t
+            let mut_lx = 0.0
+            let mut_lz = 0.0
+            if side == 0u64 { mut_lx = along * hw; mut_lz = hd }
+            else if side == 1u64 { mut_lx = along * hw; mut_lz = -hd }
+            else if side == 2u64 { mut_lx = hw; mut_lz = along * hd }
+            else { mut_lx = -hw; mut_lz = along * hd }
+            cx_v.push(mut_lx)
+            cz_v.push(mut_lz)
+            k += 1u64
+        }
+        side += 1u64
+    }
+    assert cx_v.len() == 24u64
+    let nv = mb.positions.len() / 3u64
+    // each column has 8 bottom-ring positions (y == eave) at radius rc
+    let c = 0u64
+    while c < cx_v.len() {
+        let mut_hit = 0u64
+        let i = 0u64
+        while i < nv {
+            let y = mb.positions[i * 3u64 + 1u64].to_f64()
+            if t13_approx(y, spec.h, 1.0e-4) {
+                let x = mb.positions[i * 3u64].to_f64()
+                let z = mb.positions[i * 3u64 + 2u64].to_f64()
+                let dx = x - cx_v[c]
+                let dz = z - cz_v[c]
+                let d = std.f64.sqrt(dx * dx + dz * dz)
+                if d <= rc + 1.0e-4 { mut_hit += 1u64 }
+            }
+            i += 1u64
+        }
+        assert mut_hit >= 8u64
+        c += 1u64
+    }
+    // no bottom-ring vertex floats away from every expected column
+    let mut_stray = 0u64
+    let i2 = 0u64
+    while i2 < nv {
+        let y = mb.positions[i2 * 3u64 + 1u64].to_f64()
+        if t13_approx(y, spec.h, 1.0e-4) {
+            let x = mb.positions[i2 * 3u64].to_f64()
+            let z = mb.positions[i2 * 3u64 + 2u64].to_f64()
+            let mut_near = false
+            let q = 0u64
+            while q < cx_v.len() {
+                let dx = x - cx_v[q]
+                let dz = z - cz_v[q]
+                if std.f64.sqrt(dx * dx + dz * dz) <= rc + 1.0e-4 { mut_near = true }
+                q += 1u64
+            }
+            if !mut_near { mut_stray += 1u64 }
+        }
+        i2 += 1u64
+    }
+    assert mut_stray == 0u64
+    // bounds: column tops at eave + ch, entablature top at + 0.36
+    let mut_max_y = -1.0e9
+    let mut_min_y = 1.0e9
+    let mut_max_x = 0.0
+    let mut_max_z = 0.0
+    let j = 0u64
+    while j < nv {
+        let x = mb.positions[j * 3u64].to_f64()
+        let y = mb.positions[j * 3u64 + 1u64].to_f64()
+        let z = mb.positions[j * 3u64 + 2u64].to_f64()
+        if y > mut_max_y { mut_max_y = y }
+        if y < mut_min_y { mut_min_y = y }
+        if std.f64.abs(x) > mut_max_x { mut_max_x = std.f64.abs(x) }
+        if std.f64.abs(z) > mut_max_z { mut_max_z = std.f64.abs(z) }
+        j += 1u64
+    }
+    assert t13_approx(mut_max_y, spec.h + ch + HERO_COLONNADE_ENTAB_H, 0.05)
+    assert mut_min_y >= spec.h - 0.01
+    assert t13_approx(mut_max_x, hw + HERO_COLONNADE_ENTAB_OUT, 1.0e-3)
+    assert t13_approx(mut_max_z, hd + HERO_COLONNADE_ENTAB_OUT, 1.0e-3)
+    // explicit cols + height override, budget holds
+    let hx2 = HeroExtras.none()
+    hx2.colonnade = true
+    hx2.colonnade_cols = 8u64
+    hx2.colonnade_height_m = 4.0
+    let cm2 = city_mesh_new()
+    let n2 = add_hero_extras(mut cm2, spec, hx2)
+    assert n2 == 4u64 * 8u64 * 16u64 + 16u64
+    assert n2 == 528u64 && n2 <= 4u64 * 8u64 * 24u64
+    let mut_top2 = -1.0e9
+    let k2 = 0u64
+    let mb2 = cm2.extras[SLOT_STONE_MID]
+    while k2 < mb2.positions.len() / 3u64 {
+        let y = mb2.positions[k2 * 3u64 + 1u64].to_f64()
+        if y > mut_top2 { mut_top2 = y }
+        k2 += 1u64
+    }
+    assert t13_approx(mut_top2, spec.h + 4.0 + HERO_COLONNADE_ENTAB_H, 0.05)
+    // determinism
+    let cm3 = city_mesh_new()
+    let _ = add_hero_extras(mut cm3, spec, hx)
+    assert t13_mesh_eq(cm.extras[SLOT_STONE_MID], cm3.extras[SLOT_STONE_MID])
+}
+
+test "v0.13.0 hero dome and onion: lathe bounds, copper/slate slots, explicit overrides" {
+    let spec = t13_spec(2.0, 3.0, 16.0, 12.0, 20.0, 0.0, STYLE_CIVIC)
+    let md = 12.0f64
+    let hx = HeroExtras.none()
+    hx.dome = true
+    let cm = city_mesh_new()
+    let n = add_hero_extras(mut cm, spec, hx)
+    assert n == 208u64
+    assert cm.extra_tris == 208u64
+    let mb = cm.extras[SLOT_COPPER]
+    assert t13_tris(mb) == 208u64
+    assert t13_mesh_sane(mb)
+    let rd = md * HERO_DOME_RADIUS_FRAC
+    assert t13_approx(rd, 3.6, 1.0e-9)
+    let hd = rd * HERO_DOME_HEIGHT_FRAC
+    assert t13_approx(hd, 3.24, 1.0e-9)
+    let nv = mb.positions.len() / 3u64
+    let mut_top = -1.0e9
+    let mut_min_y = 1.0e9
+    let mut_max_r = 0.0
+    let i = 0u64
+    while i < nv {
+        let x = mb.positions[i * 3u64].to_f64()
+        let y = mb.positions[i * 3u64 + 1u64].to_f64()
+        let z = mb.positions[i * 3u64 + 2u64].to_f64()
+        if y > mut_top { mut_top = y }
+        if y < mut_min_y { mut_min_y = y }
+        let dx = x - spec.x
+        let dz = z - spec.z
+        let d = std.f64.sqrt(dx * dx + dz * dz)
+        if d > mut_max_r { mut_max_r = d }
+        i += 1u64
+    }
+    assert t13_approx(mut_top, spec.h + hd, 0.05)
+    assert mut_min_y >= spec.h - 0.01
+    assert t13_approx(mut_max_r, rd, 1.0e-3)
+    // onion into its own slot
+    let hx2 = HeroExtras.none()
+    hx2.onion = true
+    let cm2 = city_mesh_new()
+    let n2 = add_hero_extras(mut cm2, spec, hx2)
+    assert n2 == 240u64
+    let mb2 = cm2.extras[SLOT_SLATE]
+    assert t13_tris(mb2) == 240u64
+    assert t13_mesh_sane(mb2)
+    let ro = md * HERO_ONION_RADIUS_FRAC
+    assert t13_approx(ro, 3.12, 1.0e-9)
+    let ho = ro * HERO_ONION_HEIGHT_RATIO
+    assert t13_approx(ho, 4.992, 1.0e-9)
+    let nv2 = mb2.positions.len() / 3u64
+    let mut_top2 = -1.0e9
+    let mut_r2 = 0.0
+    let mut_min2 = 1.0e9
+    let j = 0u64
+    while j < nv2 {
+        let x = mb2.positions[j * 3u64].to_f64()
+        let y = mb2.positions[j * 3u64 + 1u64].to_f64()
+        let z = mb2.positions[j * 3u64 + 2u64].to_f64()
+        if y > mut_top2 { mut_top2 = y }
+        if y < mut_min2 { mut_min2 = y }
+        let dx = x - spec.x
+        let dz = z - spec.z
+        let d = std.f64.sqrt(dx * dx + dz * dz)
+        if d > mut_r2 { mut_r2 = d }
+        j += 1u64
+    }
+    assert t13_approx(mut_top2, spec.h + ho, 0.05)
+    assert mut_min2 >= spec.h - 0.01
+    assert t13_approx(mut_r2, ro, 1.0e-3)
+    // explicit radius / height overrides
+    let hx3 = HeroExtras.none()
+    hx3.dome = true
+    hx3.dome_radius_m = 2.0
+    hx3.dome_height_m = 4.0
+    hx3.onion = true
+    hx3.onion_radius_m = 1.5
+    hx3.onion_height_m = 3.0
+    let cm3 = city_mesh_new()
+    let n3 = add_hero_extras(mut cm3, spec, hx3)
+    assert n3 == 208u64 + 240u64
+    assert cm3.extra_tris == 448u64
+    assert t13_tris(cm3.extras[SLOT_COPPER]) == 208u64
+    assert t13_tris(cm3.extras[SLOT_SLATE]) == 240u64
+    let mut_top3 = -1.0e9
+    let mut_top4 = -1.0e9
+    let mut_r3 = 0.0
+    let k = 0u64
+    let mbd = cm3.extras[SLOT_COPPER]
+    while k < mbd.positions.len() / 3u64 {
+        let x = mbd.positions[k * 3u64].to_f64()
+        let y = mbd.positions[k * 3u64 + 1u64].to_f64()
+        let z = mbd.positions[k * 3u64 + 2u64].to_f64()
+        if y > mut_top3 { mut_top3 = y }
+        let dx = x - spec.x
+        let dz = z - spec.z
+        let d = std.f64.sqrt(dx * dx + dz * dz)
+        if d > mut_r3 { mut_r3 = d }
+        k += 1u64
+    }
+    assert t13_approx(mut_top3, spec.h + 4.0, 0.05)
+    assert t13_approx(mut_r3, 2.0, 1.0e-3)
+    let q = 0u64
+    let mbo = cm3.extras[SLOT_SLATE]
+    while q < mbo.positions.len() / 3u64 {
+        let y = mbo.positions[q * 3u64 + 1u64].to_f64()
+        if y > mut_top4 { mut_top4 = y }
+        q += 1u64
+    }
+    assert t13_approx(mut_top4, spec.h + 3.0, 0.05)
+    // determinism: a second build matches
+    let cm4 = city_mesh_new()
+    let _ = add_hero_extras(mut cm4, spec, hx3)
+    assert t13_mesh_eq(cm3.extras[SLOT_COPPER], cm4.extras[SLOT_COPPER])
+    assert t13_mesh_eq(cm3.extras[SLOT_SLATE], cm4.extras[SLOT_SLATE])
+}
+
+test "v0.13.0 hero extras all four together on a yawed building: counts, slots, determinism" {
+    let spec = t13_spec(-7.0, 11.0, 15.0, 11.0, 30.0, 0.7, STYLE_CIVIC)
+    let words = ["spire", "colonnade", "dome", "onion"]
+    let hx = hero_extras_for(words)
+    assert hx.spire && hx.colonnade && hx.dome && hx.onion
+    let cm = city_mesh_new()
+    let n = add_hero_extras(mut cm, spec, hx)
+    assert n == 40u64 + 400u64 + 208u64 + 240u64
+    assert n == 888u64
+    assert cm.extra_tris == n
+    assert t13_tris(cm.extras[SLOT_COPPER]) == 40u64 + 208u64
+    assert t13_tris(cm.extras[SLOT_STONE_MID]) == 400u64
+    assert t13_tris(cm.extras[SLOT_SLATE]) == 240u64
+    let s = 0u64
+    while s < EXTRA_SLOTS {
+        if s != SLOT_COPPER && s != SLOT_STONE_MID && s != SLOT_SLATE {
+            assert cm.extras[s].indices.len() == 0u64
+        }
+        assert t13_mesh_sane(cm.extras[s])
+        s += 1u64
+    }
+    let cm2 = city_mesh_new()
+    let n2 = add_hero_extras(mut cm2, spec, hx)
+    assert n2 == n
+    assert t13_mesh_eq(cm.extras[SLOT_COPPER], cm2.extras[SLOT_COPPER])
+    assert t13_mesh_eq(cm.extras[SLOT_STONE_MID], cm2.extras[SLOT_STONE_MID])
+    assert t13_mesh_eq(cm.extras[SLOT_SLATE], cm2.extras[SLOT_SLATE])
+}
+
+// ---------------------------------------------------------------- B. bespoke massing hooks
+
+priv fn t13_box_part(slot: u64) -> BespokePart {
+    let m = mesh_new()
+    let xf = xf_new(0.0, 0.0, 0.0, 0.0, 1.0)
+    m.box_tint(xf, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0)
+    BespokePart { slot: slot, mb: m }
+}
+
+priv fn t13_tiny_mesh() -> MeshBuf {
+    let m = mesh_new()
+    let _a = m.vertex(0.0f32, 0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 0.0f32)
+    let _b = m.vertex(1.0f32, 0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 1.0f32, 0.0f32)
+    let _c = m.vertex(0.0f32, 0.0f32, 1.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 1.0f32)
+    m.indices.push(0u32)
+    m.indices.push(1u32)
+    m.indices.push(2u32)
+    m
+}
+
+test "v0.13.0 bespoke parts: valid parts append into the slot with re-based indices, invalid rejected" {
+    let cm = city_mesh_new()
+    let p1 = t13_box_part(SLOT_COPPER)
+    let p2 = t13_box_part(SLOT_STONE_MID)
+    let p3 = t13_tiny_mesh()
+    let pp3 = BespokePart { slot: SLOT_SLATE, mb: p3 }
+    // build 4 invalid parts: slot out of range, bad index, NaN coord, bad uvs
+    let bad_slot = t13_box_part(EXTRA_SLOTS)
+    let bad_index = t13_tiny_mesh()
+    bad_index.indices[2] = 99u32
+    let pbad_index = BespokePart { slot: SLOT_COPPER, mb: bad_index }
+    let nan_f = std.f64.sqrt(-1.0)
+    let bad_nan = t13_tiny_mesh()
+    bad_nan.positions[0] = nan_f.to_f32()
+    let pbad_nan = BespokePart { slot: SLOT_COPPER, mb: bad_nan }
+    let bad_uv = t13_tiny_mesh()
+    let _popped = bad_uv.uvs.pop() ?? 0.0f32
+    let pbad_uv = BespokePart { slot: SLOT_COPPER, mb: bad_uv }
+    let parts = Vec.with_capacity<BespokePart>(8u64)
+    parts.push(p1)
+    parts.push(p2)
+    parts.push(pp3)
+    parts.push(bad_slot)
+    parts.push(pbad_index)
+    parts.push(pbad_nan)
+    parts.push(pbad_uv)
+    let box_tris = t13_tris(parts[0].mb)
+    assert box_tris == 12u64
+    let res = add_bespoke_parts(mut cm, parts.view_of())
+    assert res.applied == 3u64
+    assert res.rejected == 4u64
+    assert res.tris == box_tris * 2u64 + 1u64
+    assert res.tris == 25u64
+    assert cm.extra_tris == 25u64
+    // slot contents: 2 boxes (12 tris each) in copper? copper gets 1 box + the
+    // tiny tri? no: copper p1 box (12), stone_mid p2 box (12), slate tiny (1)
+    assert t13_tris(cm.extras[SLOT_COPPER]) == 12u64
+    assert t13_tris(cm.extras[SLOT_STONE_MID]) == 12u64
+    assert t13_tris(cm.extras[SLOT_SLATE]) == 1u64
+    assert t13_tris(cm.extras[SLOT_TRIM]) == 0u64
+    assert t13_mesh_sane(cm.extras[SLOT_COPPER])
+    assert t13_mesh_sane(cm.extras[SLOT_SLATE])
+    // every index in range
+    let nv_c = cm.extras[SLOT_COPPER].positions.len() / 3u64
+    assert nv_c == (box_tris * 3u64)
+    let i = 0u64
+    while i < cm.extras[SLOT_COPPER].indices.len() {
+        assert cm.extras[SLOT_COPPER].indices[i].to_u64() < nv_c
+        i += 1u64
+    }
+    // second append to the same slot re-bases indices by the existing vertex count
+    let cm2 = city_mesh_new()
+    let a1 = t13_box_part(SLOT_COPPER)
+    let one = Vec.with_capacity<BespokePart>(1u64)
+    one.push(a1)
+    let r1 = add_bespoke_parts(mut cm2, one.view_of())
+    assert r1.applied == 1u64 && r1.tris == 12u64
+    let a2 = t13_box_part(SLOT_COPPER)
+    let two = Vec.with_capacity<BespokePart>(1u64)
+    two.push(a2)
+    let r2 = add_bespoke_parts(mut cm2, two.view_of())
+    assert r2.applied == 1u64 && r2.tris == 12u64
+    assert cm2.extra_tris == 24u64
+    let mb2 = cm2.extras[SLOT_COPPER]
+    assert t13_tris(mb2) == 24u64
+    assert mb2.positions.len() / 3u64 == 72u64
+    let k = 0u64
+    while k < mb2.indices.len() {
+        assert mb2.indices[k].to_u64() < 72u64
+        k += 1u64
+    }
+    // the second box's indices are offset by the first box's 36 vertices
+    assert mb2.indices[36u64].to_u64() >= 36u64
+    // an all-invalid call appends nothing
+    let cm3 = city_mesh_new()
+    let inv = Vec.with_capacity<BespokePart>(1u64)
+    inv.push(t13_box_part(EXTRA_SLOTS))
+    let r3 = add_bespoke_parts(mut cm3, inv.view_of())
+    assert r3.applied == 0u64 && r3.rejected == 1u64 && r3.tris == 0u64
+    assert cm3.extra_tris == 0u64 && t13_slot_tris(cm3) == 0u64
+}
+
+// ---------------------------------------------------------------- C. regression
+
+test "v0.13.0 regression: default roof path and polygon output unchanged with a zero HeroExtras" {
+    let ring = t13_rect_ring(12.0, 9.0)
+    let spec = t13_poly_spec(STYLE_BRICK, 9.0, ROOF_AUTO, LOD_NEAR, false, 3u64)
+    let cm1 = city_mesh_new()
+    let rings1 = Vec.with_capacity<Vec<P2>>(1u64)
+    rings1.push(ring.clone())
+    let st1 = add_building_polygon(mut cm1, rings1.view_of(), spec)
+    assert st1.roof_used == ROOF_GABLE || st1.roof_used == ROOF_HIP
+    assert st1.total_tris > 0u64
+    let cm2 = city_mesh_new()
+    let rings2 = Vec.with_capacity<Vec<P2>>(1u64)
+    rings2.push(ring.clone())
+    let st2 = add_building_polygon(mut cm2, rings2.view_of(), spec)
+    let z = add_hero_extras(mut cm2, spec, HeroExtras.none())
+    assert z == 0u64
+    assert st2.total_tris == st1.total_tris
+    assert st2.roof_used == st1.roof_used
+    assert st2.wall_tris == st1.wall_tris && st2.roof_tris == st1.roof_tris
+    assert st2.pitched_tris == st1.pitched_tris && st2.gable_tris == st1.gable_tris
+    assert st2.extra_tris == st1.extra_tris
+    assert cm2.extra_tris == cm1.extra_tris
+    assert cm2.wall_tris == cm1.wall_tris && cm2.roof_tris == cm1.roof_tris
+    assert cm2.pitched_tris == cm1.pitched_tris && cm2.gable_tris == cm1.gable_tris
+    assert t13_style_tris(cm2, STYLE_BRICK) == t13_style_tris(cm1, STYLE_BRICK)
+    assert t13_slot_tris(cm2) == t13_slot_tris(cm1)
+    let s = 0u64
+    while s < EXTRA_SLOTS {
+        assert cm2.extras[s].indices.len() == cm1.extras[s].indices.len()
+        assert t13_mesh_eq(cm1.extras[s], cm2.extras[s])
+        s += 1u64
+    }
+    // dome/onion never chosen by ROOF_AUTO on any style/fill
+    let st3 = add_building_polygon(mut city_mesh_new(), rings1.view_of(), spec)
+    assert st3.roof_used == st1.roof_used
+    assert st3.roof_used != ROOF_DOME && st3.roof_used != ROOF_ONION
+}

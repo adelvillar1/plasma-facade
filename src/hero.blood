@@ -1,0 +1,453 @@
+/// Hero extras for the landmark / hero-building tier (v0.13.0, Wave 17 P4
+/// T4.2): an append-only set of deterministic extras a caller adds to an
+/// existing `CityMesh` on top of a hero building — tapered octagonal spire,
+/// roof-perimeter colonnade, dome, onion dome — plus the bespoke-massing hook
+/// (`BespokePart` / `add_bespoke_parts`) for caller-authored hero geometry.
+///
+/// Slots (existing extras tint slots, no new slots): spire and dome ->
+/// `SLOT_COPPER`, colonnade (columns + entablature) -> `SLOT_STONE_MID`,
+/// onion -> `SLOT_SLATE`. Everything is derived from the building spec and
+/// the `HeroExtras` parameters — no RNG, no services.
+namespace facade
+
+/// Requested hero extras for one building. Every `*_m` / `colonnade_cols`
+/// field is an override: `0` (or `false`) means "use the documented default".
+pub struct HeroExtras {
+    /// Tapered octagonal spire on the roof centre from `spec.h`.
+    pub spire: bool
+    /// Spire height (m); 0 -> `min(w, d) * 1.6`, capped at 40 m.
+    pub spire_height_m: f64
+    /// Perimeter colonnade around the roof edge (4 sides).
+    pub colonnade: bool
+    /// Columns per side; 0 -> 6.
+    pub colonnade_cols: u64
+    /// Column height (m); 0 -> `min(6.0, spec.h * 0.18)`.
+    pub colonnade_height_m: f64
+    /// Dome on the roof centre (lathed like the `ROOF_DOME` form).
+    pub dome: bool
+    /// Dome radius (m); 0 -> `min(w, d) * 0.30`.
+    pub dome_radius_m: f64
+    /// Dome height (m); 0 -> `dome_radius_m * 0.9`.
+    pub dome_height_m: f64
+    /// Onion dome on the roof centre (lathed like the `ROOF_ONION` form).
+    pub onion: bool
+    /// Onion radius (m); 0 -> `min(w, d) * 0.26`.
+    pub onion_radius_m: f64
+    /// Onion height (m); 0 -> `onion_radius_m * 1.6`.
+    pub onion_height_m: f64
+}
+
+/// Spire base radius as a fraction of the footprint's minor dimension
+/// (`base radius = min(w, d) * 0.25`).
+pub const HERO_SPIRE_RADIUS_FRAC: f64 = 0.25
+/// Auto spire height as a multiple of `min(w, d)` (`1.6 * min(w, d)`).
+pub const HERO_SPIRE_AUTO_HEIGHT_FRAC: f64 = 1.6
+/// Cap (m) on the auto spire height.
+pub const HERO_SPIRE_MAX_AUTO_H: f64 = 40.0
+/// Spire segments (octagonal) and intermediate rings (base, 35 %, 70 %, tip).
+pub const HERO_SPIRE_SEGS: u64 = 8
+/// Default columns per side when `colonnade_cols == 0`.
+pub const HERO_COLONNADE_COLS: u64 = 6
+/// Colonnade inset from the footprint perimeter as a fraction of `min(w, d)`.
+pub const HERO_COLONNADE_INSET_FRAC: f64 = 0.08
+/// Cap (m) on the auto colonnade height.
+pub const HERO_COLONNADE_HEIGHT_CAP: f64 = 6.0
+/// Auto colonnade height as a fraction of the building height (`spec.h`).
+pub const HERO_COLONNADE_HEIGHT_FRAC: f64 = 0.18
+/// Colonnade entablature band thickness (m out) and height (m up).
+pub const HERO_COLONNADE_ENTAB_OUT: f64 = 0.24
+pub const HERO_COLONNADE_ENTAB_H: f64 = 0.36
+/// Default dome radius as a fraction of `min(w, d)`.
+pub const HERO_DOME_RADIUS_FRAC: f64 = 0.30
+/// Default dome height as a multiple of the dome radius.
+pub const HERO_DOME_HEIGHT_FRAC: f64 = 0.9
+/// Default onion radius as a fraction of `min(w, d)`.
+pub const HERO_ONION_RADIUS_FRAC: f64 = 0.26
+/// Default onion height as a multiple of the onion radius.
+pub const HERO_ONION_HEIGHT_RATIO: f64 = 1.6
+/// Extras tint slot for the spire.
+pub const HERO_SLOT_SPIRE: u64 = SLOT_COPPER
+/// Extras tint slot for the colonnade columns + entablature.
+pub const HERO_SLOT_COLONNADE: u64 = SLOT_STONE_MID
+/// Extras tint slot for the dome.
+pub const HERO_SLOT_DOME: u64 = SLOT_COPPER
+/// Extras tint slot for the onion dome.
+pub const HERO_SLOT_ONION: u64 = SLOT_SLATE
+
+/// Empty extras: every flag false, every parameter 0 (defaults apply).
+pub fn HeroExtras.none() -> HeroExtras {
+    HeroExtras {
+        spire: false
+        spire_height_m: 0.0
+        colonnade: false
+        colonnade_cols: 0u64
+        colonnade_height_m: 0.0
+        dome: false
+        dome_radius_m: 0.0
+        dome_height_m: 0.0
+        onion: false
+        onion_radius_m: 0.0
+        onion_height_m: 0.0
+    }
+}
+
+/// Maps a word list (typology tags / style words) to extras flags:
+/// `"spire"`, `"colonnade"`, `"dome"`, `"onion"` set their flags; unknown
+/// words are ignored. Case-sensitive; parameters stay at their defaults.
+pub fn hero_extras_for(words: [str]) -> HeroExtras {
+    let hx = HeroExtras.none()
+    for w in words {
+        if w == "spire" { hx.spire = true }
+        else if w == "colonnade" { hx.colonnade = true }
+        else if w == "dome" { hx.dome = true }
+        else if w == "onion" { hx.onion = true }
+    }
+    hx
+}
+
+// ---------------------------------------------------------------- meshers
+
+/// Appends one lathed triangle oriented outward (desired normal) with
+/// u-around / v-up UVs into `mb`; returns 1.
+priv fn hero_lathe_tri(
+    mut mb: MeshBuf,
+    p0: geom.Vec3, p1: geom.Vec3, p2: geom.Vec3,
+    u0: [f32; 2], u1: [f32; 2], u2: [f32; 2],
+    des: geom.Vec3
+) -> u64 {
+    mb.oriented_tri(p0, p1, p2, des, u0, u1, u2)
+    1u64
+}
+
+/// 8-gon (or `segs`-gon) prism column of radius `r` from `y0` to `y1` about
+/// the vertical axis at `(cx, cz)`; side quads only (top hidden under the
+/// entablature). `segs * 2` tris.
+priv fn hero_prism(
+    mut mb: MeshBuf, cx: f64, cz: f64, r: f64, y0: f64, y1: f64, segs: u64
+) -> u64 {
+    if r <= 1.0e-9 || y1 <= y0 + 1.0e-9 || segs < 3u64 { return 0u64 }
+    let u_rep = fmax(1.0, std.f64.round((6.283185307179586 * r) / 4.0))
+    let v0 = 0.0f32
+    let v1 = ((y1 - y0) / 4.0).to_f32()
+    let mut_n = 0u64
+    let i = 0u64
+    while i < segs {
+        let a0 = (i.to_f64() / segs.to_f64()) * 6.283185307179586
+        let a1 = ((i + 1u64).to_f64() / segs.to_f64()) * 6.283185307179586
+        let am = (a0 + a1) * 0.5
+        let des = geom.Vec3.new(std.f64.cos(am), 0.0, std.f64.sin(am))
+        let p0 = geom.Vec3.new(cx + r * std.f64.cos(a0), y0, cz + r * std.f64.sin(a0))
+        let p1 = geom.Vec3.new(cx + r * std.f64.cos(a1), y0, cz + r * std.f64.sin(a1))
+        let p2 = geom.Vec3.new(cx + r * std.f64.cos(a1), y1, cz + r * std.f64.sin(a1))
+        let p3 = geom.Vec3.new(cx + r * std.f64.cos(a0), y1, cz + r * std.f64.sin(a0))
+        let u0 = ((i.to_f64() / segs.to_f64()) * u_rep).to_f32()
+        let u1 = (((i + 1u64).to_f64() / segs.to_f64()) * u_rep).to_f32()
+        mut_n += hero_lathe_tri(mut mb, p0, p1, p2, [u0, v0], [u1, v0], [u1, v1], des)
+        mut_n += hero_lathe_tri(mut mb, p0, p2, p3, [u0, v0], [u1, v1], [u0, v1], des)
+        i += 1u64
+    }
+    mut_n
+}
+
+/// Tapered octagonal spire: 3 rings (base radius `rb`, 62 % at 35 % height,
+/// 30 % at 70 % height) + apex at `y0 + h`, about the vertical axis at
+/// `(cx, cz)`. 40 tris for 8 segments (2 bands x 16 + 8 fan).
+priv fn hero_spire(
+    mut mb: MeshBuf, cx: f64, cz: f64, y0: f64, rb: f64, h: f64
+) -> u64 {
+    if rb <= 1.0e-9 || h <= 1.0e-9 { return 0u64 }
+    let segs = HERO_SPIRE_SEGS
+    let u_rep = fmax(1.0, std.f64.round((6.283185307179586 * rb) / 4.0))
+    let rr = Vec.with_capacity<f64>(3u64)
+    let yy = Vec.with_capacity<f64>(3u64)
+    rr.push(rb)
+    yy.push(y0)
+    rr.push(rb * 0.62)
+    yy.push(y0 + h * 0.35)
+    rr.push(rb * 0.30)
+    yy.push(y0 + h * 0.70)
+    let mut_n = 0u64
+    let j = 0u64
+    while j + 1u64 < 3u64 {
+        let r0 = rr[j]
+        let r1 = rr[j + 1u64]
+        let yj = yy[j]
+        let yk = yy[j + 1u64]
+        let v0 = ((yj - y0) / 4.0).to_f32()
+        let v1 = ((yk - y0) / 4.0).to_f32()
+        let i = 0u64
+        while i < segs {
+            let a0 = (i.to_f64() / segs.to_f64()) * 6.283185307179586
+            let a1 = ((i + 1u64).to_f64() / segs.to_f64()) * 6.283185307179586
+            let am = (a0 + a1) * 0.5
+            let des = geom.Vec3.new(std.f64.cos(am), 0.0, std.f64.sin(am))
+            let p0 = geom.Vec3.new(cx + r0 * std.f64.cos(a0), yj, cz + r0 * std.f64.sin(a0))
+            let p1 = geom.Vec3.new(cx + r0 * std.f64.cos(a1), yj, cz + r0 * std.f64.sin(a1))
+            let p2 = geom.Vec3.new(cx + r1 * std.f64.cos(a1), yk, cz + r1 * std.f64.sin(a1))
+            let p3 = geom.Vec3.new(cx + r1 * std.f64.cos(a0), yk, cz + r1 * std.f64.sin(a0))
+            let u0 = ((i.to_f64() / segs.to_f64()) * u_rep).to_f32()
+            let u1 = (((i + 1u64).to_f64() / segs.to_f64()) * u_rep).to_f32()
+            mut_n += hero_lathe_tri(mut mb, p0, p1, p2, [u0, v0], [u1, v0], [u1, v1], des)
+            mut_n += hero_lathe_tri(mut mb, p0, p2, p3, [u0, v0], [u1, v1], [u0, v1], des)
+            i += 1u64
+        }
+        j += 1u64
+    }
+    let rtop = rr[2]
+    let ytop = yy[2]
+    let vtop = (ytop - y0) / 4.0
+    let vt = (y0 + h - y0) / 4.0
+    let ap = geom.Vec3.new(cx, y0 + h, cz)
+    let i = 0u64
+    while i < segs {
+        let a0 = (i.to_f64() / segs.to_f64()) * 6.283185307179586
+        let a1 = ((i + 1u64).to_f64() / segs.to_f64()) * 6.283185307179586
+        let am = (a0 + a1) * 0.5
+        let des = geom.Vec3.new(std.f64.cos(am), 0.0, std.f64.sin(am))
+        let p0 = geom.Vec3.new(cx + rtop * std.f64.cos(a0), ytop, cz + rtop * std.f64.sin(a0))
+        let p1 = geom.Vec3.new(cx + rtop * std.f64.cos(a1), ytop, cz + rtop * std.f64.sin(a1))
+        let u0 = ((i.to_f64() / segs.to_f64()) * u_rep).to_f32()
+        let u1 = (((i + 1u64).to_f64() / segs.to_f64()) * u_rep).to_f32()
+        let um = ((u0.to_f64() + u1.to_f64()) * 0.5).to_f32()
+        mut_n += hero_lathe_tri(
+            mut mb, p0, p1, ap,
+            [u0, vtop.to_f32()], [u1, vtop.to_f32()], [um, vt.to_f32()], des
+        )
+        i += 1u64
+    }
+    mut_n
+}
+
+/// Perimeter colonnade: `cols` columns per side on the four sides of the
+/// local rectangle `[-hw, hw] x [-hd, hd]` (inset perimeter), each an 8-gon
+/// prism from `y0` to `y0 + ch`, plus a thin entablature band on top
+/// (`HERO_COLONNADE_ENTAB_H` up, outer faces + top ring = 16 tris).
+/// Returns `4 * cols * 16 + 16` tris.
+priv fn hero_colonnade(
+    mut mb: MeshBuf, xf: Xf, cols: u64, hw: f64, hd: f64, y0: f64, ch: f64
+) -> u64 {
+    if cols < 1u64 || hw <= 0.0 || hd <= 0.0 || ch <= 1.0e-9 { return 0u64 }
+    let rc = clamp(fmin(hw, hd) * 0.05, 0.08, 0.22)
+    let mut_n = 0u64
+    let side = 0u64
+    while side < 4u64 {
+        let k = 0u64
+        while k < cols {
+            let t = (k.to_f64() + 0.5) / cols.to_f64()
+            let along = -1.0 + 2.0 * t
+            let mut_lx = 0.0
+            let mut_lz = 0.0
+            if side == 0u64 { mut_lx = along * hw; mut_lz = hd }
+            else if side == 1u64 { mut_lx = along * hw; mut_lz = -hd }
+            else if side == 2u64 { mut_lx = hw; mut_lz = along * hd }
+            else { mut_lx = -hw; mut_lz = along * hd }
+            let wpt = xf.pt(mut_lx, 0.0, mut_lz)
+            mut_n += hero_prism(mut mb, wpt.x, wpt.z, rc, y0, y0 + ch, 8u64)
+            k += 1u64
+        }
+        side += 1u64
+    }
+    // entablature: outer vertical band + top ring around the inset rectangle
+    let th = HERO_COLONNADE_ENTAB_OUT
+    let eh = HERO_COLONNADE_ENTAB_H
+    let yb = y0 + ch
+    let yt = yb + eh
+    let ox = hw + th
+    let oz = hd + th
+    let uv: [f32; 2] = [0.0f32, 0.0f32]
+    // outer faces (4 quads = 8 tris)
+    mb.quad(
+        xf.pt(-ox, yb, oz), xf.pt(ox, yb, oz), xf.pt(ox, yt, oz), xf.pt(-ox, yt, oz),
+        xf.dir(0.0, 0.0, 1.0), uv, uv, uv, uv
+    )
+    mb.quad(
+        xf.pt(ox, yb, -oz), xf.pt(-ox, yb, -oz), xf.pt(-ox, yt, -oz), xf.pt(ox, yt, -oz),
+        xf.dir(0.0, 0.0, -1.0), uv, uv, uv, uv
+    )
+    mb.quad(
+        xf.pt(ox, yb, oz), xf.pt(ox, yb, -oz), xf.pt(ox, yt, -oz), xf.pt(ox, yt, oz),
+        xf.dir(1.0, 0.0, 0.0), uv, uv, uv, uv
+    )
+    mb.quad(
+        xf.pt(-ox, yb, -oz), xf.pt(-ox, yb, oz), xf.pt(-ox, yt, oz), xf.pt(-ox, yt, -oz),
+        xf.dir(-1.0, 0.0, 0.0), uv, uv, uv, uv
+    )
+    // top ring (4 quads = 8 tris) from the outer rect to the inner rect
+    let up = xf.dir(0.0, 1.0, 0.0)
+    mb.quad(
+        xf.pt(-ox, yt, oz), xf.pt(ox, yt, oz), xf.pt(hw, yt, hd), xf.pt(-hw, yt, hd),
+        up, uv, uv, uv, uv
+    )
+    mb.quad(
+        xf.pt(ox, yt, -oz), xf.pt(-ox, yt, -oz), xf.pt(-hw, yt, -hd), xf.pt(hw, yt, -hd),
+        up, uv, uv, uv, uv
+    )
+    mb.quad(
+        xf.pt(ox, yt, oz), xf.pt(ox, yt, -oz), xf.pt(hw, yt, -hd), xf.pt(hw, yt, hd),
+        up, uv, uv, uv, uv
+    )
+    mb.quad(
+        xf.pt(-ox, yt, -oz), xf.pt(-ox, yt, oz), xf.pt(-hw, yt, hd), xf.pt(-hw, yt, -hd),
+        up, uv, uv, uv, uv
+    )
+    mut_n += 16u64
+    mut_n
+}
+
+// ---------------------------------------------------------------- add_hero_extras
+
+/// Appends the requested hero extras for `spec` into `cm`'s existing extras
+/// tint slots and returns the triangles added (`cm.extra_tris` is updated by
+/// the same amount). `HeroExtras.none()` — or any request with every flag
+/// false — adds 0 tris and touches no buffer. Deterministic from `spec` and
+/// the `HeroExtras` parameters (no RNG). The spire and colonnade sit on the
+/// roof plane `spec.h` around `(spec.x, spec.z)` in the building's `yaw`
+/// frame; dome and onion are rotationally symmetric about `(spec.x, spec.z)`
+/// at `spec.h` and ignore `spec.roof`.
+pub fn add_hero_extras(mut cm: CityMesh, spec: BuildingSpec, hx: HeroExtras) -> u64 {
+    let t0 = cm.extra_tris
+    let md = fmin(spec.w, spec.d)
+    if md > 1.0e-6 && spec.h > 1.0e-6 {
+        let xf = xf_new(spec.x, 0.0, spec.z, spec.yaw, 1.0)
+        if hx.spire {
+            let rb = HERO_SPIRE_RADIUS_FRAC * md
+            let hh = if hx.spire_height_m > 0.0 {
+                hx.spire_height_m
+            } else {
+                fmin(md * HERO_SPIRE_AUTO_HEIGHT_FRAC, HERO_SPIRE_MAX_AUTO_H)
+            }
+            let base = xf.pt(0.0, spec.h, 0.0)
+            cm.extra_tris += hero_spire(mut cm.extras[HERO_SLOT_SPIRE], base.x, base.z, spec.h, rb, hh)
+        }
+        if hx.colonnade {
+            let cols = if hx.colonnade_cols == 0u64 { HERO_COLONNADE_COLS } else { hx.colonnade_cols }
+            let ch = if hx.colonnade_height_m > 0.0 {
+                hx.colonnade_height_m
+            } else {
+                fmin(HERO_COLONNADE_HEIGHT_CAP, spec.h * HERO_COLONNADE_HEIGHT_FRAC)
+            }
+            let inset = md * HERO_COLONNADE_INSET_FRAC
+            let hw = fmax(spec.w * 0.5 - inset, 0.05)
+            let hd = fmax(spec.d * 0.5 - inset, 0.05)
+            cm.extra_tris += hero_colonnade(mut cm.extras[HERO_SLOT_COLONNADE], xf, cols, hw, hd, spec.h, ch)
+        }
+        if hx.dome {
+            let r = if hx.dome_radius_m > 0.0 { hx.dome_radius_m } else { md * HERO_DOME_RADIUS_FRAC }
+            let hh = if hx.dome_height_m > 0.0 { hx.dome_height_m } else { r * HERO_DOME_HEIGHT_FRAC }
+            let drum = fmin(ROOF_DOME_DRUM_M, hh * 0.25)
+            let cap_h = hh - drum
+            let lt = dome_lathe(spec.x, spec.z, spec.h, r, drum, cap_h, ROOF_DOME_SEGS, ROOF_DOME_RINGS)
+            cm.extra_tris += push_lathe_tris(mut cm.extras[HERO_SLOT_DOME], lt.view_of())
+        }
+        if hx.onion {
+            let r = if hx.onion_radius_m > 0.0 { hx.onion_radius_m } else { md * HERO_ONION_RADIUS_FRAC }
+            let hh = if hx.onion_height_m > 0.0 { hx.onion_height_m } else { r * HERO_ONION_HEIGHT_RATIO }
+            let lt = onion_lathe(spec.x, spec.z, spec.h, r, hh, ROOF_ONION_SEGS, ROOF_ONION_RINGS)
+            cm.extra_tris += push_lathe_tris(mut cm.extras[HERO_SLOT_ONION], lt.view_of())
+        }
+    }
+    cm.extra_tris - t0
+}
+
+// ---------------------------------------------------------------- bespoke massing hooks
+
+/// One caller-authored hero massing part: a `MeshBuf` (flat-shaded, the same
+/// buffer type the library uses) plus the extras tint slot it is tinted with
+/// (`0 .. EXTRA_SLOTS - 1`; `extra_tint(slot)` gives the colour).
+pub struct BespokePart {
+    pub slot: u64
+    pub mb: MeshBuf
+}
+
+/// Result of `add_bespoke_parts`: `tris` appended into `cm` (also added to
+/// `cm.extra_tris`), `applied` parts accepted, `rejected` parts dropped.
+@derive(Copy, Eq)
+pub struct BespokeApplied {
+    pub tris: u64
+    pub applied: u64
+    pub rejected: u64
+}
+
+/// A bespoke part is valid when: `slot < EXTRA_SLOTS`; `positions.len() % 3
+/// == 0`; `normals.len() == positions.len()`; `uvs.len() == vertex_count * 2`;
+/// `indices.len() % 3 == 0`; every index `< vertex_count`; and every position,
+/// normal and uv coordinate is finite (no NaN / infinity).
+priv fn bespoke_part_valid(p: BespokePart) -> bool {
+    if p.slot >= EXTRA_SLOTS { return false }
+    let mb = p.mb
+    let npos = mb.positions.len()
+    if npos % 3u64 != 0u64 { return false }
+    let nv = npos / 3u64
+    if mb.normals.len() != npos { return false }
+    if mb.uvs.len() != nv * 2u64 { return false }
+    if mb.indices.len() % 3u64 != 0u64 { return false }
+    let i = 0u64
+    while i < mb.indices.len() {
+        if mb.indices[i].to_u64() >= nv { return false }
+        i += 1u64
+    }
+    let a = 0u64
+    while a < npos {
+        if !finite_f32(mb.positions[a]) || !finite_f32(mb.normals[a]) { return false }
+        a += 1u64
+    }
+    let b = 0u64
+    while b < mb.uvs.len() {
+        if !finite_f32(mb.uvs[b]) { return false }
+        b += 1u64
+    }
+    true
+}
+
+/// Finite check for a float value (NaN and +-infinity are rejected).
+priv fn finite_f32(v: f32) -> bool {
+    let d = v.to_f64()
+    d == d && std.f64.abs(d) <= 1.0e30
+}
+
+/// Appends every valid `BespokePart` into `cm.extras[part.slot]` (positions,
+/// normals, uvs copied; indices re-based by the destination vertex count),
+/// adding its triangles to `cm.extra_tris`. Invalid parts are dropped and
+/// counted in `rejected`; `tris` is the total appended. Pure data, no
+/// closures.
+pub fn add_bespoke_parts(mut cm: CityMesh, parts: [BespokePart]) -> BespokeApplied {
+    let t0 = cm.extra_tris
+    let mut_applied = 0u64
+    let mut_rejected = 0u64
+    let i = 0u64
+    while i < parts.len() {
+        let p = parts[i]
+        if bespoke_part_valid(p) {
+            let slot = p.slot
+            let nv = cm.extras[slot].positions.len() / 3u64
+            let mb = p.mb
+            let k = 0u64
+            while k < mb.positions.len() {
+                cm.extras[slot].positions.push(mb.positions[k])
+                k += 1u64
+            }
+            let d = 0u64
+            while d < mb.normals.len() {
+                cm.extras[slot].normals.push(mb.normals[d])
+                d += 1u64
+            }
+            let u = 0u64
+            while u < mb.uvs.len() {
+                cm.extras[slot].uvs.push(mb.uvs[u])
+                u += 1u64
+            }
+            let off = nv.to_u32()
+            let m = 0u64
+            while m < mb.indices.len() {
+                cm.extras[slot].indices.push(mb.indices[m] + off)
+                m += 1u64
+            }
+            cm.extra_tris += mb.indices.len() / 3u64
+            mut_applied += 1u64
+        } else {
+            mut_rejected += 1u64
+        }
+        i += 1u64
+    }
+    BespokeApplied { tris: cm.extra_tris - t0, applied: mut_applied, rejected: mut_rejected }
+}

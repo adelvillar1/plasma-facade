@@ -33,8 +33,14 @@ pub const ROOF_HALF_HIP: u64 = 9
 pub const ROOF_PYRAMID: u64 = 10
 pub const ROOF_CONE: u64 = 11
 pub const ROOF_SPIRE: u64 = 12
+/// Hemispherical dome on a short drum over the inscribed circle of the
+/// footprint (v0.13.0, explicit-tag form only; never auto-assigned).
+pub const ROOF_DOME: u64 = 13
+/// Onion dome (bulbous lathe profile, pointed tip) over the inscribed circle
+/// of the footprint (v0.13.0, explicit-tag form only; never auto-assigned).
+pub const ROOF_ONION: u64 = 14
 pub const ROOF_AUTO: u64 = 99
-pub const ROOF_COUNT: u64 = 13
+pub const ROOF_COUNT: u64 = 15
 
 /// Roof-form id from a typology roof name; unknown names map to flat.
 pub fn roof_id(name: str) -> u64 {
@@ -51,6 +57,8 @@ pub fn roof_id(name: str) -> u64 {
     else if name == "pyramid" { ROOF_PYRAMID }
     else if name == "cone" { ROOF_CONE }
     else if name == "spire" { ROOF_SPIRE }
+    else if name == "dome" { ROOF_DOME }
+    else if name == "onion" { ROOF_ONION }
     else { ROOF_FLAT }
 }
 
@@ -69,6 +77,8 @@ pub fn roof_name(roof: u64) -> str {
     else if roof == ROOF_PYRAMID { "pyramid" }
     else if roof == ROOF_CONE { "cone" }
     else if roof == ROOF_SPIRE { "spire" }
+    else if roof == ROOF_DOME { "dome" }
+    else if roof == ROOF_ONION { "onion" }
     else { "flat" }
 }
 

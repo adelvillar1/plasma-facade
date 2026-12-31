@@ -15,7 +15,24 @@ saw-tooth, mansard roofs with closed overhangs), day-interior layering and
 LOD bands (near / mid / far) — without any model files or textures shipped
 with the app.
 
-Status: **v0.12.0 — seven new OBB roof forms (`ROOF_GAMBREL` 6, `ROOF_SALTBOX` 7, `ROOF_SKILLION` 8, `ROOF_HALF_HIP` 9, `ROOF_PYRAMID` 10, `ROOF_CONE` 11, `ROOF_SPIRE` 12; `ROOF_COUNT` 13) with `obb_gambrel`/`obb_saltbox`/`obb_skillion`/`obb_half_hip`/`obb_pyramid`/`obb_cone`/`obb_spire` meshers, `roof_id`/`roof_name` names (`gambrel`, `saltbox`, `skillion`, `half_hip`, `pyramid`, `cone`, `spire`), complex-footprint fallback list extended, far-LOD prism unchanged (pitched → gable/hip prism). v0.11.0** (Blood 0.0.19; Wave 16 **facade v0.11.0** — two things:
+Status: **v0.13.0 — dome + onion roof forms and hero extras (Wave 17 P4 T4.2).
+Two additions, both additive: (A) **`ROOF_DOME` 13 / `ROOF_ONION` 14**
+(`ROOF_COUNT` 15, `roof_id`/`roof_name` names `dome`/`onion`), lathed roof
+forms on the polygon path — dome = 1.2 m drum + hemisphere of radius
+`min(w, d) * 0.42` (segments 16 × rings 6, **208 tris**), onion = bulbous →
+waist → pointed lathe of radius `min(w, d) * 0.36`, height `1.6 * r`
+(16 × 8, **240 tris**); both explicit-tag only (`default_roof_form` never
+picks them), outward winding, u-around / v-up UVs, centre at the footprint
+(OBB) centre, base at the roof height; (B) **`hero.blood` hero extras**:
+`HeroExtras` / `HeroExtras.none()` / `hero_extras_for(words)` /
+`add_hero_extras(cm, spec, hx) -> u64` (spire 40 tris, colonnade
+`4*cols*16 + 16` tris, dome 208, onion 240 — appended into the existing
+extras tint slots `SLOT_COPPER` / `SLOT_STONE_MID` / `SLOT_SLATE`, no new
+slots, deterministic, no RNG) and the bespoke massing hook `BespokePart` /
+`add_bespoke_parts(cm, parts) -> BespokeApplied { tris, applied, rejected }`
+(validates slot, array shapes, index range and finite coords; appends valid
+parts into `cm.extras[slot]` with re-based indices). 149 tests (11 new in
+`tests/facade_v013_tests.blood`). v0.12.0 — seven new OBB roof forms (`ROOF_GAMBREL` 6, `ROOF_SALTBOX` 7, `ROOF_SKILLION` 8, `ROOF_HALF_HIP` 9, `ROOF_PYRAMID` 10, `ROOF_CONE` 11, `ROOF_SPIRE` 12; `ROOF_COUNT` 13) with `obb_gambrel`/`obb_saltbox`/`obb_skillion`/`obb_half_hip`/`obb_pyramid`/`obb_cone`/`obb_spire` meshers, `roof_id`/`roof_name` names (`gambrel`, `saltbox`, `skillion`, `half_hip`, `pyramid`, `cone`, `spire`), complex-footprint fallback list extended, far-LOD prism unchanged (pitched → gable/hip prism). v0.11.0** (Blood 0.0.19; Wave 16 **facade v0.11.0** — two things:
 (A) **curtain-wall pane fill** for `STYLE_GLASS` towers (`curtain.blood`:
 `CurtainWallOpts`, `curtain_wall_fill` / `curtain_wall_fill_face` ->
 `FacadeFill` with glass + spandrel quads per upper floor, vertical mullion +
@@ -1248,6 +1265,102 @@ sign_word_board_png(word, gstyle, palette, w, h) -> Vec<u8>
   still rotates the 3 baked cells; word cells are addressed through
   `sign_cell_kind(i)` / `sign_cell_word(i)` / `sign_cell_rect(i)`.
 
+### v0.13.0 dome + onion roof forms and hero extras (Wave 17 P4 T4.2)
+
+**Roof forms (`styles.blood`, `poly.blood`).** `ROOF_DOME = 13`,
+`ROOF_ONION = 14`, `ROOF_COUNT = 15`; `roof_id("dome") == ROOF_DOME`,
+`roof_id("onion") == ROOF_ONION`, `roof_name` inverse. Both are
+**explicit-tag forms only** — `default_roof_form` never returns them and
+`ROOF_AUTO` resolves exactly as in v0.12.0. Polygon dispatch
+(`add_building_polygon`, near/mid bands): both emit a lathe into
+`cm.pitched[style]` with `pitched_tris` = 208 (dome) / 240 (onion) and
+`roof_used` = the form (`fallback = false`); a complex footprint
+(`fill < 0.90`) routes like the other OBB forms (brick/render/siding/house
+→ DF hip, others → flat + `fallback = true`), and far LOD keeps the existing
+gable/hip prism. The **box path (`add_building`) has no roof-form dispatch**
+(`spec.roof` is ignored there, pre-existing — KI-69), so dome/onion apply to
+polygon buildings only.
+
+```
+ROOF_DOME_RADIUS_FRAC = 0.42   ROOF_DOME_DRUM_M = 1.2
+ROOF_DOME_SEGS = 16            ROOF_DOME_RINGS = 6
+ROOF_ONION_RADIUS_FRAC = 0.36  ROOF_ONION_HEIGHT_RATIO = 1.6
+ROOF_ONION_SEGS = 16           ROOF_ONION_RINGS = 8
+dome_radius_for(o: Obb) -> f64      // min(w, d) * 0.42, capped at half-min
+dome_height_for(r) -> f64           // 1.2 + r (drum + hemisphere)
+onion_radius_for(o: Obb) -> f64     // min(w, d) * 0.36
+onion_height_for(r) -> f64          // 1.6 * r
+dome_lathe(cx, cz, y0, r, drum_h, dome_h, segs, rings) -> Vec<LatheTri>
+onion_lathe(cx, cz, y0, r, height, segs, rings) -> Vec<LatheTri>
+push_lathe_tris(mut mb: MeshBuf, tris: [LatheTri]) -> u64
+obb_dome(o: Obb, y_eave, mut tris: Vec<Tri3>) -> ()
+obb_onion(o: Obb, y_eave, mut tris: Vec<Tri3>) -> ()
+```
+
+- **dome**: hemispherical dome of radius `r` on a 1.2 m cylindrical drum,
+  centre at the OBB centre, base at the roof height; total height `1.2 + r`;
+  **208 tris** (16 segments, 6 hemisphere rings + apex fan, 1 drum band).
+- **onion**: lathe profile bulbous base → widest at 25 % → waist → pointed
+  tip, radius `r`, height `1.6·r`; **240 tris** (16 segments, 8 rings + apex
+  fan).
+- Winding: every triangle is oriented outward (radial `desired` per segment);
+  UVs are **u around** (`u = (i / segs) * round(2πr / 4)` repeats) and
+  **v up** (`v = (y - eave) / 4`, the pitched-roof metre scale). Both forms
+  stay inside the inscribed circle (`max radius = r ≤ 0.42·min(w, d) ≤
+  0.5·min(w, d)`), min y = eave, max y = eave + height; deterministic.
+  No flat cap under them (they sit on the roof plane).
+
+**Hero extras (`hero.blood`, namespace `facade`).** Append-only extras for
+the landmark / hero-building tier, drawn into the existing extras tint slots
+(no new slots; `EXTRA_SLOTS` stays 17):
+
+```
+HeroExtras { spire, spire_height_m, colonnade, colonnade_cols,
+             colonnade_height_m, dome, dome_radius_m, dome_height_m,
+             onion, onion_radius_m, onion_height_m }
+HeroExtras.none() -> HeroExtras                      // all false / 0
+hero_extras_for(words: [str]) -> HeroExtras          // "spire" | "colonnade" | "dome" | "onion"
+add_hero_extras(mut cm: CityMesh, spec: BuildingSpec, hx: HeroExtras) -> u64
+BespokePart { slot: u64, mb: MeshBuf }
+BespokeApplied { tris: u64, applied: u64, rejected: u64 }
+add_bespoke_parts(mut cm: CityMesh, parts: [BespokePart]) -> BespokeApplied
+```
+
+- **spire** → `SLOT_COPPER` (`HERO_SLOT_SPIRE`): tapered octagonal spire on
+  the roof centre `(spec.x, spec.z)` from `spec.h`, base radius
+  `min(w, d) * 0.25` (`HERO_SPIRE_RADIUS_FRAC`), height `spire_height_m`
+  (0 → `min(w, d) * 1.6`, capped 40 m), rings at 0 / 35 % / 70 % + apex,
+  **40 tris** (`HERO_SPIRE_SEGS = 8`). Yaw frame: the spire axis is the
+  building centre.
+- **colonnade** → `SLOT_STONE_MID` (`HERO_SLOT_COLONNADE`): `colonnade_cols`
+  columns per side (0 → 6) on the 4 sides of the inset rectangle
+  (`inset = min(w, d) * 0.08`), each an 8-gon prism from `spec.h` to
+  `+colonnade_height_m` (0 → `min(6.0, spec.h * 0.18)`), plus an entablature
+  band on top (`+0.36` m up, 0.24 m out, 16 tris). **`4*cols*16 + 16` tris**
+  (≤ `cols*4*24` for every `cols ≥ 1`); deterministic spacing
+  `t = (k + 0.5) / cols`.
+- **dome** → `SLOT_COPPER` (`HERO_SLOT_DOME`): reuses `dome_lathe` at
+  `spec.h` centred on `(spec.x, spec.z)`, radius `dome_radius_m` (0 →
+  `min(w, d) * 0.30`), height `dome_height_m` (0 → `radius * 0.9`; drum =
+  `min(1.2, height * 0.25)`, cap = the rest), **208 tris**; ignores
+  `spec.roof`.
+- **onion** → `SLOT_SLATE` (`HERO_SLOT_ONION`): reuses `onion_lathe`,
+  radius `onion_radius_m` (0 → `min(w, d) * 0.26`), height `onion_height_m`
+  (0 → `radius * 1.6`), **240 tris**; ignores `spec.roof`.
+- `HeroExtras.none()` or every flag false → **0 tris**, no buffer touched.
+  `add_hero_extras` returns the tris added and adds them to `cm.extra_tris`
+  (so `city_mesh_tris` stays consistent). Deterministic from `spec` + `hx`
+  (no RNG).
+- **Bespoke massing hook**: `add_bespoke_parts` validates each
+  `BespokePart` — `slot < EXTRA_SLOTS`, `positions.len() % 3 == 0`,
+  `normals.len() == positions.len()`, `uvs.len() == vertex_count * 2`,
+  `indices.len() % 3 == 0`, every index `< vertex_count`, and every
+  position / normal / uv finite (NaN and ±inf rejected). Valid parts are
+  appended into `cm.extras[slot]` (indices re-based by the destination
+  vertex count) and counted into `cm.extra_tris`; invalid parts are dropped.
+  Returns `BespokeApplied { tris, applied, rejected }` (pure data, no
+  closures).
+
 ### Textures (`textures.blood`, `storefront.blood`, `facade.blood`)
 
 Tile layout constants: `TILE_W = TILE_H = 1024`, `WALL_CELL = 256`,
@@ -1740,7 +1853,25 @@ let split = facade.wall_mask_split(facade.orm_texture(s, v), s, v)   // orm_pane
 blood check . && BLOOD_NO_VERDICT_CACHE=1 blood test .
 ```
 
-137 tests: 109 pre-v0.9.0 (103 in `tests/facade_tests.blood` + 6 v0.8.0
+Run from the **package root** (this repo): the fixture tests read
+`tests/fixtures/...` relative to the package root, so `blood test .` from
+inside `tests/` fails 54 fixture tests with `IoError` (pre-existing, KI-68).
+
+149 tests: 11 v0.13.0 tests in `tests/facade_v013_tests.blood` (version
+0.13.0 / `package.blood` / `ROOF_COUNT` 15 / dome+onion name round-trip and
+never auto-assigned; dome 208 tris and onion 240 tris — inscribed-circle
+radius, bounds inside the footprint radius, min y >= eave, max y = eave +
+expected height, outward winding, determinism; polygon dispatch with
+u-around / v-up UVs and radial normals; hero extras `none()` no-op, flag
+gating, `hero_extras_for` word mapping, spire 40 tris to eave + height on
+the roof centre (auto + explicit), colonnade `4*cols*16+16` tris with
+`4*cols` columns on the inset perimeter + entablature and budget, hero dome
+208 / onion 240 slots `SLOT_COPPER` / `SLOT_SLATE` with explicit overrides,
+all four together on a yawed building; bespoke parts valid append with
+re-based indices and slot / index / NaN / uv-length rejection + totals;
+regression: zero `HeroExtras` leaves the polygon building unchanged and
+`default_roof_form` never returns dome/onion) + 109 pre-v0.9.0 (103 in
+`tests/facade_tests.blood` + 6 v0.8.0
 tests in `tests/facade_v08_tests.blood`) + 6 v0.9.0 tests in
 `tests/facade_v09_tests.blood` (kit atlas fixtures: 4 map dims/sha256, 21
 cells JSON/TSV, emissive sign cells, SOURCES; kit rect table +

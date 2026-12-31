@@ -27,11 +27,13 @@
 /// masks, mask split), `kits.blood` (kit atlas, 15-word sign atlas, rects,
 /// element_for), `units.blood` (recessed kit units + placement), `curtain.blood`
 /// (v0.11.0 curtain-wall pane fill for `STYLE_GLASS` towers: glass + spandrel
-/// quads with mullion/transom strips, metre UVs, material split, `pane_var`).
+/// quads with mullion/transom strips, metre UVs, material split, `pane_var`),
+/// `hero.blood` (v0.13.0 hero extras: `HeroExtras`, `hero_extras_for`,
+/// `add_hero_extras`, `BespokePart`, `add_bespoke_parts`).
 namespace facade
 
 /// Library version string.
-pub fn version() -> str { "0.11.0" }
+pub fn version() -> str { "0.13.0" }
 
 // ---------------------------------------------------------------- texture set
 
