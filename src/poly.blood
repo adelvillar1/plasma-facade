@@ -819,6 +819,177 @@ pub fn obb_mansard(o: Obb, y_eave: f64, inset: f64, hm: f64, mut tris: Vec<Tri3>
     push_quad_up(mut tris, obb_v3(o, -bw, bd, yt), obb_v3(o, bw, bd, yt), obb_v3(o, bw, -bd, yt), obb_v3(o, -bw, -bd, yt))
 }
 
+/// Gambrel (barn) roof on the OBB: steep lower slopes, knee break, gentler
+/// upper slopes, gable end caps, soffit. Profile across `v`; ridge along `u`.
+pub fn obb_gambrel(o: Obb, y_eave: f64, pitch: f64, ovh: f64, mut tris: Vec<Tri3>, mut under: Vec<Tri3>) -> () {
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let we = hw + ovh
+    let de = hd + ovh
+    let ye = y_eave - ovh * pitch
+    let kv = hd * 0.55
+    let ky = y_eave + hd * 0.55 * pitch * 1.25
+    let yr = ky + hd * 0.45 * pitch * 0.70
+    // lower (steep) slopes
+    push_quad_up(mut tris, obb_v3(o, -we, de, ye), obb_v3(o, we, de, ye), obb_v3(o, we, kv, ky), obb_v3(o, -we, kv, ky))
+    push_quad_up(mut tris, obb_v3(o, we, -de, ye), obb_v3(o, -we, -de, ye), obb_v3(o, -we, -kv, ky), obb_v3(o, we, -kv, ky))
+    // upper (gentle) slopes
+    push_quad_up(mut tris, obb_v3(o, -we, kv, ky), obb_v3(o, we, kv, ky), obb_v3(o, we, 0.0, yr), obb_v3(o, -we, 0.0, yr))
+    push_quad_up(mut tris, obb_v3(o, we, -kv, ky), obb_v3(o, -we, -kv, ky), obb_v3(o, -we, 0.0, yr), obb_v3(o, we, 0.0, yr))
+    // gable end caps (pentagon profile fan)
+    let e1 = obb_v3(o, we, de, ye)
+    let k1 = obb_v3(o, we, kv, ky)
+    let r1 = obb_v3(o, we, 0.0, yr)
+    let k2 = obb_v3(o, we, -kv, ky)
+    let e2 = obb_v3(o, we, -de, ye)
+    let du = obb_dir_u(o, 1.0)
+    push_tri_dir(mut tris, e1, k1, r1, du)
+    push_tri_dir(mut tris, e1, r1, k2, du)
+    push_tri_dir(mut tris, e1, k2, e2, du)
+    let f1 = obb_v3(o, -we, de, ye)
+    let l1 = obb_v3(o, -we, kv, ky)
+    let lr = obb_v3(o, -we, 0.0, yr)
+    let l2 = obb_v3(o, -we, -kv, ky)
+    let f2 = obb_v3(o, -we, -de, ye)
+    let dl = obb_dir_u(o, -1.0)
+    push_tri_dir(mut tris, f1, lr, l1, dl)
+    push_tri_dir(mut tris, f1, l2, lr, dl)
+    push_tri_dir(mut tris, f1, f2, l2, dl)
+    if ovh > 1.0e-6 { push_roof_underside(mut under, o, we, de, ye) }
+}
+
+/// Saltbox roof: asymmetric gable with the ridge shifted toward one long side
+/// (30 % of the depth on the short slope, 70 % on the long slope).
+pub fn obb_saltbox(o: Obb, y_eave: f64, pitch: f64, ovh: f64, mut tris: Vec<Tri3>, mut under: Vec<Tri3>) -> () {
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let we = hw + ovh
+    let de = hd + ovh
+    let ye = y_eave - ovh * pitch
+    let rv = -hd * 0.20
+    let yr = y_eave + hd * pitch
+    // long slope (+v side, shallow) and short slope (-v side, steep)
+    push_quad_up(mut tris, obb_v3(o, -we, de, ye), obb_v3(o, we, de, ye), obb_v3(o, we, rv, yr), obb_v3(o, -we, rv, yr))
+    push_quad_up(mut tris, obb_v3(o, we, -de, ye), obb_v3(o, -we, -de, ye), obb_v3(o, -we, rv, yr), obb_v3(o, we, rv, yr))
+    // end caps
+    let a1 = obb_v3(o, we, de, ye)
+    let a2 = obb_v3(o, we, rv, yr)
+    let a3 = obb_v3(o, we, -de, ye)
+    push_tri_dir(mut tris, a1, a2, a3, obb_dir_u(o, 1.0))
+    let b1 = obb_v3(o, -we, de, ye)
+    let b2 = obb_v3(o, -we, rv, yr)
+    let b3 = obb_v3(o, -we, -de, ye)
+    push_tri_dir(mut tris, b1, b3, b2, obb_dir_u(o, -1.0))
+    if ovh > 1.0e-6 { push_roof_underside(mut under, o, we, de, ye) }
+}
+
+/// Skillion (mono-pitch shed) roof: single slope rising toward -v, with end
+/// triangles and soffit. `pitch` is the rise per metre across the full depth.
+pub fn obb_skillion(o: Obb, y_eave: f64, pitch: f64, ovh: f64, mut tris: Vec<Tri3>, mut under: Vec<Tri3>) -> () {
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let we = hw + ovh
+    let de = hd + ovh
+    let ye = y_eave - ovh * pitch
+    let yh = ye + (de * 2.0) * pitch
+    // slope from low eave (+v) to high eave (-v)
+    push_quad_up(mut tris, obb_v3(o, -we, de, ye), obb_v3(o, we, de, ye), obb_v3(o, we, -de, yh), obb_v3(o, -we, -de, yh))
+    // end triangles (vertical gap fill at u = +/-we)
+    let p0 = obb_v3(o, we, -de, ye)
+    push_tri_dir(mut tris, p0, obb_v3(o, we, de, ye), obb_v3(o, we, -de, yh), obb_dir_u(o, 1.0))
+    let q0 = obb_v3(o, -we, -de, ye)
+    push_tri_dir(mut tris, q0, obb_v3(o, -we, -de, yh), obb_v3(o, -we, de, ye), obb_dir_u(o, -1.0))
+    if ovh > 1.0e-6 { push_roof_underside(mut under, o, we, de, ye) }
+}
+
+/// Half-hipped (jerkinhead) roof: gable slopes with short, steep hip ends.
+pub fn obb_half_hip(o: Obb, y_eave: f64, pitch: f64, ovh: f64, mut tris: Vec<Tri3>, mut under: Vec<Tri3>) -> () {
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let we = hw + ovh
+    let de = hd + ovh
+    let ye = y_eave - ovh * pitch
+    let yr = y_eave + hd * pitch
+    let k = hd * 0.45
+    let rl = fmax_f(0.0, hw - k)
+    // main slopes (ridge shortened by k at each end)
+    push_quad_up(mut tris, obb_v3(o, -we, de, ye), obb_v3(o, we, de, ye), obb_v3(o, rl, 0.0, yr), obb_v3(o, -rl, 0.0, yr))
+    push_quad_up(mut tris, obb_v3(o, we, -de, ye), obb_v3(o, -we, -de, ye), obb_v3(o, -rl, 0.0, yr), obb_v3(o, rl, 0.0, yr))
+    // short steep hip ends
+    push_tri_up(mut tris, obb_v3(o, we, de, ye), obb_v3(o, rl, 0.0, yr), obb_v3(o, we, -de, ye))
+    push_tri_up(mut tris, obb_v3(o, -we, de, ye), obb_v3(o, -we, -de, ye), obb_v3(o, -rl, 0.0, yr))
+    if ovh > 1.0e-6 { push_roof_underside(mut under, o, we, de, ye) }
+}
+
+/// Pyramidal roof: four triangles from the eave rectangle to a centre apex.
+pub fn obb_pyramid(o: Obb, y_eave: f64, pitch: f64, ovh: f64, mut tris: Vec<Tri3>, mut under: Vec<Tri3>) -> () {
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let we = hw + ovh
+    let de = hd + ovh
+    let ye = y_eave - ovh * pitch
+    let yr = y_eave + fmax_f(hd, 0.15) * pitch
+    let ap = obb_v3(o, 0.0, 0.0, yr)
+    let a = obb_v3(o, -we, de, ye)
+    let b = obb_v3(o, we, de, ye)
+    let c = obb_v3(o, we, -de, ye)
+    let d = obb_v3(o, -we, -de, ye)
+    push_tri_up(mut tris, a, b, ap)
+    push_tri_up(mut tris, b, c, ap)
+    push_tri_up(mut tris, c, d, ap)
+    push_tri_up(mut tris, d, a, ap)
+    if ovh > 1.0e-6 { push_roof_underside(mut under, o, we, de, ye) }
+}
+
+/// Cone roof over a round tower footprint (8-gon inscribed in the OBB's minor
+/// half-size + overhang), apex at `y_eave + r * 1.6 * pitch`.
+pub fn obb_cone(o: Obb, y_eave: f64, pitch: f64, ovh: f64, mut tris: Vec<Tri3>, mut under: Vec<Tri3>) -> () {
+    let hd = o.h * 0.5
+    let hw = o.w * 0.5
+    let rb = fmax_f(0.5, fmin_f(hw, hd))
+    let re = rb + ovh
+    let ye = y_eave - ovh * pitch
+    let apex_y = y_eave + re * 1.6 * pitch
+    let ap = obb_v3(o, 0.0, 0.0, apex_y)
+    let n = 8u64
+    let ring = Vec.with_capacity<V3>(n)
+    let i = 0u64
+    while i < n {
+        let a0 = (i.to_f64() / n.to_f64()) * 6.283185307179586
+        ring.push(obb_v3(o, re * std.f64.cos(a0), re * std.f64.sin(a0), ye))
+        i += 1u64
+    }
+    let j = 0u64
+    while j < n {
+        let p0 = ring[j]
+        let p1 = ring[(j + 1u64) % n]
+        push_tri_up(mut tris, p0.clone(), p1.clone(), ap.clone())
+        j += 1u64
+    }
+    if ovh > 1.0e-6 { push_roof_underside(mut under, o, hw + ovh, rb + ovh, ye) }
+}
+
+/// Spire roof: tall square pyramid on a small base (min half-size * 0.85),
+/// height `max(2.5, base * 4)`. Meant for towers/churches.
+pub fn obb_spire(o: Obb, y_eave: f64, pitch: f64, ovh: f64, mut tris: Vec<Tri3>, mut under: Vec<Tri3>) -> () {
+    let hw = o.w * 0.5
+    let hd = o.h * 0.5
+    let _ = pitch
+    let s = fmax_f(0.3, fmin_f(hw, hd) * 0.85)
+    let h = fmax_f(2.5, s * 4.0)
+    let ye = y_eave - ovh * 0.5
+    let ap = obb_v3(o, 0.0, 0.0, y_eave + h)
+    let a = obb_v3(o, -s, s, ye)
+    let b = obb_v3(o, s, s, ye)
+    let c = obb_v3(o, s, -s, ye)
+    let d = obb_v3(o, -s, -s, ye)
+    push_tri_up(mut tris, a, b, ap)
+    push_tri_up(mut tris, b, c, ap)
+    push_tri_up(mut tris, c, d, ap)
+    push_tri_up(mut tris, d, a, ap)
+    if ovh > 1.0e-6 { push_roof_underside(mut under, o, s + ovh, s + ovh, ye) }
+}
+
 // ---------------------------------------------------------------- roof checker
 
 pub struct RoofCheck {
@@ -2292,7 +2463,9 @@ pub fn add_building_polygon(mut cm: CityMesh, rings: [Vec<P2>], spec: BuildingSp
     }
     // a gable/hip/saw/mansard roof requires a near-rectangular footprint
     if !far && o.area > 1.0e-9 {
-        if (mut_roof == ROOF_GABLE || mut_roof == ROOF_HIP || mut_roof == ROOF_SAW_TOOTH || mut_roof == ROOF_MANSARD) && fill < 0.90 {
+        if (mut_roof == ROOF_GABLE || mut_roof == ROOF_HIP || mut_roof == ROOF_SAW_TOOTH || mut_roof == ROOF_MANSARD
+            || mut_roof == ROOF_GAMBREL || mut_roof == ROOF_SALTBOX || mut_roof == ROOF_SKILLION
+            || mut_roof == ROOF_HALF_HIP || mut_roof == ROOF_PYRAMID || mut_roof == ROOF_CONE || mut_roof == ROOF_SPIRE) && fill < 0.90 {
             // complex footprint: complex hips use the distance-field generator
             if style == STYLE_BRICK || style == STYLE_RENDER || style == STYLE_SIDING || house {
                 mut_roof = ROOF_DF_HIP
@@ -2441,6 +2614,62 @@ pub fn add_building_polygon(mut cm: CityMesh, rings: [Vec<P2>], spec: BuildingSp
         obb_mansard(o, h, 0.9, 2.2, mut mn)
         push_roof_tris(mut cm.pitched[style], mn.view_of(), 1u64)
         mut_pitched_tris = mn.len()
+    } else if mut_roof == ROOF_GAMBREL {
+        let gm = Vec.with_capacity<Tri3>(24u64)
+        let un = Vec.with_capacity<Tri3>(4u64)
+        obb_gambrel(o, h, pitch, ovh, mut gm, mut un)
+        push_roof_tris(mut cm.pitched[style], gm.view_of(), 1u64)
+        push_roof_tris(mut cm.roofs[style], un.view_of(), 0u64)
+        mut_pitched_tris = gm.len()
+        mut_raw_roof_tris = un.len()
+    } else if mut_roof == ROOF_SALTBOX {
+        let sb = Vec.with_capacity<Tri3>(16u64)
+        let un = Vec.with_capacity<Tri3>(4u64)
+        obb_saltbox(o, h, pitch, ovh, mut sb, mut un)
+        push_roof_tris(mut cm.pitched[style], sb.view_of(), 1u64)
+        push_roof_tris(mut cm.roofs[style], un.view_of(), 0u64)
+        mut_pitched_tris = sb.len()
+        mut_raw_roof_tris = un.len()
+    } else if mut_roof == ROOF_SKILLION {
+        let sk = Vec.with_capacity<Tri3>(12u64)
+        let un = Vec.with_capacity<Tri3>(4u64)
+        obb_skillion(o, h, pitch, ovh, mut sk, mut un)
+        push_roof_tris(mut cm.pitched[style], sk.view_of(), 1u64)
+        push_roof_tris(mut cm.roofs[style], un.view_of(), 0u64)
+        mut_pitched_tris = sk.len()
+        mut_raw_roof_tris = un.len()
+    } else if mut_roof == ROOF_HALF_HIP {
+        let hh = Vec.with_capacity<Tri3>(12u64)
+        let un = Vec.with_capacity<Tri3>(4u64)
+        obb_half_hip(o, h, pitch, ovh, mut hh, mut un)
+        push_roof_tris(mut cm.pitched[style], hh.view_of(), 1u64)
+        push_roof_tris(mut cm.roofs[style], un.view_of(), 0u64)
+        mut_pitched_tris = hh.len()
+        mut_raw_roof_tris = un.len()
+    } else if mut_roof == ROOF_PYRAMID {
+        let py = Vec.with_capacity<Tri3>(8u64)
+        let un = Vec.with_capacity<Tri3>(4u64)
+        obb_pyramid(o, h, pitch, ovh, mut py, mut un)
+        push_roof_tris(mut cm.pitched[style], py.view_of(), 1u64)
+        push_roof_tris(mut cm.roofs[style], un.view_of(), 0u64)
+        mut_pitched_tris = py.len()
+        mut_raw_roof_tris = un.len()
+    } else if mut_roof == ROOF_CONE {
+        let cn = Vec.with_capacity<Tri3>(16u64)
+        let un = Vec.with_capacity<Tri3>(4u64)
+        obb_cone(o, h, pitch, ovh, mut cn, mut un)
+        push_roof_tris(mut cm.pitched[style], cn.view_of(), 1u64)
+        push_roof_tris(mut cm.roofs[style], un.view_of(), 0u64)
+        mut_pitched_tris = cn.len()
+        mut_raw_roof_tris = un.len()
+    } else if mut_roof == ROOF_SPIRE {
+        let sp = Vec.with_capacity<Tri3>(8u64)
+        let un = Vec.with_capacity<Tri3>(4u64)
+        obb_spire(o, h, pitch, ovh, mut sp, mut un)
+        push_roof_tris(mut cm.pitched[style], sp.view_of(), 1u64)
+        push_roof_tris(mut cm.roofs[style], un.view_of(), 0u64)
+        mut_pitched_tris = sp.len()
+        mut_raw_roof_tris = un.len()
     } else {
         mut_roof_used = ROOF_FLAT
         let (ft, _ok) = flat_roof_holes(ring, holes.view_of(), h)

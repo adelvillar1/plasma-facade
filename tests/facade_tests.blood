@@ -4981,13 +4981,17 @@ priv fn t_poly_spec(style: u64, h: f64, roof: u64, lod: u64, house: bool, seed: 
 }
 
 test "v0.6.0 style/roof/family constants match typology names" {
-    assert STYLE_COUNT == 7u64 && ROOF_COUNT == 6u64
+    assert STYLE_COUNT == 7u64 && ROOF_COUNT == 13u64
     assert STYLE_SIDING == 6u64 && style_name(STYLE_SIDING) == "siding"
     assert style_id("siding") == STYLE_SIDING
     assert roof_id("flat") == ROOF_FLAT && roof_id("gable") == ROOF_GABLE
     assert roof_id("hip") == ROOF_HIP && roof_id("saw_tooth") == ROOF_SAW_TOOTH
     assert roof_id("mansard") == ROOF_MANSARD && roof_id("df_hip") == ROOF_DF_HIP
     assert roof_id("unknown") == ROOF_FLAT
+    assert roof_id("gambrel") == ROOF_GAMBREL && roof_id("saltbox") == ROOF_SALTBOX
+    assert roof_id("skillion") == ROOF_SKILLION && roof_id("half_hip") == ROOF_HALF_HIP
+    assert roof_id("pyramid") == ROOF_PYRAMID && roof_id("cone") == ROOF_CONE
+    assert roof_id("spire") == ROOF_SPIRE
     let r = 0u64
     while r < ROOF_COUNT {
         assert roof_id(roof_name(r)) == r
@@ -6261,5 +6265,96 @@ test "v0.7.0 995 real rings: 0 extras >2.6 m, roof_check ok 995/995, structural 
         assert bad_outside == 0u64 && bad_cross == 0u64 && bad_h == 0u64 && bad_nm == 0u64
         assert bad_area == 0u64 && bad_len == 0u64 && bad_open == 0u64
         assert big_rings >= 100u64 && max_abs_all >= 256.0
+    }
+}
+
+test "v0.12.0 seven new OBB roof forms: geometry, roof_check, dispatch" {
+    let ring = t_rect_ring(12.0, 9.0)
+    let o = min_area_rect(ring.view_of())
+    let y0 = 9.0f64
+    let pitch = 0.70f64
+
+    // Each form with zero overhang covers the rectangular footprint: roof_check ok.
+    let gm = Vec.with_capacity<Tri3>(24u64)
+    let gmu = Vec.with_capacity<Tri3>(4u64)
+    obb_gambrel(o, y0, pitch, 0.0, mut gm, mut gmu)
+    assert gm.len() == 14u64
+    let rc_g = roof_check(ring.view_of(), gm.view_of(), y0)
+    assert rc_g.ok && rc_g.outside == 0u64
+
+    let sb = Vec.with_capacity<Tri3>(16u64)
+    let sbu = Vec.with_capacity<Tri3>(4u64)
+    obb_saltbox(o, y0, pitch, 0.0, mut sb, mut sbu)
+    assert sb.len() == 6u64
+    let rc_s = roof_check(ring.view_of(), sb.view_of(), y0)
+    assert rc_s.ok && rc_s.outside == 0u64
+
+    let sk = Vec.with_capacity<Tri3>(12u64)
+    let sku = Vec.with_capacity<Tri3>(4u64)
+    obb_skillion(o, y0, pitch, 0.0, mut sk, mut sku)
+    assert sk.len() == 4u64
+    // Skillion boundary rises above the eave, so roof_check's boundary-height
+    // criterion does not apply; it must still stay inside the footprint.
+    let rc_k = roof_check(ring.view_of(), sk.view_of(), y0)
+    assert rc_k.outside == 0u64
+
+    let hh = Vec.with_capacity<Tri3>(12u64)
+    let hhu = Vec.with_capacity<Tri3>(4u64)
+    obb_half_hip(o, y0, pitch, 0.0, mut hh, mut hhu)
+    assert hh.len() == 6u64
+    let rc_h = roof_check(ring.view_of(), hh.view_of(), y0)
+    assert rc_h.ok && rc_h.outside == 0u64
+
+    let py = Vec.with_capacity<Tri3>(8u64)
+    let pyu = Vec.with_capacity<Tri3>(4u64)
+    obb_pyramid(o, y0, pitch, 0.0, mut py, mut pyu)
+    assert py.len() == 4u64
+    let rc_p = roof_check(ring.view_of(), py.view_of(), y0)
+    assert rc_p.ok && rc_p.outside == 0u64
+
+    // Cone (8-gon round roof) and spire (tall square pyramid): counts and
+    // apex heights; no ring coverage check (circular/smaller footprints).
+    let cn = Vec.with_capacity<Tri3>(16u64)
+    let cnu = Vec.with_capacity<Tri3>(4u64)
+    obb_cone(o, y0, pitch, 0.25, mut cn, mut cnu)
+    assert cn.len() == 8u64
+    let sp = Vec.with_capacity<Tri3>(8u64)
+    let spu = Vec.with_capacity<Tri3>(4u64)
+    obb_spire(o, y0, pitch, 0.25, mut sp, mut spu)
+    assert sp.len() == 4u64
+    // Spire apex sits well above the cone apex for the same footprint.
+    let mut_sp_top = 0.0f64
+    let mut_cn_top = 0.0f64
+    let i = 0u64
+    while i < sp.len() {
+        let t = sp[i]
+        mut_sp_top = std.f64.max(mut_sp_top, std.f64.max(t.a.y, std.f64.max(t.b.y, t.c.y)))
+        i += 1u64
+    }
+    let j = 0u64
+    while j < cn.len() {
+        let t = cn[j]
+        mut_cn_top = std.f64.max(mut_cn_top, std.f64.max(t.a.y, std.f64.max(t.b.y, t.c.y)))
+        j += 1u64
+    }
+    assert mut_sp_top > y0 + 2.5
+    assert mut_cn_top > y0 + 1.0
+    assert mut_sp_top > mut_cn_top
+
+    // Dispatch through add_building_polygon: every new form is used as-is on a
+    // near-rectangular footprint, with pitched tris and no flat fallback.
+    let forms = [ROOF_GAMBREL, ROOF_SALTBOX, ROOF_SKILLION, ROOF_HALF_HIP, ROOF_PYRAMID, ROOF_CONE, ROOF_SPIRE]
+    let f = 0u64
+    while f < forms.len() {
+        let form = forms[f]
+        let mut_cm = city_mesh_new()
+        let rings = Vec.with_capacity<Vec<P2>>(1u64)
+        rings.push(ring.clone())
+        let st = add_building_polygon(mut mut_cm, rings.view_of(), t_poly_spec(STYLE_SIDING, 6.0, form, LOD_NEAR, true, 7u64 + f))
+        assert st.roof_used == form
+        assert st.pitched_tris > 0u64
+        assert !st.fallback
+        assert st.total_tris > st.wall_tris
+        f += 1u64
     }
 }

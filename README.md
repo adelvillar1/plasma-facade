@@ -15,7 +15,7 @@ saw-tooth, mansard roofs with closed overhangs), day-interior layering and
 LOD bands (near / mid / far) — without any model files or textures shipped
 with the app.
 
-Status: **v0.11.0** (Blood 0.0.19; Wave 16 **facade v0.11.0** — two things:
+Status: **v0.12.0 — seven new OBB roof forms (`ROOF_GAMBREL` 6, `ROOF_SALTBOX` 7, `ROOF_SKILLION` 8, `ROOF_HALF_HIP` 9, `ROOF_PYRAMID` 10, `ROOF_CONE` 11, `ROOF_SPIRE` 12; `ROOF_COUNT` 13) with `obb_gambrel`/`obb_saltbox`/`obb_skillion`/`obb_half_hip`/`obb_pyramid`/`obb_cone`/`obb_spire` meshers, `roof_id`/`roof_name` names (`gambrel`, `saltbox`, `skillion`, `half_hip`, `pyramid`, `cone`, `spire`), complex-footprint fallback list extended, far-LOD prism unchanged (pitched → gable/hip prism). v0.11.0** (Blood 0.0.19; Wave 16 **facade v0.11.0** — two things:
 (A) **curtain-wall pane fill** for `STYLE_GLASS` towers (`curtain.blood`:
 `CurtainWallOpts`, `curtain_wall_fill` / `curtain_wall_fill_face` ->
 `FacadeFill` with glass + spandrel quads per upper floor, vertical mullion +

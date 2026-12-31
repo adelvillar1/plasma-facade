@@ -26,8 +26,15 @@ pub const ROOF_HIP: u64 = 2
 pub const ROOF_SAW_TOOTH: u64 = 3
 pub const ROOF_MANSARD: u64 = 4
 pub const ROOF_DF_HIP: u64 = 5
+pub const ROOF_GAMBREL: u64 = 6
+pub const ROOF_SALTBOX: u64 = 7
+pub const ROOF_SKILLION: u64 = 8
+pub const ROOF_HALF_HIP: u64 = 9
+pub const ROOF_PYRAMID: u64 = 10
+pub const ROOF_CONE: u64 = 11
+pub const ROOF_SPIRE: u64 = 12
 pub const ROOF_AUTO: u64 = 99
-pub const ROOF_COUNT: u64 = 6
+pub const ROOF_COUNT: u64 = 13
 
 /// Roof-form id from a typology roof name; unknown names map to flat.
 pub fn roof_id(name: str) -> u64 {
@@ -37,6 +44,13 @@ pub fn roof_id(name: str) -> u64 {
     else if name == "saw_tooth" { ROOF_SAW_TOOTH }
     else if name == "mansard" { ROOF_MANSARD }
     else if name == "df_hip" { ROOF_DF_HIP }
+    else if name == "gambrel" { ROOF_GAMBREL }
+    else if name == "saltbox" { ROOF_SALTBOX }
+    else if name == "skillion" { ROOF_SKILLION }
+    else if name == "half_hip" { ROOF_HALF_HIP }
+    else if name == "pyramid" { ROOF_PYRAMID }
+    else if name == "cone" { ROOF_CONE }
+    else if name == "spire" { ROOF_SPIRE }
     else { ROOF_FLAT }
 }
 
@@ -48,6 +62,13 @@ pub fn roof_name(roof: u64) -> str {
     else if roof == ROOF_SAW_TOOTH { "saw_tooth" }
     else if roof == ROOF_MANSARD { "mansard" }
     else if roof == ROOF_DF_HIP { "df_hip" }
+    else if roof == ROOF_GAMBREL { "gambrel" }
+    else if roof == ROOF_SALTBOX { "saltbox" }
+    else if roof == ROOF_SKILLION { "skillion" }
+    else if roof == ROOF_HALF_HIP { "half_hip" }
+    else if roof == ROOF_PYRAMID { "pyramid" }
+    else if roof == ROOF_CONE { "cone" }
+    else if roof == ROOF_SPIRE { "spire" }
     else { "flat" }
 }
 
